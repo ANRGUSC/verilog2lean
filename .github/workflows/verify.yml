@@ -42,3 +42,8 @@ jobs:
           if-no-files-found: error
       - name: VHDL source and synthesis checks
         run: bash vhdl/check.sh
+      - name: Direct source semantics and import certificate
+        run: |
+          bash source/check.sh
+          bash source/diff.sh
+          bash source/import.sh source/guarded_pair.sv build/DirectExample

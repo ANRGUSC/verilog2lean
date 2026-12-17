@@ -26,9 +26,13 @@ Run `bash scripts/check.sh` for the Lean build, theorem audits, Python tests, ge
 | [Clock domains](examples/domains.sv) | Explicit edge inputs and simultaneous register updates |
 | [Differential tests](differential/) | Reproducible Icarus and Lean output comparisons on finite traces |
 
+## Direct SystemVerilog proof
+
+For one synchronous two-state process, [the Lean source reader](source/) parses clocked assignments and proves trace equivalence from a queued-write interpretation to the compiled circuit. Run `bash source/check.sh` followed by `bash source/diff.sh`. Use `bash source/import.sh source/guarded_pair.sv build/DirectExample` for a replayable certificate tied to the input text.
+
 ## Sampled assertions
 
-[Infer register properties](properties/) or supply a supported SystemVerilog assertion. Run `bash properties/check.sh` for independent examples, nonvacuity checks and a negative control.
+[Infer register properties](properties/) or supply a supported SystemVerilog assertion. Run `bash properties/check.sh` for independent examples, nonvacuity checks and a negative control. Then run `bash properties/compare.sh` for the matched Yosys SAT baseline.
 
 ## VHDL
 
@@ -36,7 +40,7 @@ The [VHDL frontend](vhdl/) supports kernel checking of exact canonical source te
 
 ## Scope of the proofs
 
-The [compiler theorem](docs/compiler.md) starts at a typed circuit representation. Source parsing, Yosys elaboration and the Python import of the synthesized netlist remain trusted. A checked property applies to the generated model under the hypotheses in its theorem. Simulation comparisons provide additional test evidence. They cannot establish equivalence for all executions.
+On the synthesis route the [compiler theorem](docs/compiler.md) starts at a typed circuit representation. Source parsing, Yosys elaboration and the Python import of the synthesized netlist remain trusted. A checked property applies to the generated model under the hypotheses in its theorem. Simulation comparisons provide additional test evidence. They cannot establish equivalence for all executions.
 
 Read the [translation limits](docs/translation.md), [four-state semantics](docs/logic.md), [kernel certificates](docs/known.md) and [temporal proof library](docs/temporal.md) before applying the tool to new designs.
 

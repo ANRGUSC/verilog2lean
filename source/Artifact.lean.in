@@ -1,0 +1,23 @@
+import Reader
+open Verilog2Lean.Circuit Verilog2Lean.NBA Verilog2Lean.NBA.Reader
+
+namespace VerifiedRTL
+set_option maxRecDepth 12000
+set_option maxHeartbeats 4000000
+
+def rtl := include_str "input.sv"
+theorem accepted : (parse rtl).isSome := by decide +kernel
+def moduleSpec := (design rtl accepted).process
+def netlist := translate rtl accepted
+
+theorem all_clocks (q : Env) (inputs : Nat → Env) (edge : Nat) :
+    netlist.compiledStateAt q inputs edge = moduleSpec.stateAt q inputs edge ∧
+    netlist.compiledObserve (netlist.compiledStateAt q inputs edge) (inputs edge) =
+      moduleSpec.observe (moduleSpec.stateAt q inputs edge) :=
+  compile_trace rtl accepted q inputs edge
+
+#eval (design rtl accepted).ports.map (fun p => (String.ofList p.name, p.key.id, p.key.width))
+#print axioms accepted
+#print axioms all_clocks
+
+end VerifiedRTL
