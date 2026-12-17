@@ -47,3 +47,17 @@ jobs:
           bash source/check.sh
           bash source/diff.sh
           bash source/import.sh source/guarded_pair.sv build/DirectExample
+      - name: Six balanced width sweeps
+        shell: bash
+        run: |
+          python3 -m unittest -v properties.test_scale
+          python3 -m properties.scale --out build/sampled/scale
+          cat build/sampled/scale/summary.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matched-width-results
+          path: |
+            build/sampled/scale/report.json
+            build/sampled/scale/summary.md
+          if-no-files-found: error

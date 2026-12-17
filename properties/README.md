@@ -196,3 +196,49 @@ Tool installation, the initial Lean library build and time waiting for an
 external runner are outside the benchmark. The negative case gives Lean a
 witness and SAT searches for a witness, so these timings measure different
 tasks. Never extrapolate across designs from this small suite.
+
+## Measuring width scaling
+
+From the repository root on Linux, choose a fresh output directory.
+
+```sh
+lake build Verilog2Lean.Validate
+python3 -m unittest -v properties.test_scale
+python3 -m properties.scale --out build/sampled/scale
+```
+
+The [width experiment](scale.py) specializes the synthetic bank at 8, 16,
+32, 64, 128 and 256 bits. Each specialization must discover and prove
+exactly reset, hold and capture with the expected guards and sample frames.
+This gives 18 distinct width and property combinations. Repetitions measure
+performance and add no new verification coverage. The explicit five-rule
+contract is excluded.
+
+Each of the six default trials visits every width once. The order follows
+a balanced Latin square. Within a block of six, each width occupies each
+position once and each ordered pair of different widths occurs once as
+adjacent entries within a trial. Successive pairs of trials reverse the
+order. Use `--trials 2` for a short run with equal mean positions or
+`--trials 1` for a smoke test. Reports identify incomplete blocks. Use
+multiples of six for the fully balanced schedule.
+
+The two commands run sequentially in fresh Python processes for every
+pair. Lean uses one thread. SAT runs second because its inputs include
+the corresponding audited assertion file and proof digest. Width order
+is balanced independently of that fixed tool order. Shared operating
+system caches, startup and machine load can affect comparisons.
+
+* `summary.md` reports the median of each internal timing described above,
+  the unscaled median absolute deviation (MAD), the maximum recorded child
+  RSS and the generated Lean source size. With one trial, MAD is zero by
+  construction.
+* `report.json` also records every observation, whole-command wall times
+  including Python startup, RSS distributions, schedule, tool versions,
+  coverage and hashes of the source, netlist, model, both assertion formats,
+  proof and SAT observer. Token usage is unavailable. The trial directories
+  preserve individual Lean and SAT artifacts.
+* The run fails on missing evidence, proof or guard failure, altered
+  assertions, or any per-width hash drift across trials. A report is
+  marked `checked` only after the full requested schedule passes. The
+  experiment measures one regular circuit family. It cannot establish
+  scaling on unrelated hardware or a theorem for arbitrary widths.
