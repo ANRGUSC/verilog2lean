@@ -1,0 +1,2 @@
+// A reset has priority over the data port. This rule omits the reset guard.
+wrong_write: assert property (@(posedge clk) load |=> q == $past(d));

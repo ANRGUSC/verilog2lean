@@ -26,6 +26,10 @@ Run `bash scripts/check.sh` for the Lean build, theorem audits, Python tests, ge
 | [Clock domains](examples/domains.sv) | Explicit edge inputs and simultaneous register updates |
 | [Differential tests](differential/) | Reproducible Icarus and Lean output comparisons on finite traces |
 
+## Sampled assertions
+
+[Infer register properties](properties/) or supply a supported SystemVerilog assertion. Run `bash properties/check.sh` for independent examples, nonvacuity checks and a negative control.
+
 ## Scope of the proofs
 
 The [compiler theorem](docs/compiler.md) starts at a typed circuit representation. Source parsing, Yosys elaboration and the Python import of the synthesized netlist remain trusted. A checked property applies to the generated model under the hypotheses in its theorem. Simulation comparisons provide additional test evidence. They cannot establish equivalence for all executions.

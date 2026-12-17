@@ -31,3 +31,5 @@ jobs:
           yosys -V
       - name: Core proofs, controls and differential simulation
         run: bash scripts/check.sh
+      - name: Infer and certify sampled assertions
+        run: bash properties/check.sh

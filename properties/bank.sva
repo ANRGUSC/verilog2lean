@@ -1,0 +1,6 @@
+// Each antecedent is sampled at the edge that causes a write.
+clear: assert property (@(posedge clk) !rst_n |=> q == 8'h00);
+preserve: assert property (@(posedge clk) rst_n && !load |=> $stable(q));
+write_data: assert property (@(posedge clk) rst_n && load |=> q == $past(d));
+ack: assert property (@(posedge clk) rst_n && load |-> accepted);
+no_ack: assert property (@(posedge clk) !rst_n |-> !accepted);
