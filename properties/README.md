@@ -116,3 +116,48 @@ consequence leads to a contradiction. The resulting theorem is the negation
 of the original all-traces proposition. The report says `refuted` only
 when the negation passes the kernel and dependency checks. If these
 particular inputs do not disprove the claim, the status is `unresolved`.
+
+## Matched Yosys SAT comparison
+
+Run `bash properties/check.sh` first and then `bash properties/compare.sh`.
+The latter writes one JSON object per design run to `build/sampled/matched.jsonl`.
+For an individual comparison use, for example,
+`python3 -m properties.sat_compare build/sampled/bank`. Use only trusted
+local report directories. The command re-elaborates their source paths.
+
+The [SAT baseline](sat_compare.py) checks the circuit, theorem, audit and
+assertion digests against the local artifacts, then re-reads the original
+RTL in Yosys with a generated, separate observer. Both routes share the
+parser, port interpretation, and Yosys frontend. The SAT route has its
+own assertion translation, without the Lean IR or compiled circuit in the
+SAT problem. For each rule it asks whether the implication can be false
+and, independently, whether the guard can be true.
+
+Two symbolic frames suffice for **this restricted logic**. Any violation at
+any clock supplies a possible first-frame state and inputs, one state
+transition, and second-frame inputs. Conversely, because the initial
+registers are arbitrary, any such violating pair is the start of a legal
+trace of the generated machine. For overlapping implications the observer
+registers both sides from the first frame. Lean verifies both directions of the corresponding frame reductions in
+`same_iff` and `following_iff`. The SAT command skips first-frame
+observer outputs, so arbitrary observer initialization is irrelevant.
+For following-edge implications it registers only the trigger and sampled
+history. Ports and register values are defined but arbitrary. The comparison
+rejects initialized state and uses a single active clock. This completeness
+argument would not suffice for reset-reachable-state reasoning or eventual
+response. SAT satisfiability of a guard is weaker than Lean's
+`CanEnable`, which quantifies over every prefix. The external solver's
+results are separate from the kernel proofs.
+
+The [alignment test](test_sat.py) checks sensitivity to history versus
+current inputs and to overlapping versus following sampling. Timing in each
+row measures a fresh process's work after imports. Lean time includes the
+first elaboration, proof generation, compilation and audit. SAT time includes
+re-elaboration, the consistency checks and observer construction, followed
+by synthesis and two SAT questions per assertion. The recorded setup
+component excludes the second synthesis. Both include subprocess startup.
+Each RSS value is the largest child peak, not aggregate process-tree memory.
+Tool installation, the initial Lean library build and time waiting for an
+external runner are outside the benchmark. The negative case gives Lean a
+witness and SAT searches for a witness, so these timings measure different
+tasks. Never extrapolate across designs from this small suite.

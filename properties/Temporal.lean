@@ -37,6 +37,21 @@ theorem same (n : Netlist) (g : Guard) (e : Effect)
   intro s u t h
   exact step (n.compiledStateAt s u t) (u t) h
 
+/-- The universal-frame questions are also necessary because time zero can
+    start at any state. In particular, the two-step observer must leave
+    the initial registers free and cannot force a reset prefix. -/
+theorem following_iff (n : Netlist) (g : Guard) (e : Effect) :
+    Holds n .following g e ↔ ∀ s i j, g s i → e s i (n.compiledStep s i) j := by
+  refine ⟨?_, following n g e⟩
+  intro h s i j enabled
+  exact h s (fun k => if k = 0 then i else j) 0 enabled
+
+theorem same_iff (n : Netlist) (g : Guard) (e : Effect) :
+    Holds n .same g e ↔ ∀ s i, g s i → e s i s i := by
+  refine ⟨?_, same n g e⟩
+  intro h s i enabled
+  exact h s (fun _ => i) 0 enabled
+
 /-- The guard can occur on a trace with arbitrary initial-register semantics. -/
 def Fires (n : Netlist) (g : Guard) : Prop :=
   ∃ (s : Env) (u : Nat → Env) (t : Nat), g (n.compiledStateAt s u t) (u t)
