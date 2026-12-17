@@ -3,12 +3,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export LEAN_NUM_THREADS=${LEAN_NUM_THREADS:-1}
-lake build Verilog2Lean.Validate Verilog2Lean.Certificate Verilog2Lean.Logic
+lake build Verilog2Lean.Validate Verilog2Lean.Certificate Verilog2Lean.Logic Verilog2Lean.Register
 mkdir -p vhdl/build
 run=$(mktemp -d vhdl/build/check.XXXXXXXX)
 python3 -m unittest vhdl.test_frontend -v
 python3 -m vhdl.differential
-for design in combine pipeadder; do
+for design in combine pipeadder accumulator; do
   python3 -m vhdl "vhdl/examples/$design.vhd" --top "$design" --mode canonical --out "$run/$design"
 done
 for width in 4 17 32; do
@@ -17,19 +17,23 @@ for width in 4 17 32; do
 done
 
 # Independent mutation controls. The first keeps the proposed tree and circuit
-# unchanged. The second keeps the source and tree intact, but alters the circuit.
+# unchanged. The others change the data operation or misroute the synchronous reset.
 python3 - "$run" <<'PY'
 from pathlib import Path
+import json
 import os
 import subprocess
 import sys
 
 run = Path(sys.argv[1])
-base = (run / "pipeadder" / "Certificate.lean").read_text()
-for name, old, new, goal in [
-    ("Text", "y <= (a + b);", "y <= (a - b);", "source_exact"),
-    ("Net", ".bin .add (.input", ".bin .sub (.input", "source_trace"),
+model = json.loads((run / "accumulator" / "Model.json").read_text())
+mux = {p["name"]: f".mux (.input {p['id']} : Expr 1)" for p in model["inputs"]}
+for design, name, old, new, goal in [
+    ("pipeadder", "Text", "y <= (a + b);", "y <= (a - b);", "source_exact"),
+    ("pipeadder", "Net", ".bin .add (.input", ".bin .sub (.input", "source_trace"),
+    ("accumulator", "Reset", mux["rst"], mux["en"], "source_step"),
 ]:
+    base = (run / design / "Certificate.lean").read_text()
     if base.count(old) != 1:
         raise SystemExit(f"{name} mutation site did not match exactly")
     code = base.replace(old, new)

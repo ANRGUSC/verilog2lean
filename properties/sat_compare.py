@@ -13,6 +13,7 @@ from verilog2lean.frontend import elaborate, digest, ident
 from verilog2lean.lower import Circuit, Unsupported
 
 from .check import Interface, contract_object, audit, emit
+from .english import parse_english
 
 
 def monitor(top, io, params, props):
@@ -123,6 +124,10 @@ def compare(directory, timeout=120):
         raise Unsupported("design drift")
     io = Interface(c)
     props = io.parse(normalized.decode())
+    if "english_sha256" in report:
+        rendered = (directory / "normalized.english").read_bytes()
+        if digest(rendered) != report["english_sha256"] or parse_english(io, rendered.decode()) != props:
+            raise Unsupported("English property drift")
     attempted = None if expected else report["assignment"]
     regenerated, names = emit(io, props, attempted)
     if regenerated.encode() != proof or names != report["expected"]:

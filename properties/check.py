@@ -12,6 +12,7 @@ import time
 from verilog2lean.frontend import elaborate, digest, ident
 from verilog2lean.lower import Circuit, Unsupported, param
 from verilog2lean.prove import unfold, contract_object
+from .english import english, parse_english
 
 NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 LITERAL = r"([1-9][0-9]*)'([bdh])([A-Fa-f0-9]+)"
@@ -298,9 +299,10 @@ def audit(log, expected):
             "audit_pass": not extra and sorted(names) == sorted(expected)}
 
 
-def prove(files, top, contract, dest, timeout=180, params=None, refute=None):
+def prove(files, top, contract, dest, timeout=180, params=None, refute=None, *, controlled=False):
     dest.mkdir(parents=True, exist_ok=True)
-    paths = [dest / name for name in ("report.json", "Check.lean", "normalized.sva", "lean.log")]
+    paths = [dest / name for name in ("report.json", "Check.lean", "normalized.sva", "lean.log",
+                                        "normalized.english")]
     inputs = {p.resolve() for p in files}
     if contract:
         inputs.add(contract.resolve())
@@ -308,7 +310,7 @@ def prove(files, top, contract, dest, timeout=180, params=None, refute=None):
         inputs.add(refute.resolve())
     if len({p.resolve() for p in paths} - inputs) != len(paths) or any(p.is_symlink() for p in paths):
         raise Unsupported("artifacts must be distinct from inputs")
-    report, lean, sva, log = paths
+    report, lean, sva, log, prose = paths
     result = {"status": "unresolved", "tokens": None}
     start = time.monotonic()
     try:
@@ -319,16 +321,23 @@ def prove(files, top, contract, dest, timeout=180, params=None, refute=None):
         c = Circuit(m).build()
         intf = Interface(c)
         if contract is None:
+            if controlled:
+                raise Unsupported("English mode requires an explicit contract")
             props, skipped = intf.discover()
-            result.update(discovery_skips=skipped)
+            result.update(discovery_skips=skipped, language="inferred")
         else:
             raw = contract.read_bytes()
-            props = intf.parse(raw.decode())
-            result.update(contract_sha256=digest(raw))
+            props = parse_english(intf, raw.decode()) if controlled else intf.parse(raw.decode())
+            result.update(contract_sha256=digest(raw), language="english" if controlled else "sva")
         normalized = "\n".join(map(intf.render, props))+"\n"
         if intf.parse(normalized) != props:
             raise Unsupported("canonical property round trip failed")
+        text = english(intf, props)
+        if parse_english(intf, text) != props:
+            raise Unsupported("English property round trip failed")
         sva.write_text(normalized)
+        prose.write_text(text)
+        result.update(english_sha256=digest(text.encode()))
         attempt = None
         if refute is not None:
             if contract is None or len(props) != 1:
@@ -366,7 +375,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("files", type=Path, nargs="+")
     parser.add_argument("--top", required=True)
-    parser.add_argument("--contract", type=Path, help="strict SVA sidecar, otherwise infer")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--contract", type=Path, help="strict sampled SVA sidecar")
+    source.add_argument("--english", type=Path, help="controlled English rule file")
     parser.add_argument("--out", type=Path, required=True, help="generated artifact directory")
     parser.add_argument("--refute", type=Path, help="prove negation via supplied first-edge input JSON")
     parser.add_argument("--timeout", type=int, default=180)
@@ -379,7 +390,8 @@ if __name__ == "__main__":
             if key in params:
                 raise Unsupported("duplicate parameter")
             params[ident(key)] = int(value, 0)
-        result = prove(args.files, args.top, args.contract, args.out, args.timeout, params, args.refute)
+        result = prove(args.files, args.top, args.contract or args.english, args.out, args.timeout,
+                       params, args.refute, controlled=args.english is not None)
         if result["status"] == "refuted":
             print("Lean checked the negation of the supplied assertion")
         else:

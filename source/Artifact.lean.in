@@ -1,4 +1,8 @@
-import Reader
+import KnownTrace
+import Verilog2Lean.Certificate
+import Lean.Elab.Command
+import Lean.Util.CollectAxioms
+open Verilog2Lean
 open Verilog2Lean.Circuit Verilog2Lean.NBA Verilog2Lean.NBA.Reader
 
 namespace VerifiedRTL
@@ -16,8 +20,26 @@ theorem all_clocks (q : Env) (inputs : Nat → Env) (edge : Nat) :
       moduleSpec.observe (moduleSpec.stateAt q inputs edge) :=
   compile_trace rtl accepted q inputs edge
 
+def inputKeys := (design rtl accepted).inputs
+theorem wiring : netlist.valid inputKeys := by
+  rw [← Certificate.equivalent]
+  decide +kernel
+
+theorem all_known (q : Env) (u : Nat → Env) (n : Nat) :
+    let s := Logic.stateAt netlist (Logic.liftEnv q) (Logic.liftEnv ∘ u) n
+    s = Logic.liftEnv (moduleSpec.stateAt q u n) ∧
+    (Logic.tick netlist s (Logic.liftEnv (u n))).2 =
+      Logic.liftEnv (moduleSpec.observe (moduleSpec.stateAt q u n)) :=
+  known_trace (design rtl accepted) wiring q u n
+
+open Lean in
+run_cmd do
+  for n in [``accepted, ``wiring, ``all_clocks, ``all_known] do
+    let deps ← collectAxioms n
+    unless deps.all (#[`propext, `Classical.choice, `Quot.sound].contains ·) do
+      throwError "unapproved dependency of {n}: {deps}"
+    logInfo m!"{n} checked, dependencies {deps}"
+
 #eval (design rtl accepted).ports.map (fun p => (String.ofList p.name, p.key.id, p.key.width))
-#print axioms accepted
-#print axioms all_clocks
 
 end VerifiedRTL

@@ -1,13 +1,14 @@
 # Inferring and checking sampled assertions
 
 The checker takes synthesizable Verilog or SystemVerilog and, optionally, a
-separate file containing concurrent assertion statements. Run from the project
-root with Yosys, Python and the pinned Lean toolchain on PATH.
+separate file containing concurrent assertions in SVA or controlled English.
+Run from the project root with Yosys, Python and the pinned Lean toolchain on PATH.
 
 ```sh
 lake build Verilog2Lean.Validate
 python3 -m properties.check properties/bank.sv --top bank --out build/inferred
 python3 -m properties.check properties/bank.sv --top bank --contract properties/bank.sva --out build/written
+python3 -m properties.check properties/bank.sv --top bank --english properties/bank.english --out build/english
 bash properties/check.sh
 ```
 
@@ -26,6 +27,40 @@ There is no stability assumption on next-cycle inputs. The input
 values can differ at every sample, even during reset. See the
 [positive assertions](bank.sva) and the [negative control](incorrect.sva)
 that omits the reset guard on this same local example.
+
+## Writing a rule in English
+
+The [English version](bank.english) of the capture rule uses one line.
+
+```text
+Rule `write_data` triggers on every rising edge of `clk` when `rst_n` is high and `load` is high. At the next rising edge, `q` must equal the value of `d` at the triggering edge.
+```
+
+Use the exact wording, punctuation and backticks shown. Each nonblank line
+contains two sentences. The [parser](english.py) accepts a closed grammar.
+
+* Name the rule and the clock. Specify a `rising` or `falling` edge. Omit
+  the entire `when` clause for an unconditional check. Otherwise join
+  conditions with ` and `. Each condition names a signal, followed by
+  `is high` or `is low` for one bit, or e.g. `is the unsigned 8-bit value 3`
+  for a vector. Write vector widths and values in decimal.
+* Use `At the triggering edge` for `|->` or `At the next rising edge`
+  for `|=>` on a rising clock. On a falling clock use `At the next falling edge`.
+  After the comma, name the output followed by `must` and a requirement.
+* Use `be high`, `be low` or e.g. `equal the unsigned 8-bit value 0`
+  for a constant. To sample a port at the consequence edge, use
+  ``equal the value of `d` at that same edge``. For a next-edge check,
+  ``equal the value of `d` at the triggering edge`` uses `$past(d)`,
+  and `be unchanged from the triggering edge` uses `$stable`.
+
+All three input modes emit `normalized.english` and `normalized.sva`.
+The checker reparses both and requires exact equality of the typed rules,
+including labels, order, widths as bound to ports, sample frames and history
+operators. Formatting, literal radix and SVA comments are normalized away.
+For the bank, CI also requires byte-identical Lean obligations and normalized
+SVA across both written inputs. This second run adds no distinct properties
+to the benchmark. Round trips test consistency. The English and SVA parsers
+remain trusted, and arbitrary prose is outside the supported language.
 
 ## Exactly what is checked
 

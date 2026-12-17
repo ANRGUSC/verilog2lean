@@ -122,7 +122,9 @@ def check(args, result):
     code = known.certificate(c)
     expected = ["Generated.compiled_trace", "Generated.port_valid", "Generated.known_trace"]
     if canonical:
-        code += certificate(src[0], top, c)
+        source, extra = certificate(src[0], top, c)
+        code = "import Verilog2Lean.Register\n" + code + source
+        expected.extend(extra)
         expected += ["Verilog2Lean.VHDL.Term.lower_correct", "Generated.source_exact",
                      "Generated.source_trace"]
     if props:
@@ -148,7 +150,8 @@ def check(args, result):
             (args.contract and digest(args.contract.read_bytes()) != result["contract_sha256"])):
         raise Unsupported("input or artifact changed during verification")
     if canonical:
-        result["source_alignment"] = "kernel-checked canonical unsigned assignment"
+        result["source_alignment"] = ("kernel-checked synchronous feedback trace" if extra else
+                                      "kernel-checked canonical unsigned assignment")
     result["status"] = "checked"
 
 

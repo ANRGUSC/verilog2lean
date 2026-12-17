@@ -32,7 +32,7 @@ For one synchronous two-state process, [the Lean source reader](source/) parses 
 
 ## Sampled assertions
 
-[Infer register properties](properties/) or supply a supported SystemVerilog assertion. Run `bash properties/check.sh` for independent examples, nonvacuity checks and a negative control. Then run `bash properties/compare.sh` for the matched Yosys SAT baseline.
+[Infer register properties](properties/) or supply a supported SystemVerilog assertion or controlled English rule. Run `bash properties/check.sh` for independent examples, nonvacuity checks and a negative control. Then run `bash properties/compare.sh` for the matched Yosys SAT baseline.
 
 ## VHDL
 

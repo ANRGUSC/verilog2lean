@@ -32,3 +32,7 @@ A design has one ANSI module, the first port `input bit clk`, one or more additi
 4. `Reader.compile_trace` proves equality of register state and observation for any accepted input string, any initial bank, any input stream and any edge number. The clocked interpretation can specialize to zero-initialized SystemVerilog bits. Allowing arbitrary initial state also covers reasoning from intermediate states.
 
 The theorem starts from this reader's interpretation of text. Correspondence of its grammar, port typing and event rules with the external language standard remains a specification boundary. It makes no statement about a separate front end, four-state execution, analog behavior, event regions involving concurrent processes or generated hardware after synthesis.
+
+## Concrete certificate
+
+The importer also checks the module's register, input and output identifiers and dependencies using the [executable certificate](../Verilog2Lean/Certificate.lean). It derives `VerifiedRTL.all_known` from [the lifting theorem](KnownTrace.lean). Starting from a two-state initial bank and inputs embedded as known values, the four-state evaluator agrees with the event queue for every clock. This theorem does not cover unknown inputs. The importer rejects dependencies outside the standard Lean foundations of propositional extensionality, choice and quotient soundness.
