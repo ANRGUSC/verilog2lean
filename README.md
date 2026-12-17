@@ -2,6 +2,8 @@
 
 Translate synthesizable Verilog and SystemVerilog into executable Lean 4 models and check mathematical properties of the generated circuits. The examples here are self-contained and require no external RTL checkout.
 
+Read the [evidence and open obligations](docs/experiments.md) for the proof boundaries and the six-width Lean and Yosys SAT comparison.
+
 ## Verify a counter
 
 Use Linux with Python 3.11+, Yosys, Icarus Verilog and the Lean toolchain pinned in [lean-toolchain](lean-toolchain). Run these commands from the project root.
@@ -36,7 +38,7 @@ For one synchronous two-state process, [the Lean source reader](source/) parses 
 
 ## VHDL
 
-The [VHDL frontend](vhdl/) supports kernel checking of exact canonical source text for a restricted expression language. A separate GHDL synthesis route handles a wider set of designs with a trusted synthesis boundary. Install `ghdl-mcode` and run `bash vhdl/check.sh` to exercise both.
+The [VHDL frontend](vhdl/) supports kernel checking of exact canonical source text for a restricted expression language with clocked feedback. A separate GHDL synthesis route handles a wider set of designs with a trusted synthesis boundary. Install `ghdl-mcode` and run `bash vhdl/check.sh` to exercise both.
 
 ## Scope of the proofs
 
