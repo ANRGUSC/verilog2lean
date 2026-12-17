@@ -1,0 +1,204 @@
+
+namespace SlotProof
+open Generated Verilog2Lean.Temporal
+set_option maxHeartbeats 2000000
+
+def readBit (s : Env) (i : Nat) : Bool := (s 1 i).getLsbD 0
+
+structure Sample where
+  reset : Bool
+  send : Bool
+  data : Bool
+  take : Bool
+  ready : Bool
+  valid : Bool
+  payload : Bool
+
+def sample (s u : Env) : Sample :=
+  let o := design.compiledObserve s u
+  ⟨readBit u 2, readBit u 3, readBit u 4, readBit u 5,
+   readBit o 11, readBit o 12, readBit o 13⟩
+
+def view (s : Env) : Option Bool :=
+  if readBit s 7 then some (readBit s 6) else none
+
+def offer (x : Sample) : Option Bool :=
+  if x.valid then some x.payload else none
+
+def accepted (x : Sample) : Prop :=
+  x.reset = false ∧ x.ready = true ∧ x.send = true
+
+def delivered (x : Sample) (value : Bool) : Prop :=
+  x.reset = false ∧ x.take = true ∧ offer x = some value
+
+/-- Independent queue specification. A take removes the old value before
+    the next item, if any, is enqueued. Reset cancels all transfers. -/
+def advance (q : Option Bool) (x : Sample) : Option Bool :=
+  if x.reset then none
+  else
+    let remaining := if x.take then none else q
+    if remaining.isNone && x.send then some x.data else remaining
+
+def complies (q : Option Bool) (x : Sample) : Prop :=
+  offer x = q ∧ x.ready = (q.isNone || x.take)
+
+def abstractQueue : System (Option Bool) Sample where
+  init _ := True
+  edge q e t := ∃ x, e = some x ∧ complies q x ∧ t = advance q x
+
+def rtl : System Env Sample where
+  init _ := True
+  edge s e t := ∃ u, e = some (sample s u) ∧ t = design.compiledStep s u
+
+/-- Explicit one-bit boundaries. These definitions only factor definitional
+    reduction of the generated netlist. The bridge below checks that reduction. -/
+def reg (x : BitVec 1) : BitVec 1 := BitVec.ofNat 1 x.toNat
+
+def g9 (v t : BitVec 1) : BitVec 1 := reg ((reg (~~~(reg v))) ||| t)
+
+def g10 (v t send : BitVec 1) : BitVec 1 :=
+  reg (~~~(~~~(BitVec.ofBool (~~~((g9 v t) ++ send) == 0))))
+
+def n6 (p v r send d t : BitVec 1) : BitVec 1 :=
+  reg (if r = 1 then 0 else if g10 v t send = 1 then d else reg p)
+
+def n7 (v r send t : BitVec 1) : BitVec 1 :=
+  reg (if r = 1 then 0 else if g9 v t = 1 then send else reg v)
+
+def b (x : BitVec 1) := x.getLsbD 0
+
+def signals (p v r send d t : BitVec 1) : Sample :=
+  ⟨b r, b send, b d, b t, b (reg (g9 v t)), b (reg (reg v)), b (reg (reg p))⟩
+
+def queue (p v : BitVec 1) := if b v then some (b p) else none
+
+theorem bridge (s u : Env) :
+    let p := s 1 6
+    let v := s 1 7
+    let r := u 1 2
+    let send := u 1 3
+    let d := u 1 4
+    let t := u 1 5
+    sample s u = signals p v r send d t ∧
+      design.compiledStep s u 1 6 = n6 p v r send d t ∧
+      design.compiledStep s u 1 7 = n7 v r send t := by
+  simp only [sample, Netlist.observe_correct, Netlist.step_correct]
+  exact ⟨rfl, rfl, rfl⟩
+
+private theorem checkCycle (p v r send d t : BitVec 1) :
+    complies (queue p v) (signals p v r send d t) ∧
+    queue (n6 p v r send d t) (n7 v r send t) =
+      advance (queue p v) (signals p v r send d t) ∧
+    (b r = true → b (n6 p v r send d t) = false) ∧
+    (b r = false → b v = true → b t = false → n6 p v r send d t = p) := by
+  unfold complies
+  revert p v r send d t
+  decide +kernel
+
+theorem cycle (s u : Env) :
+    complies (view s) (sample s u) ∧
+    view (design.compiledStep s u) = advance (view s) (sample s u) ∧
+    (readBit u 2 = true → readBit (design.compiledStep s u) 6 = false) ∧
+    (readBit u 2 = false → readBit s 7 = true → readBit u 5 = false →
+      design.compiledStep s u 1 6 = s 1 6) := by
+  obtain ⟨out, payload, valid⟩ := bridge s u
+  unfold view readBit
+  rw [out, payload, valid]
+  exact checkCycle _ _ _ _ _ _
+
+theorem refines : Refinement rtl abstractQueue view (fun _ => True) where
+  inv := ⟨fun _ _ => trivial, fun _ _ _ _ _ => trivial⟩
+  first _ _ := trivial
+  next := by
+    rintro s _ _ _ ⟨u, rfl, rfl⟩
+    exact Or.inl ⟨sample s u, rfl, (cycle s u).1, (cycle s u).2.1⟩
+
+variable (initial : Env) (inputs : Nat → Env)
+
+def state (k : Nat) := design.compiledStateAt initial inputs k
+def trace (k : Nat) := sample (state initial inputs k) (inputs k)
+def contents (k : Nat) := view (state initial inputs k)
+
+theorem generatedRun : Run rtl (state initial inputs) (fun k => some (trace initial inputs k)) where
+  first := trivial
+  next k := Or.inl ⟨inputs k, rfl, rfl⟩
+
+/-- Every clock of every compiled execution has the specified queue behavior,
+    including the pre-reset prefix and simultaneous enqueue and dequeue. -/
+theorem safety :
+    Run abstractQueue (contents initial inputs) (fun k => some (trace initial inputs k)) :=
+  refines.run (generatedRun initial inputs)
+
+theorem contract (k : Nat) :
+    complies (contents initial inputs k) (trace initial inputs k) ∧
+    contents initial inputs (k+1) =
+      advance (contents initial inputs k) (trace initial inputs k) := by
+  have move := (safety initial inputs).next k
+  rcases move with ⟨x, eq, h⟩ | ⟨bad, _⟩
+  · cases eq
+    exact h
+  · cases bad
+
+theorem resetClears (k : Nat) (reset : readBit (inputs k) 2 = true) :
+    contents initial inputs (k+1) = none ∧ readBit (state initial inputs (k+1)) 6 = false := by
+  constructor
+  · have h : (trace initial inputs k).reset = true := reset
+    rw [(contract initial inputs k).2]
+    simp [advance, h]
+  · exact (cycle (state initial inputs k) (inputs k)).2.2.1 reset
+
+theorem enqueued (k : Nat) (a : accepted (trace initial inputs k)) :
+    contents initial inputs (k+1) = some (trace initial inputs k).data := by
+  obtain ⟨⟨_, rdy⟩, nxt⟩ := contract initial inputs k
+  obtain ⟨rst, ready, send⟩ := a
+  rw [nxt]
+  cases take : (trace initial inputs k).take with
+  | true => simp [advance, rst, take, send]
+  | false =>
+    rw [rdy, take, Bool.or_false] at ready
+    simp [advance, rst, take, send, ready]
+
+theorem noLossWhileStalled (k : Nat) (p : Bool)
+    (occupied : contents initial inputs k = some p)
+    (noReset : readBit (inputs k) 2 = false) (stall : readBit (inputs k) 5 = false) :
+    offer (trace initial inputs k) = some p ∧
+    (trace initial inputs k).ready = false ∧ contents initial inputs (k+1) = some p := by
+  have rst : (trace initial inputs k).reset = false := noReset
+  have tk : (trace initial inputs k).take = false := stall
+  obtain ⟨⟨out, rdy⟩, nxt⟩ := contract initial inputs k
+  simp [out, rdy, nxt, occupied, advance, rst, tk]
+
+/-- With recurring take pulses and no later reset, the accepted value is
+    delivered on the first subsequent take. No later request can bypass it. -/
+theorem response (k : Nat) (a : accepted (trace initial inputs k))
+    (noReset : ∀ j, k < j → readBit (inputs j) 2 = false)
+    (fair : Recurs (fun j => readBit (inputs j) 5 = true)) :
+    ∃ j, k < j ∧ delivered (trace initial inputs j) (trace initial inputs k).data ∧
+      ∀ i, k < i → i < j → readBit (inputs i) 5 = false := by
+  let waiting := fun j => contents initial inputs j = some (trace initial inputs k).data ∧
+      ∀ i, k < i → i < j → readBit (inputs i) 5 = false
+  refine eventuallyOfRank waiting _ _ (fun _ => 0) (k+1)
+    ⟨enqueued initial inputs k a, fun i h1 h2 => by omega⟩ fair ?_
+  intro j hj hold
+  have rst := noReset j hj
+  cases tk : readBit (inputs j) 5 with
+  | true =>
+    exact Or.inl ⟨⟨rst, tk, (contract initial inputs j).1.1.trans hold.1⟩, hold.2⟩
+  | false =>
+    have still := noLossWhileStalled initial inputs j _ hold.1 rst tk
+    refine Or.inr ⟨⟨still.2.2, ?_⟩, Nat.le_refl _, ?_⟩
+    · intro i hi hij
+      by_cases hij' : i = j
+      · exact hij' ▸ tk
+      · exact hold.2 i hi (by omega)
+    · intro now
+      simp at now
+
+#print axioms bridge
+#print axioms cycle
+#print axioms refines
+#print axioms safety
+#print axioms resetClears
+#print axioms noLossWhileStalled
+#print axioms response
+end SlotProof

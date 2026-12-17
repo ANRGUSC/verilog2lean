@@ -1,0 +1,35 @@
+# Verilog2Lean
+
+Translate synthesizable Verilog and SystemVerilog into executable Lean 4 models and check mathematical properties of the generated circuits. The examples here are self-contained and require no external RTL checkout.
+
+## Verify a counter
+
+Use Linux with Python 3.11+, Yosys, Icarus Verilog and the Lean toolchain pinned in [lean-toolchain](lean-toolchain). Run these commands from the project root.
+
+```sh
+lake build
+python3 -m verilog2lean examples/counter.sv --top counter --out build/Counter.lean
+python3 -m verilog2lean.known build/Counter.lean --out build/CounterKnown.lean
+python3 -m verilog2lean.prove build/Counter.lean --out build/CountProof.lean
+```
+
+The [counter](examples/counter.sv) resets to zero, holds when disabled and wraps at 11. Inspect the generated theorem in CountProof.lean for its reset premise and the bound it establishes. The separate known-input certificate checks wiring and proves agreement between two interpretations of the same circuit on known inputs.
+
+## Examples and checks
+
+Run `bash scripts/check.sh` for the Lean build, theorem audits, Python tests, generated proofs and simulation comparisons.
+
+| Example | What to inspect |
+| --- | --- |
+| [Gray encoder](examples/gray.sv) | A combinational design and its [equation contract](examples/gray.json) |
+| [Elastic buffer](examples/slot/) | Safety and progress arguments for a ready/valid interface |
+| [Clock domains](examples/domains.sv) | Explicit edge inputs and simultaneous register updates |
+| [Differential tests](differential/) | Reproducible Icarus and Lean output comparisons on finite traces |
+
+## Scope of the proofs
+
+The [compiler theorem](docs/compiler.md) starts at a typed circuit representation. Source parsing, Yosys elaboration and the Python import of the synthesized netlist remain trusted. A checked property applies to the generated model under the hypotheses in its theorem. Simulation comparisons provide additional test evidence. They cannot establish equivalence for all executions.
+
+Read the [translation limits](docs/translation.md), [four-state semantics](docs/logic.md), [kernel certificates](docs/known.md) and [temporal proof library](docs/temporal.md) before applying the tool to new designs.
+
+MIT licensed. See [LICENSE](LICENSE).

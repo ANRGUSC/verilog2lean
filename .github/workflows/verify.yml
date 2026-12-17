@@ -1,0 +1,33 @@
+name: Verify
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 60
+    steps:
+      - name: Install prerequisites
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl zstd elan python3 python3-venv build-essential yosys iverilog
+          python3 -m venv /opt/formal
+          /opt/formal/bin/pip install yowasp-yosys==0.72.0.0.post1310 z3-solver==4.15.4.0
+          echo /opt/formal/bin >> "$GITHUB_PATH"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned Lean
+        run: |
+          elan toolchain install "$(cat lean-toolchain)"
+          lean --version
+          yosys -V
+      - name: Core proofs, controls and differential simulation
+        run: bash scripts/check.sh
