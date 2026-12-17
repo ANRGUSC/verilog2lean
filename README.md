@@ -30,6 +30,10 @@ Run `bash scripts/check.sh` for the Lean build, theorem audits, Python tests, ge
 
 [Infer register properties](properties/) or supply a supported SystemVerilog assertion. Run `bash properties/check.sh` for independent examples, nonvacuity checks and a negative control.
 
+## VHDL
+
+The [VHDL frontend](vhdl/) supports kernel checking of exact canonical source text for a restricted expression language. A separate GHDL synthesis route handles a wider set of designs with a trusted synthesis boundary. Install `ghdl-mcode` and run `bash vhdl/check.sh` to exercise both.
+
 ## Scope of the proofs
 
 The [compiler theorem](docs/compiler.md) starts at a typed circuit representation. Source parsing, Yosys elaboration and the Python import of the synthesized netlist remain trusted. A checked property applies to the generated model under the hypotheses in its theorem. Simulation comparisons provide additional test evidence. They cannot establish equivalence for all executions.

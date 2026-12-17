@@ -17,7 +17,7 @@ jobs:
       - name: Install prerequisites
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends git ca-certificates curl zstd elan python3 python3-venv build-essential yosys iverilog
+          apt-get install -y --no-install-recommends git ca-certificates curl zstd elan python3 python3-venv build-essential yosys iverilog ghdl-mcode
           python3 -m venv /opt/formal
           /opt/formal/bin/pip install yowasp-yosys==0.72.0.0.post1310 z3-solver==4.15.4.0
           echo /opt/formal/bin >> "$GITHUB_PATH"
@@ -33,3 +33,5 @@ jobs:
         run: bash scripts/check.sh
       - name: Infer and certify sampled assertions
         run: bash properties/check.sh
+      - name: VHDL source and synthesis checks
+        run: bash vhdl/check.sh
