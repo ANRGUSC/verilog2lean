@@ -47,3 +47,7 @@ On the synthesis route the [compiler theorem](docs/compiler.md) starts at a type
 Read the [translation limits](docs/translation.md), [four-state semantics](docs/logic.md), [kernel certificates](docs/known.md) and [temporal proof library](docs/temporal.md) before applying the tool to new designs.
 
 Verilog2Lean is distributed under the [BSD 3-Clause License](LICENSE). Third-party tools and examples retain their own licenses.
+
+## Contributing
+
+We welcome contributions, including AI-assisted work. See [CONTRIBUTING.md](CONTRIBUTING.md) for project-specific starting points and review guidelines.
