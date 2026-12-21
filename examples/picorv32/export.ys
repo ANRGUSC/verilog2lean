@@ -1,0 +1,12 @@
+read_verilog -sv -DRISCV_FORMAL symbolic_pico.v top.v
+hierarchy -check -top symbolic
+proc
+flatten
+opt -full
+memory
+opt -full
+check -assert
+techmap; opt; dffunmap; aigmap; opt_clean
+setundef -undriven -expose
+setundef -anyseq
+write_aiger -ascii -symbols circuit.aag
