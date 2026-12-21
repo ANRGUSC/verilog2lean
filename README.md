@@ -1,6 +1,18 @@
 # Verilog2Lean
 
-Translate synthesizable Verilog and SystemVerilog into executable Lean 4 models and check mathematical properties of the generated circuits. The examples here are self-contained and require no external RTL checkout.
+Translate synthesizable Verilog and SystemVerilog into executable Lean 4 models and check mathematical properties of the generated circuits.
+
+## Flagship demo · PicoRV32 runs a compiled C function
+
+For **every pair of 32-bit inputs**, Lean checks that the synthesized PicoRV32 execution circuit completes and stores the unsigned maximum within 48 sampled states. The proof connects all 32 bits of the first store to [RV2Lean](https://github.com/ANRGUSC/rv2lean)'s interpreter for the linked program.
+
+```sh
+bash examples/picorv32/run.sh
+```
+
+[Read the proof and reproduction guide](examples/picorv32/README.md) · [Inspect the theorem](examples/picorv32/Check.lean)
+
+The demo fetches pinned public sources. Yosys synthesizes the hardware, and Lean checks the resulting unrolled Boolean expressions. The source-to-circuit translation remains trusted. The smaller examples below are self-contained.
 
 Read the [evidence and open obligations](docs/experiments.md) for the proof boundaries and the six-width Lean and Yosys SAT comparison.
 
