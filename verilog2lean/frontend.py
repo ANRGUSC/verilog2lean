@@ -51,6 +51,7 @@ BENIGN = [
     r"Replacing memory \S+ with list of registers",
     r"Resizing cell port \S+ from \d+ bits to \d+ bits",
     r"reg '[^']*' is assigned in a continuous assignment",
+    r"Complex async reset for dff",  # Set and clear on one flop, see differential/hardware.
 ]
 ALLOWED = dict(
     tristate=[r"Yosys has only limited support for tri-state logic"],
