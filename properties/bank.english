@@ -1,5 +1,0 @@
-Rule `clear` triggers on every rising edge of `clk` when `rst_n` is low. At the next rising edge, `q` must equal the unsigned 8-bit value 0.
-Rule `preserve` triggers on every rising edge of `clk` when `rst_n` is high and `load` is low. At the next rising edge, `q` must be unchanged from the triggering edge.
-Rule `write_data` triggers on every rising edge of `clk` when `rst_n` is high and `load` is high. At the next rising edge, `q` must equal the value of `d` at the triggering edge.
-Rule `ack` triggers on every rising edge of `clk` when `rst_n` is high and `load` is high. At the triggering edge, `accepted` must be high.
-Rule `no_ack` triggers on every rising edge of `clk` when `rst_n` is low. At the triggering edge, `accepted` must be low.

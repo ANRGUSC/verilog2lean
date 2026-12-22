@@ -1,9 +1,0 @@
-.cache/
-.lake/
-__pycache__/
-*.pyc
-*.olean
-*.ilean
-*.trace
-build/
-.venv/

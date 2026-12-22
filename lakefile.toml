@@ -1,6 +1,0 @@
-name = "verilog2lean"
-version = "0.1.0"
-defaultTargets = ["Verilog2Lean"]
-
-[[lean_lib]]
-name = "Verilog2Lean"
