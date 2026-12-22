@@ -59,3 +59,47 @@ not a proof.
 [differential/hardware.py](../differential/hardware.py) complements this with
 four-state Icarus runs. There every x or z of the source must stay open in the
 model.
+
+## Results of December 22, 2026
+
+Tools: Yosys 0.52 as a YoWASP build, slang from YoWASP Yosys 0.72, sv2v 0.0.13,
+Lean 4.35.0, Verilator 5.020, Icarus Verilog 12. The held-out row is commit
+`77e91b7`. The development row is a full run at `cc26b84`, with the 15 designs
+affected by later fixes graded again.
+
+| Split | Eligible | Accepted | Compared | Agree | Declared reading | Undecided |
+|---|---:|---:|---:|---:|---:|---:|
+| Development | 830 | 827 (99.6%) | 724 | 723 | 0 | 1 |
+| Held out | 258 | 257 (99.6%) | 241 | 238 | 3 | 0 |
+
+*Agree* includes designs that match up to open bits, and designs where Icarus
+sides with the model against Verilator. *Declared reading* means that the
+translator had already reported a race or an incomplete sensitivity list, and
+the simulators then differed from the synthesis reading. The undecided design
+has a parameter value of zero that gives it no ports to select from.
+
+What the table leaves out:
+
+* 422 development modules and 56 held-out modules do not elaborate alone.
+* 105 development models and 16 held-out models were not compared. Verilator
+  rejects the source, the module has a bidirectional or array port, the model
+  is too large, or a run exceeded its time limit.
+* Of the three development refusals, one is a combinational loop. One exhausts
+  the stack of the WASM build and passes with a native Yosys. One exceeds the
+  time limit.
+
+This was the second look at the held-out totals. The first, at `ca1d53a`, had
+258 of 259 accepted and three undeclared mismatches. No held-out design was
+opened. Simulating every development design then exposed two wrong models: case
+hints that drop the branch order, and struct members read as new nets. Small
+handwritten designs exposed the undeclared races. A next milestone needs new
+held-out families.
+
+| Automatic proofs | Sequential designs | Invariant or assertion | Reset values only | Faults caught |
+|---|---:|---:|---:|---:|
+| Development, every 8th module | 85 | 47 (55%) | 25 | 198 of 816 |
+| Held out | 206 | 87 (42%) | 67 | 276 of 1,740 |
+
+Lean rejected no claim as false. Three proofs, two of them in development, ran
+out of memory on a shared 8 GB machine. The low catch rate shows that these
+invariants describe control state and are no substitute for a specification.
