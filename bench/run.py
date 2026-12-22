@@ -40,7 +40,8 @@ def reference(d, cache):
     if result["front_end"]:
         return result
     include, files = " ".join("-I"+x for x in d["incdirs"]), " ".join(d["files"])
-    finish = f"hierarchy -check -top {d['top']}; proc; flatten; tribuf; check"
+    # Loop variables shared by processes drive nothing, so they are no conflict.
+    finish = f"hierarchy -check -top {d['top']}; proc; flatten; opt_clean; tribuf; check"
     attempts = [("yosys", [os.environ.get("YOSYS", "yosys"), "-q", "-p", f"read_verilog -sv {include} {files}; {finish}"]),
                 ("slang", [os.environ.get("YOSYS_SLANG", "yowasp-yosys"), "-q", "-p",
                            f"read_slang -j 1 --unroll-limit 65536 --top {d['top']} -D SYNTHESIS=1 {include} {files}; {finish}"])]
@@ -50,7 +51,7 @@ def reference(d, cache):
             continue
         code, log = run_with_stderr(command)
         if code == 0:
-            result.update(front_end=name, conflict="multiple conflicting drivers" in log)
+            result.update(front_end=name, conflict="conflicting" in log or "Driver-driver" in log)
             break
         result["errors"][name] = log[-300:]
     path.write_text(json.dumps(result))
@@ -89,7 +90,7 @@ def grade(job):
         c, meta = automatic(d["files"], d["top"], {}, [], options=Options(incdirs=tuple(d["incdirs"])), timeout=TIMEOUT)
         row.update(front_end=meta["front_end"], relaxations=[r["option"] for r in meta["relaxations"]],
                    gates=len(c.info["gates"]), registers=len(c.info["registers"]), choices=len(c.info["choices"]))
-    except (Unsupported, subprocess.TimeoutExpired, RecursionError, MemoryError, ValueError, KeyError) as e:
+    except Exception as e:  # A crash is a refusal too, and must not end the run.
         row["error"] = f"{type(e).__name__}: {e}"[-1500:]
         grade_name = "refused as required" if ref["conflict"] else "refused" if observable(d, ref) else "nothing to observe"
         return dict(row, grade=grade_name, seconds=round(time.time()-started, 1))
@@ -97,10 +98,10 @@ def grade(job):
     if args["simulate"] and n % args["simulate"] == 0:
         work = args["work"] / hashlib.sha256((d["id"]+d["file"]).encode()).hexdigest()[:16]
         try:
-            row["simulation"] = compare(d, c, work)
+            row["simulation"] = compare(d, c, work, meta["dependencies"])
         except (ValueError, OSError, KeyError) as e:
             row["simulation"] = dict(status="harness error", detail=repr(e)[:300])
-        if row["simulation"]["status"] in ("agree", "agree up to open bits", "skipped"):
+        if row["simulation"]["status"] .startswith(("agree", "skipped")):
             shutil.rmtree(work, ignore_errors=True)
     return dict(row, seconds=round(time.time()-started, 1))
 

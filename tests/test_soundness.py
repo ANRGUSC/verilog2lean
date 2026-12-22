@@ -100,6 +100,16 @@ class Soundness(unittest.TestCase):
         self.assertEqual(reasons(two), ["simultaneous writes from two processes"])
         self.assertEqual(reasons(apart), [])
 
+    def test_demultiplexer(self):
+        from verilog2lean.lower import Circuit
+        pins = dict(A=[2, 3], S=[4], Y=[5, 6, 7, 8])
+        cell = dict(type="$demux", parameters={}, attributes={}, connections=pins,
+                    port_directions=dict(A="input", S="input", Y="output"))
+        ports = dict(a=dict(direction="input", bits=[2, 3]), s=dict(direction="input", bits=[4]),
+                     y=dict(direction="output", bits=[5, 6, 7, 8]))
+        c = Circuit(dict(cells=dict(d=cell), netnames={}, ports=ports)).build()
+        self.assertIn(".bin .shl", str(c.bindings["gates"][0][1]))
+
     def test_delays_need_an_explicit_reading(self):
         self.auto("module dut(input clk, d, output reg q); always @(posedge clk) q <= #1 d; endmodule")
         self.assertIn("zero_delay", [r["option"] for r in self.meta()["relaxations"]])

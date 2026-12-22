@@ -48,10 +48,11 @@ alone.
 ## Simulation
 
 Verilator parses the original source on its own. Both sides run 80 random
-cycles with three samples each. A mismatch without open bits is a failure to
-investigate. If the model has choices, a difference is acceptable only on bits
-that the model leaves open. Agreement on one stimulus is evidence and not a
-proof. Verilator can also be the side that is wrong. Icarus decides such cases.
+cycles with three samples each. A difference is acceptable on bits that the model
+leaves open. Any other difference goes to a four-state Icarus run on the same
+stimulus. The model passes only if it denies no bit that Icarus knows. The
+rest are mismatches to investigate. Agreement on one stimulus is evidence and
+not a proof.
 
 [differential/hardware.py](../differential/hardware.py) complements this with
 four-state Icarus runs. There every x or z of the source must stay open in the

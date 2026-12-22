@@ -5,7 +5,9 @@ exercises parsing, elaboration, lowering and evaluation together. Registers
 start at zero or at their declared initial value in both runs. A design with
 choice inputs runs with all choices zero. Bits that differ are then compared
 with a run on all ones. If the model leaves each of them open, the runs agree
-up to open bits. Otherwise the result is inconclusive."""
+up to open bits. Verilator has two values and its own reading of unknown and
+out-of-range cases. For any other difference, a four-state Icarus run decides:
+the model passes only if it denies no bit that Icarus knows."""
 import json
 import os
 from pathlib import Path
@@ -91,7 +93,45 @@ def stimulus(ports, seed=7):
     return rows
 
 
-def compare(design, c, work):
+def icarus(design, info, clocks, data, rows, outputs, work):
+    """Four-state run of the source on the same stimulus, or None."""
+    name = lambda p: p["name"]
+    if not all(re.fullmatch(r"[A-Za-z_]\w*", name(p)) for p in info["inputs"] + outputs):
+        return None
+    show = '$display("#V#' + " %b"*len(outputs) + '",' + ",".join(map(name, outputs)) + ");"
+    level = lambda v: "".join(f"{n}={v};" for n in sorted(clocks))
+    lines = [level(0)]
+    for row in rows:
+        lines.append("".join(f"{p['name']}={p['width']}'h{v:x};" for p, v in zip(data, row))
+                     + f" #5000 {show} {level(1)} #5000 {show} {level(0)} #5000 {show}")
+    pins = ", ".join(f".{name(p)}({name(p)})" for p in info["inputs"] + outputs)
+    declared = [f"reg [{p['width']-1}:0] {p['name']};" for p in info["inputs"]]
+    declared += [f"wire [{p['width']-1}:0] {p['name']};" for p in outputs]
+    bench = work/"bench.sv"
+    bench.write_text("`timescale 1ps/1ps\nmodule third_opinion;\n" + "\n".join(declared)
+                     + f"\n{design['top']} dut({pins});\ninitial begin\n" + "\n".join(lines) + "\n$finish;\nend\nendmodule\n")
+    code, _ = call(["iverilog", "-g2012", "-DSYNTHESIS", "-s", "third_opinion", "-o", work/"third", bench,
+                    *[f"-I{d}" for d in design["incdirs"]], *design["files"]], 90)
+    if code:
+        return None
+    code, log = call(["vvp", (work/"third").resolve()], 90, cwd=work)
+    trace = [line.split()[1:] for line in log.splitlines() if line.startswith("#V#")]
+    return trace if code == 0 and len(trace) == 3*len(rows) else None
+
+
+def contradictions(trace, runs, first):
+    """Known source bits, and those that every choice value of the model denies."""
+    known = denied = 0
+    for k in range(first, len(trace)):
+        for j, word in enumerate(trace[k]):
+            for b, bit in enumerate(reversed(word)):
+                if bit in "01":
+                    known += 1
+                    denied += {(run[k][j] >> b) & 1 for run in runs} == {1 - int(bit)}
+    return known, denied
+
+
+def compare(design, c, work, dependencies=()):
     """Grade one built circuit. Paths in `design` are relative to the current directory."""
     info = c.info
     if any(p.get("direction") == "inout" for p in info["inputs"]):
@@ -131,7 +171,13 @@ def compare(design, c, work):
         return dict(status="skipped", reason="unpacked array port")
     if code:
         return dict(status="skipped", reason="Verilator rejects the source", detail=log[-400:])
-    code, log = call([work/"obj"/"sim", work/"words.txt"], 60)
+    # Verilator opens memory images relative to its own directory at run time.
+    for row in dependencies:
+        name = row.get("literal", "/")
+        if not name.startswith("/") and ".." not in name:
+            (work/name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(row["path"], work/name)
+    code, log = call([(work/"obj"/"sim").resolve(), "words.txt"], 60, cwd=work)
     shutil.rmtree(work/"obj", ignore_errors=True)
     if code:
         return dict(status="skipped", reason="Verilator run failed", detail=log[-400:])
@@ -178,13 +224,22 @@ def compare(design, c, work):
     wrong = [(k, n, a, b) for k in range(first, len(actual)) for n, a, b in zip(labels, actual[k], expected[k]) if a != b]
     moving = sum(len({r[j] for r in expected[first:]}) > 1 for j in range(len(labels)))
     result = dict(outputs=len(labels), moving=moving, choices=len(info["choices"]))
-    if wrong and info["choices"]:
-        # A difference is explained if the model leaves exactly those bits open.
-        code, other = evaluate(True)
-        if code == 0 and all((actual[k][j] ^ expected[k][j]) & ~(actual[k][j] ^ other[k][j]) == 0
-                             for k in range(first, len(actual)) for j in range(len(labels))):
-            return dict(result, status="agree up to open bits", differences=len(wrong))
     if wrong:
-        return dict(result, status="inconclusive" if info["choices"] else "mismatch", differences=len(wrong),
-                    ports=sorted({w[1] for w in wrong})[:6], first=str(wrong[0]))
+        runs = [actual]
+        if info["choices"]:
+            # A difference is explained if the model leaves exactly those bits open.
+            code, other = evaluate(True)
+            if code == 0:
+                runs.append(other)
+                if all((actual[k][j] ^ expected[k][j]) & ~(actual[k][j] ^ other[k][j]) == 0
+                       for k in range(first, len(actual)) for j in range(len(labels))):
+                    return dict(result, status="agree up to open bits", differences=len(wrong))
+        result.update(differences=len(wrong), ports=sorted({w[1] for w in wrong})[:6], first=str(wrong[0]))
+        trace = icarus(design, info, clocks, data, rows, outputs, work)
+        if trace is not None:
+            known, denied = contradictions(trace, runs, first)
+            result.update(icarus_known=known, icarus_denied=denied)
+            if known and not denied:
+                return dict(result, status="agree with Icarus, not Verilator")
+        return dict(result, status="inconclusive" if info["choices"] and trace is None else "mismatch")
     return dict(result, status="agree")

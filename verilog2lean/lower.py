@@ -132,6 +132,9 @@ class Circuit:
         if op == "bmux":
             index = self.read(signals["S"])
             return arithmetic("shr", a, self.scaled(index, w), w, False, False)
+        if op == "demux":
+            index = self.read(signals["S"])
+            return arithmetic("shl", a, self.scaled(index, a.w), w, False, False)
         if "B" not in signals:
             return unary(op, a, w, sa)
         sb = bool(param(c, "B_SIGNED", "0"))
