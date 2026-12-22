@@ -67,7 +67,8 @@ def scan(root, repo, seen):
             packages.setdefault(m[1], []).append((test, rel))
         for m in re.finditer(r"\binterface\s+(?:automatic\s+)?(\w+)\s*[#(;]", body):
             defs.setdefault(m[1], []).append((test, rel))
-    folders = sorted({os.path.dirname(r) for r in text})
+    # Include roots may hold only subdirectories, as in include/common_cells/x.svh.
+    folders = sorted({str(d) for r in text for d in Path(r).parents if str(d) != "."})
     includes = {r: set(re.findall(r'`include\s+"([^"]+)"', (root / r).read_text(errors="replace"))) for r in text}
 
     def nearest(options, here):

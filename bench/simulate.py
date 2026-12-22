@@ -3,8 +3,9 @@
 Verilator parses the original source with its own front end, so agreement
 exercises parsing, elaboration, lowering and evaluation together. Registers
 start at zero or at their declared initial value in both runs. A design with
-choice inputs runs with all choices zero. A difference there is inconclusive,
-because another choice could match."""
+choice inputs runs with all choices zero. Bits that differ are then compared
+with a run on all ones. If the model leaves each of them open, the runs agree
+up to open bits. Otherwise the result is inconclusive."""
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,8 @@ import random
 import re
 import shutil
 import subprocess
+
+from verilog2lean.lower import LATCH
 
 ROOT = Path(__file__).resolve().parents[1]
 CYCLES = 80
@@ -27,6 +30,11 @@ template<class T> void put(T&p,const uint32_t*w){ if(sizeof(T)==8) p=(T)(((uint6
 template<std::size_t N> void put(VlWide<N>&p,const uint32_t*w){for(size_t i=0;i<N;i++)p[i]=w[i];}
 template<class T> void show(const T&p){printf(" %llx",(unsigned long long)p);}
 template<std::size_t N> void show(const VlWide<N>&p){printf(" ");for(size_t i=N;i--;)printf("%08x",p[i]);}
+// Element order of an unpacked array port depends on its declaration. Do not guess.
+template<class T,std::size_t N> void put(VlUnpacked<T,N>&,const uint32_t*)=delete;
+template<class T,std::size_t N> void show(const VlUnpacked<T,N>&)=delete;
+template<class T,std::size_t N> void put(T(&)[N],const uint32_t*)=delete;
+template<class T,std::size_t N> void show(T(&)[N])=delete;
 int main(int, char**argv){VerilatedContext c;Vm t{&c};std::ifstream f(argv[1]);std::vector<uint32_t> s;uint32_t x;while(f>>x)s.push_back(x);
 const uint32_t*p=s.data();@LOW@ for(int k=0;k<@CYCLES@;k++){@SET@ t.eval();@SHOW@ @HIGH@ t.eval();@SHOW@ @LOW@ t.eval();@SHOW@} return 0;}
 '''
@@ -35,6 +43,7 @@ namespace Simulation
 open Verilog2Lean.Circuit Generated
 def load (row : Array Nat) (clk : Nat) (events : List Nat) : Env :=
   let t : Cache := (({ports} : List (Nat × Nat)).zipIdx).foldl (fun t (p, k) => t.insert p row[k]!) ∅
+  let t := ({choices} : List (Nat × Nat × Nat)).foldl (fun t (w, i, v) => t.insert (w, i) v) t
   let t := ({clocks} : List Nat).foldl (fun t i => t.insert (1, i) clk) t
   overlay zeros (events.foldl (fun t i => t.insert (1, i) 1) t)
 def emit (o : Env) : String :=
@@ -108,7 +117,7 @@ def compare(design, c, work):
     text = HARNESS
     for key, value in dict(
             SET="".join(f"put({port(p['name'])},p);p+={len(words(0, p['width']))};" for p in data),
-            SHOW='printf("T");' + "".join(f"show({port(p['name'])});" for p in outputs) + 'printf("\\n");',
+            SHOW='printf("#V#");' + "".join(f"show({port(p['name'])});" for p in outputs) + 'printf("\\n");',
             LOW=level(0), HIGH=level(1), CYCLES=str(CYCLES)).items():
         text = text.replace(f"@{key}@", value)
     (work/"main.cpp").write_text(text)
@@ -118,40 +127,50 @@ def compare(design, c, work):
                       "--prefix", "Vm", "--top-module", design["top"], "-Mdir", work/"obj", "-CFLAGS", "-O0",
                       "-MAKEFLAGS", "OPT_FAST=-O0 OPT_SLOW=-O0 OPT_GLOBAL=-O0 OBJCACHE=ccache", "-o", "sim",
                       *[f"-I{here/d}" for d in design["incdirs"]], *[here/f for f in design["files"]], work/"main.cpp"], 200)
+    if "deleted function" in log:
+        return dict(status="skipped", reason="unpacked array port")
     if code:
         return dict(status="skipped", reason="Verilator rejects the source", detail=log[-400:])
     code, log = call([work/"obj"/"sim", work/"words.txt"], 60)
     shutil.rmtree(work/"obj", ignore_errors=True)
     if code:
         return dict(status="skipped", reason="Verilator run failed", detail=log[-400:])
-    expected = [[int(x, 16) for x in line.split()[1:]] for line in log.splitlines() if line.startswith("T")]
+    # A distinct mark, since the design itself may print.
+    expected = [[int(x, 16) for x in line.split()[1:]] for line in log.splitlines() if line.startswith("#V#")]
     events = lambda edge: [e["id"] for e in info["events"] if e["clock"]["edge"] == edge]
     edge = info["clock"]["edge"] if info["clock"] else None
     # Pure level models step only by settling. Synchronous models never settle.
-    settle = SETTLE if c.levels or c.events or any(r["kind"].endswith("latch") for r in info["registers"]) else 0
+    settle = SETTLE if c.levels else 2 if c.events or any(r["kind"] in LATCH for r in info["registers"]) else 0
     phase = lambda before, after, name: (
         f"({before}, {after}, {events(name) if name else []}, "
         f"{str(bool(name) and (c.events or edge == name)).lower()})")
     initial = [(r["width"], r["id"], int(r.get("init", "0").replace("x", "0"), 2)) for r in info["registers"]]
     pairs = lambda xs: "[" + ", ".join(f"({', '.join(map(str, x))})" for x in xs) + "]"
     model = c.emit().replace("#print axioms compiled_trace\n", "").split("\n", 1)[1]
-    driver = DRIVER
-    for key, value in dict(ports=pairs((p["width"], p["id"]) for p in data),
-                           clocks=str([p["id"] for p in info["inputs"] if p["name"] in clocks]),
-                           outputs=pairs((p["width"], p["id"]) for p in outputs), initial=pairs(initial),
-                           stimulus=json.dumps(str((work/"rows.txt").resolve())), settle=str(settle),
-                           phases="[" + ", ".join([phase(0, 0, None), phase(0, 1, "rising"), phase(1, 0, "falling")]) + "]").items():
-        driver = driver.replace("{" + key + "}", value)
     (work/"rows.txt").write_text("".join((" ".join(map(str, r)) or "0") + "\n" for r in rows))
-    check = work/"Check.lean"
-    check.write_text((ROOT/"differential"/"Evaluate.lean").read_text() + "\n" + model + driver)
     env = dict(os.environ, LEAN_PATH=str(ROOT/".lake/build/lib/lean"), LEAN_NUM_THREADS="1")
-    code, log = call(["lean", "-s", "64000", check.resolve()], 150, env=env)
+
+    def evaluate(ones):
+        driver = DRIVER
+        choices = [(p["width"], p["id"], (1 << p["width"])-1 if ones else 0) for p in info["choices"]]
+        for key, value in dict(ports=pairs((p["width"], p["id"]) for p in data), choices=pairs(choices),
+                               clocks=str([p["id"] for p in info["inputs"] if p["name"] in clocks]),
+                               outputs=pairs((p["width"], p["id"]) for p in outputs), initial=pairs(initial),
+                               stimulus=json.dumps(str((work/"rows.txt").resolve())), settle=str(settle),
+                               phases="[" + ", ".join([phase(0, 0, None), phase(0, 1, "rising"), phase(1, 0, "falling")]) + "]").items():
+            driver = driver.replace("{" + key + "}", value)
+        check = work/"Check.lean"
+        check.write_text((ROOT/"differential"/"Evaluate.lean").read_text() + "\n" + model + driver)
+        code, log = call(["lean", "-s", "64000", check.resolve()], 150, env=env)
+        if code:
+            return code, log
+        return 0, [[int(x) for x in line.split()[1:]] for line in log.splitlines() if line.startswith("T")]
+
+    code, actual = evaluate(False)
     if code == -9:
         return dict(status="timeout")
     if code:
-        return dict(status="lean error", detail=log[-600:])
-    actual = [[int(x) for x in line.split()[1:]] for line in log.splitlines() if line.startswith("T")]
+        return dict(status="lean error", detail=actual[-600:])
     if len(actual) != len(expected):
         return dict(status="harness error", detail=f"{len(actual)} samples against {len(expected)}")
     first = 3*WARMUP if info["registers"] else 0
@@ -159,6 +178,12 @@ def compare(design, c, work):
     wrong = [(k, n, a, b) for k in range(first, len(actual)) for n, a, b in zip(labels, actual[k], expected[k]) if a != b]
     moving = sum(len({r[j] for r in expected[first:]}) > 1 for j in range(len(labels)))
     result = dict(outputs=len(labels), moving=moving, choices=len(info["choices"]))
+    if wrong and info["choices"]:
+        # A difference is explained if the model leaves exactly those bits open.
+        code, other = evaluate(True)
+        if code == 0 and all((actual[k][j] ^ expected[k][j]) & ~(actual[k][j] ^ other[k][j]) == 0
+                             for k in range(first, len(actual)) for j in range(len(labels))):
+            return dict(result, status="agree up to open bits", differences=len(wrong))
     if wrong:
         return dict(result, status="inconclusive" if info["choices"] else "mismatch", differences=len(wrong),
                     ports=sorted({w[1] for w in wrong})[:6], first=str(wrong[0]))

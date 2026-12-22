@@ -36,15 +36,18 @@ def reference(d, cache):
     """Does an ordinary flow elaborate this module with default parameters?"""
     key = hashlib.sha256(json.dumps([d["id"], d["file"], d["files"], d["incdirs"]]).encode()).hexdigest()[:24]
     path = cache / f"{key}.json"
-    if path.exists():
-        return json.loads(path.read_text())
+    result = json.loads(path.read_text()) if path.exists() else dict(front_end=None, errors={})
+    if result["front_end"]:
+        return result
     include, files = " ".join("-I"+x for x in d["incdirs"]), " ".join(d["files"])
     finish = f"hierarchy -check -top {d['top']}; proc; flatten; tribuf; check"
     attempts = [("yosys", [os.environ.get("YOSYS", "yosys"), "-q", "-p", f"read_verilog -sv {include} {files}; {finish}"]),
                 ("slang", [os.environ.get("YOSYS_SLANG", "yowasp-yosys"), "-q", "-p",
-                           f"read_slang -j 1 --top {d['top']} -D SYNTHESIS=1 {include} {files}; {finish}"])]
-    result = dict(front_end=None, errors={})
+                           f"read_slang -j 1 --unroll-limit 65536 --top {d['top']} -D SYNTHESIS=1 {include} {files}; {finish}"])]
+    attempts.append(("slang (single unit)", [x.replace("-j 1", "-j 1 --single-unit") for x in attempts[1][1]]))
     for name, command in attempts:
+        if name in result["errors"]:
+            continue
         code, log = run_with_stderr(command)
         if code == 0:
             result.update(front_end=name, conflict="multiple conflicting drivers" in log)
@@ -52,6 +55,19 @@ def reference(d, cache):
         result["errors"][name] = log[-300:]
     path.write_text(json.dumps(result))
     return result
+
+
+def observable(d, ref):
+    """Does the reference see an output, or an assertion? Otherwise no behavior exists to model."""
+    include, files = " ".join("-I"+x for x in d["incdirs"]), " ".join(d["files"])
+    if ref["front_end"] == "yosys":
+        tool, read = os.environ.get("YOSYS", "yosys"), f"read_verilog -sv {include} {files}"
+    else:
+        tool, read = os.environ.get("YOSYS_SLANG", "yowasp-yosys"), (
+            f"read_slang -j 1 --unroll-limit 65536{' --single-unit' if 'unit' in ref['front_end'] else ''} --top {d['top']} -D SYNTHESIS=1 {include} {files}")
+    code, _ = run_with_stderr([tool, "-q", "-p", f"{read}; hierarchy -check -top {d['top']}; proc; flatten; "
+                               f"cd {d['top']}; select -assert-min 1 o:* t:$check t:$assert"])
+    return code == 0
 
 
 def run_with_stderr(command):
@@ -75,12 +91,16 @@ def grade(job):
                    gates=len(c.info["gates"]), registers=len(c.info["registers"]), choices=len(c.info["choices"]))
     except (Unsupported, subprocess.TimeoutExpired, RecursionError, MemoryError, ValueError, KeyError) as e:
         row["error"] = f"{type(e).__name__}: {e}"[-1500:]
-        return dict(row, grade="refused as required" if ref["conflict"] else "refused", seconds=round(time.time()-started, 1))
+        grade_name = "refused as required" if ref["conflict"] else "refused" if observable(d, ref) else "nothing to observe"
+        return dict(row, grade=grade_name, seconds=round(time.time()-started, 1))
     row["grade"] = "accepted despite a conflict" if ref["conflict"] else "accepted"
     if args["simulate"] and n % args["simulate"] == 0:
         work = args["work"] / hashlib.sha256((d["id"]+d["file"]).encode()).hexdigest()[:16]
-        row["simulation"] = compare(d, c, work)
-        if row["simulation"]["status"] in ("agree", "skipped"):
+        try:
+            row["simulation"] = compare(d, c, work)
+        except (ValueError, OSError, KeyError) as e:
+            row["simulation"] = dict(status="harness error", detail=repr(e)[:300])
+        if row["simulation"]["status"] in ("agree", "agree up to open bits", "skipped"):
             shutil.rmtree(work, ignore_errors=True)
     return dict(row, seconds=round(time.time()-started, 1))
 

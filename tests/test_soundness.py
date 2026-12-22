@@ -56,6 +56,14 @@ class Soundness(unittest.TestCase):
                       "always @* case (k) 0: y = d; 1: y = ~d; 2: y = 0; 3: y = 5; default: y = 4'bx; endcase endmodule")
         self.assertEqual(c.info["choices"], [])
 
+    def test_case_directives_stay_open(self):
+        text = ("module dut(input [1:0] s, input a, b, output reg y); always @* case (1'b1) %s "
+                "s[0]: y = a; s[1]: y = b; endcase endmodule")
+        c = self.auto(text % "// synopsys full_case parallel_case\n")
+        self.assertIn("pragmas", [r["option"] for r in self.meta()["relaxations"]])
+        # Neither an unmatched nor a doubly matched selector has a fixed value.
+        self.assertEqual(sorted(x["reason"] for x in c.info["choices"]), ["parallel mux multiple selects", "unknown"])
+
     def test_division_by_zero_is_open(self):
         text = "module dut(input [3:0] a, b, output [3:0] y); assign y = a / %s; endmodule"
         self.assertEqual(self.auto(text % "4'd3").info["choices"], [])
@@ -65,6 +73,32 @@ class Soundness(unittest.TestCase):
         c = self.auto("package p; localparam int K = 3; endpackage\nmodule dut import p::*; #(parameter W = 4)"
                       "(input logic [W-1:0] a, output logic [W-1:0] y); assign y = a + K; endmodule")
         self.assertEqual(len(c.info["gates"]), 1)
+
+    def test_only_compiled_text_is_judged(self):
+        body = "module dut(input a, output y); %s assign y = a; endmodule"
+        off = "`ifndef SYNTHESIS\ninitial force y = 0;\n`else\n`endif\n"
+        on = "`ifdef SYNTHESIS\ninitial force y = 0;\n`endif\n"
+        self.auto(body % off)
+        with self.assertRaisesRegex(Unsupported, "unsynthesized"):
+            self.auto(body % on)
+        with self.assertRaisesRegex(Unsupported, "unsynthesized"):
+            self.auto("`define SIM\n" + body % off.replace("ifndef SYNTHESIS", "ifdef SIM"))
+
+    def test_word_loops_are_not_bit_loops(self):
+        c = self.auto("module dut(input [4:0] g, output [4:0] b); assign b = g ^ (b >> 1); endmodule")
+        self.assertEqual(len(c.info["gates"]), 5)
+        with self.assertRaisesRegex(Unsupported, "cycle"):
+            self.auto("module dut(input [4:0] g, output [4:0] b); assign b = g ^ {b[3:0], b[4]}; endmodule")
+
+    def test_write_collisions_between_processes_stay_open(self):
+        head = "module dut(input clk, w, v, input [1:0] a, b, input [3:0] d, e, output [3:0] y); reg [3:0] m [0:3]; assign y = m[a];"
+        one = "always @(posedge clk) begin if (w) m[a] <= d; if (v) m[b] <= e; end endmodule"
+        two = "always @(posedge clk) if (w) m[a] <= d; always @(posedge clk) if (v) m[b] <= e; endmodule"
+        apart = "always @(posedge clk) if (w) m[a] <= d; always @(posedge clk) if (!w) m[b] <= e; endmodule"
+        reasons = lambda text: [x["reason"] for x in self.auto(head + text).info["choices"]]
+        self.assertEqual(reasons(one), [])
+        self.assertEqual(reasons(two), ["simultaneous writes from two processes"])
+        self.assertEqual(reasons(apart), [])
 
     def test_delays_need_an_explicit_reading(self):
         self.auto("module dut(input clk, d, output reg q); always @(posedge clk) q <= #1 d; endmodule")

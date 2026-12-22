@@ -8,7 +8,8 @@ DFF = {"$dff", "$dffe", "$sdff", "$sdffe", "$sdffce"}
 ASYNC = {"$adff", "$adffe", "$aldff", "$aldffe", "$dffsr", "$dffsre"}
 LATCH = {"$dlatch", "$adlatch", "$dlatchsr", "$sr"}
 CHECKS = {"$check", "$assert", "$assume", "$cover", "$live", "$fair"}
-FEATURES = {"levels", "latches", "tristate", "assertions"}
+FEATURES = {"levels", "latches", "tristate", "assertions", "opaque"}
+FREE = {"$anyseq", "$anyconst"}
 MEMORY_BITS = 1 << 22
 
 
@@ -53,6 +54,7 @@ class Circuit:
         self.info["event_mode"] = events
         self.info["features"] = sorted(self.features)
         self.info["checks"] = []
+        self.info["opaque"] = []
         self.info["initial_state"] = "arbitrary"
         self.info["init_attributes"] = {name: wire["attributes"]["init"]
             for name, wire in module["netnames"].items() if "init" in wire["attributes"]}
@@ -117,6 +119,8 @@ class Circuit:
         signals = c["connections"]
         if op == "tribuf":
             return self.tristate(c)
+        if op in ("anyseq", "opaque"):
+            return self.choice(len(signals["Y"]), "free formal input" if op == "anyseq" else "opaque cell output")
         w = len(signals["Y"])
         sa = bool(param(c, "A_SIGNED", "0"))
         if op == "mux":
@@ -313,8 +317,11 @@ class Circuit:
         value = inp(total, idx)
         clocked = c["parameters"]["WR_CLK_ENABLE"][::-1]
         rising = c["parameters"]["WR_CLK_POLARITY"][::-1]
-        # A later port has priority, so the ports apply in ascending order.
-        for p in range(param(c, "WR_PORTS")):
+        ports = param(c, "WR_PORTS")
+        priority = c["parameters"].get("WR_PRIORITY_MASK", "0")[::-1]
+        applied = []
+        # Within one process a later write wins, so ports apply in ascending order.
+        for p in range(ports):
             enables = signals["WR_EN"][p*width:(p+1)*width]
             bits = signals["WR_DATA"][p*width:(p+1)*width]
             where = signals["WR_ADDR"][p*abits:(p+1)*abits]
@@ -335,11 +342,34 @@ class Circuit:
                     after = edge.mux(after, value)
             elif not self.levels:
                 raise Unsupported("level-sensitive memory write", need="levels")
+            for q, rivals, at, happens in applied:
+                if priority[p*ports+q:p*ports+q+1] == "1":
+                    continue
+                # Two processes, one address. The source fixes no order.
+                overlap = [a if b != "0" and a != "0" else "0" for a, b in zip(enables, rivals)]
+                if set(overlap) == {"0"} or self.never_meet(enables, rivals, where, at):
+                    continue
+                both = self.read(rivals).bin("and", enable)
+                same = self.read(where).cmp("eq", self.read(at))
+                for x in (happens, edge if clocked[p] == "1" else None, ok):
+                    same = same if x is None else same.bin("and", x)
+                doubt = same.mux(place(both), lit(total, 0))
+                some = place(self.choice(width, "simultaneous writes from two processes"))
+                after = after.bin("and", doubt.inv()).bin("or", some.bin("and", doubt))
+            applied.append((p, enables, where, edge if clocked[p] == "1" else None))
             gate = self.allocate("gates", f"{self.label}.write{p}", total, kind="$memwr",
                                  src=c["attributes"].get("src"))
             self.bindings["gates"].append((gate, after))
             value = inp(total, gate)
         return value
+
+    def never_meet(self, enables, rivals, where, at):
+        """Distinct addresses or exclusive enables, from the select logic."""
+        if any(a != b and a in ("0", "1") and b in ("0", "1") for a, b in zip(where, at)):
+            return True
+        pairs = {(a, b) for a, b in zip(enables, rivals) if a != "0" and b != "0"}
+        return all("1" not in p and self.facts.exclusive(list(p)) for p in pairs if p[0] != p[1]) and \
+            all(a != b for a, b in pairs)
 
     def checked(self, name, c):
         """Expose an assertion as an output, never as an assumption."""
@@ -358,6 +388,7 @@ class Circuit:
         """Sort cells into storage, combinational producers and obligations."""
         m = self.module
         producers, comb, storage, latches, memories, checks = {}, {}, {}, {}, {}, {}
+        self.constants = storage_free = {}
         def produce(name, bits):
             for b in bits:
                 if b in producers:
@@ -396,6 +427,22 @@ class Circuit:
                     raise Unsupported(f"unsupported cell {kind} at {name}", need="tristate")
                 comb[name] = c
                 produce(name, wires["Y"])
+            elif kind == "$anyconst":
+                storage_free[name] = c
+            elif kind == "$anyseq":
+                comb[name] = c
+                produce(name, wires["Y"])
+            elif not kind.startswith("$") or kind.startswith("$paramod"):
+                # A cell without a body. Its outputs may do anything at any time.
+                if "inout" in c["port_directions"].values():
+                    raise Unsupported(f"opaque cell {kind} with a bidirectional pin at {name}")
+                if "opaque" not in self.features:
+                    raise Unsupported(f"unsupported cell {kind} at {name}", need="opaque")
+                pins = [b for k in sorted(outputs) for b in wires[k]]
+                self.info["opaque"].append(dict(name=name, type=kind, src=c["attributes"].get("src")))
+                if pins:
+                    comb[name] = dict(c, type="$opaque", connections=dict(Y=pins), port_directions=dict(Y="output"))
+                    produce(name, pins)
             elif kind.startswith("$") and outputs == {"Y"} and "A" in wires:
                 comb[name] = c
                 produce(name, wires["Y"])
@@ -407,7 +454,7 @@ class Circuit:
         m = self.module
         ports = m["ports"]
         producers, comb, storage, latches, memories, checks = self.classify()
-        self.driven = set(producers) | {b for c in storage.values() for b in c["connections"]["Q"]}
+        self.driven = set(producers) | {b for c in self.constants.values() for b in c["connections"]["Y"]} | {b for c in storage.values() for b in c["connections"]["Q"]}
         inouts = {}
         for name, port in ports.items():
             bits = port["bits"]
@@ -449,6 +496,11 @@ class Circuit:
                 key = (self.clock_bits[clk[0]], "rising" if rising else "falling")
                 self.edge_for[idx] = self.domains[key]
                 self.info["registers"][-1]["event"] = self.domains[key]
+        for name, c in self.constants.items():
+            y = c["connections"]["Y"]
+            idx = self.allocate("registers", wire_names.get(tuple(y), name), len(y), cell=name, kind=c["type"])
+            self.drive(y, idx)
+            self.bindings["next"].append((idx, inp(len(y), idx)))
         for name, c in latches.items():
             q = c["connections"]["Q"]
             latch_ids[name] = self.allocate("registers", wire_names.get(tuple(q), name), len(q),

@@ -278,9 +278,81 @@ def settle_private(module, cells, facts):
             visit((name, "D", 0), wires["D"], enable, 0)
 
 
+BITWISE = {"$not", "$pos", "$and", "$or", "$xor", "$xnor", "$mux", "$pmux", "$bwmux"}
+
+
+def looped(cells):
+    """Combinational cells on a cycle through whole words, by Tarjan's method."""
+    source = {b: n for n, c in cells.items() if [k for k, v in c["port_directions"].items() if v == "output"] == ["Y"]
+              for b in c["connections"]["Y"]}
+    index, low, on, stack, found = {}, {}, set(), [], set()
+    def inputs(n):
+        c = cells[n]
+        return {source[b] for k, bits in c["connections"].items() if k != "Y" for b in bits if b in source}
+    graph = {n: inputs(n) for n in set(source.values())}
+    for root in graph:
+        if root in index:
+            continue
+        work = [(root, iter(graph[root]))]
+        index[root] = low[root] = len(index)
+        stack.append(root)
+        on.add(root)
+        while work:
+            n, rest = work[-1]
+            for m in rest:
+                if m not in index:
+                    index[m] = low[m] = len(index)
+                    stack.append(m)
+                    on.add(m)
+                    work.append((m, iter(graph[m])))
+                    break
+                if m in on:
+                    low[n] = min(low[n], index[m])
+            else:
+                work.pop()
+                if work:
+                    low[work[-1][0]] = min(low[work[-1][0]], low[n])
+                if low[n] == index[n]:
+                    part = []
+                    while not part or part[-1] != n:
+                        part.append(stack.pop())
+                        on.discard(part[-1])
+                    if len(part) > 1 or n in graph[n]:
+                        found.update(part)
+    return found
+
+
+def split_loops(cells):
+    """Cut bitwise words on a cycle into bits. Real cycles remain and are refused."""
+    out = dict(cells)
+    for n in looped(cells):
+        c = cells[n]
+        wires, kind = c["connections"], c["type"]
+        width = len(wires["Y"])
+        if kind not in BITWISE or width == 1:
+            continue
+        del out[n]
+        for i in range(width):
+            pins = dict(Y=[wires["Y"][i]])
+            for k in wires:
+                if k == "Y":
+                    continue
+                if k == "S" and kind in ("$mux", "$pmux"):
+                    pins[k] = wires[k]
+                elif k == "B" and kind == "$pmux":
+                    pins[k] = wires[k][i::width]
+                else:
+                    pins[k] = [Facts.operand(c, k, i)]
+            signs = {k: "0" for k in ("A_SIGNED", "B_SIGNED") if k in c["parameters"]}
+            name = f"{n}[{i}]"
+            out[name] = dict(c, name=name, connections=pins, parameters={**c["parameters"], **signs})
+    return out
+
+
 def simplify(module):
     """Drop don't-cares that no execution can observe, then drop unused logic."""
-    module = dict(module, cells={n: dict(c, name=n) for n, c in module["cells"].items()})
+    named = {n: dict(c, name=n) for n, c in module["cells"].items()}
+    module = dict(module, cells=split_loops(named))
     facts = Facts(module["cells"])
     cells = {}
     for name, c in module["cells"].items():
@@ -302,7 +374,7 @@ def simplify(module):
     settle_private(module, cells, facts)
     combinational = {n for n, c in cells.items()
                      if [k for k, v in c["port_directions"].items() if v == "output"] == ["Y"]
-                     and c["type"].startswith("$")}
+                     and c["type"].startswith("$") and c["type"] != "$anyconst"}
     source = {b: n for n in combinational for b in cells[n]["connections"]["Y"]}
     pending = [b for p in module["ports"].values() if p["direction"] != "input" for b in p["bits"]]
     live = set(cells) - combinational

@@ -20,7 +20,7 @@ def front_ends(options):
         return [options]
     found = [options]
     if shutil.which(executable(True)):
-        found.append(replace(options, slang=True))
+        found += [replace(options, slang=True), replace(options, slang=True, single_unit=True)]
     if shutil.which(os.environ.get("SV2V", "sv2v")):
         found.append(replace(options, sv2v=True))
     return found
@@ -30,7 +30,7 @@ def automatic(files, top, params, defines, *, options=None, timeout=120):
     options = options or Options()
     failures = []
     for start in front_ends(options):
-        name = "slang" if start.slang else "sv2v" if start.sv2v else "yosys"
+        name = "slang (single unit)" if start.single_unit else "slang" if start.slang else "sv2v" if start.sv2v else "yosys"
         try:
             c, meta = settle(files, top, params, defines, start, timeout)
         except (Unsupported, subprocess.TimeoutExpired) as e:

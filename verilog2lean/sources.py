@@ -52,6 +52,65 @@ def locate(name, places):
     return None
 
 
+DIRECTIVE = re.compile(rb"\x60(ifdef|ifndef|elsif|else|endif|define|undef|undefineall|include)\b[ \t]*"
+                       rb'("[^"\n]*"|[A-Za-z_$][\w$]*)?')
+
+
+def active(files, incdirs, defines, shared):
+    """Text that survives conditional compilation, per file.
+
+    The guard judges only this text. A `force` in a simulation-only branch is
+    not part of the design. `shared` carries macros from one source file to
+    the next, as read_verilog does and separate compilation units do not."""
+    result, known = {}, set()
+
+    def walk(path, depth):
+        source = Path(path).read_bytes()
+        # Blank comments with equal length, but keep strings and directives.
+        clean = STRINGS.sub(lambda m: m[0] if m[1] else re.sub(rb"[^\n]", b" ", m[0]), source)
+        kept, stack, last = [], [], 0
+        def live():
+            return all(s[0] for s in stack)
+        for m in DIRECTIVE.finditer(clean):
+            if live():
+                kept.append(source[last:m.start()])
+            last = m.end()
+            kind, name = m[1].decode(), (m[2] or b"").decode(errors="replace")
+            if kind in ("ifdef", "ifndef"):
+                on = (name in known) == (kind == "ifdef")
+                stack.append([on, on])
+            elif kind == "elsif" and stack:
+                on = not stack[-1][1] and name in known
+                stack[-1] = [on, stack[-1][1] or on]
+            elif kind == "else" and stack:
+                stack[-1] = [not stack[-1][1], True]
+            elif kind == "endif" and stack:
+                stack.pop()
+            elif live():
+                kept.append(m[0])
+                if kind == "define":
+                    known.add(name)
+                elif kind == "undef":
+                    known.discard(name)
+                elif kind == "undefineall":
+                    known.clear()
+                elif kind == "include" and name.startswith('"') and depth < 40:
+                    target = locate(name[1:-1], [str(Path(path).parent), *incdirs])
+                    if target is not None:
+                        walk(str(target), depth + 1)
+        if live():
+            kept.append(source[last:])
+        result[path] = result.get(path, b"") + b"\n".join(kept)
+
+    base = {"SYNTHESIS", "YOSYS", *defines}
+    for f in files:
+        if not shared or not known:
+            known.clear()
+            known |= base
+        walk(str(Path(f)), 0)
+    return result
+
+
 def dependencies(files, incdirs, digest):
     """Transitive includes, literal memory images and other named data files.
 

@@ -9,7 +9,7 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 from .expr import Unsupported
-from .sources import audit_source, dependencies, simple
+from .sources import active, audit_source, dependencies, simple
 
 
 def digest(data):
@@ -27,6 +27,7 @@ class Options:
     """Every choice that affects elaboration. Stored in the model's sidecar."""
     sv2v: bool = False
     slang: bool = False
+    single_unit: bool = False
     defer: bool = False
     yosys_memory_mib: int | None = None
     incdirs: tuple = ()
@@ -51,12 +52,18 @@ BENIGN = [
     r"Replacing memory \S+ with list of registers",
     r"Resizing cell port \S+ from \d+ bits to \d+ bits",
     r"reg '[^']*' is assigned in a continuous assignment",
+    r"wire '[^']*' is assigned in a block",
+    # Yosys reports loops through whole words. Lowering splits words into bits
+    # and refuses every cycle that remains.
+    r"found logic loop in module",
+    r"Async reset value .* is not constant",  # Becomes $aldff, whose load data is modeled.
     r"Complex async reset for dff",  # Set and clear on one flop, see differential/hardware.
 ]
 ALLOWED = dict(
     tristate=[r"Yosys has only limited support for tri-state logic"],
     undriven=[r"[Ww]ire \S+(?: \[[\d:]+\])? is used but has no driver"],
     implicit_nets=[r"Identifier `[^']*' is implicitly declared"],
+    pragmas=[r"Encountered `(?:translate_o(?:ff|n)|full_case|parallel_case)' comment"],
 )
 
 
@@ -111,9 +118,13 @@ def passes(options):
     steps = ["proc", "flatten"]
     if options.tristate:
         steps.append("tribuf -merge -logic")
-    steps += ["check", "opt_expr -keepdc", "opt_clean"]
+    # Removing logic that nothing reads cannot hide a conflict on a live net.
+    # It drops loop variables that several processes share.
+    steps += ["opt_clean", "check", "opt_expr -keepdc", "opt_clean"]
     # Port sharing would mix the bits of separate writes and hide their enables.
-    steps += ["opt_mem", "opt_mem_priority", "memory_collect"]
+    # Priority masks stay as the processes imply them. A missing priority means
+    # that the source leaves a collision open, which lowering represents.
+    steps += ["opt_mem", "memory_collect"]
     if options.expand_memory:
         steps.append("memory_map -keepdc")
     return "; ".join(steps + ["opt -keepdc", "check"])
@@ -127,14 +138,13 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
     args = [simple(Path(f)) for f in files]
     incdirs = [simple(d) for d in options.incdirs]
     deps, missing = dependencies(args, incdirs, digest)
-    sources, source_notes = [], []
-    for path in args + [d["path"] for d in deps if d["kind"] == "include"]:
-        source = Path(path).read_bytes()
+    source_notes = []
+    shared = not (options.sv2v or options.slang) or options.single_unit
+    for path, source in active(args, incdirs, defines, shared).items():
         notes = audit_source(source, path, options.zero_delay, options.pragmas)
         if notes:
             source_notes.append({"path": path, "occurrences": notes})
-        if len(sources) < len(args):
-            sources.append({"path": path, "sha256": digest(source)})
+    sources = [{"path": path, "sha256": digest(Path(path).read_bytes())} for path in args]
     flags = " ".join(["-D"+ident(name) for name in defines] + ["-I"+d for d in incdirs])
     converted = converter = None
     if options.sv2v:
@@ -143,7 +153,9 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
     check = f"hierarchy -check -top {top}"
     if options.slang:
         generics = "".join(f" -G {ident(k)}={int(v)}" for k, v in sorted(params.items()))
-        read = (f"read_slang -j 1 --top {top} -D SYNTHESIS=1 -D YOSYS=1 {flags}{generics} {' '.join(args)}")
+        # Macros and compilation-unit items stay in their file unless asked otherwise.
+        unit = (" --single-unit" if options.single_unit else "") + (" --ignore-timing" if options.zero_delay else "")
+        read = (f"read_slang -j 1 --unroll-limit 65536{unit} --top {top} -D SYNTHESIS=1 -D YOSYS=1 {flags}{generics} {' '.join(args)}")
         config = check
     else:
         implicit = "" if options.implicit_nets else " -noautowire"
@@ -183,8 +195,10 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
                            timeout=timeout, text=True, errors="replace")
         if p.returncode:
             need = None
-            if re.search(r"implicitly declared", p.stderr):
+            if re.search(r"implicitly declared", p.stderr) and not options.implicit_nets:
                 need = "implicit_nets"
+            elif re.search(r"unsynthesizable timing control", p.stderr) and not options.zero_delay:
+                need = "zero_delay"
             raise Unsupported("Yosys failed: "+p.stderr[-1800:], need=need)
         triage(p.stderr, options)
         data = dst.read_bytes()

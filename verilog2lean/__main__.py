@@ -46,6 +46,7 @@ def main():
     p.add_argument("--latches", action="store_true", help="model level-sensitive latches")
     p.add_argument("--tristate", action="store_true", help="split bidirectional ports into value, input and enable")
     p.add_argument("--assertions", action="store_true", help="expose RTL assertions as one-bit outputs")
+    p.add_argument("--opaque", action="store_true", help="let outputs of cells without a body take any value")
     p.add_argument("--expand-memory", action="store_true", help="split each memory into one register per word")
     p.add_argument("--zero-delay", action="store_true", help="ignore # delays and specify blocks")
     p.add_argument("--pragmas", action="store_true", help="honor translate_off regions as synthesis does")
@@ -54,6 +55,7 @@ def main():
     p.add_argument("--ports-only", action="store_true", help="exclude display-only $print side effects, logged in metadata")
     p.add_argument("--sv2v", action="store_true", help="preprocess SystemVerilog with external sv2v")
     p.add_argument("--slang", action="store_true", help="use the slang front end of YoWASP Yosys")
+    p.add_argument("--single-unit", action="store_true", help="with --slang, share macros between source files")
     p.add_argument("--defer", action="store_true", help="apply parameter overrides at initial elaboration")
     p.add_argument("--yosys-memory-mib", type=int, help="cap Yosys address space with Linux prlimit")
     p.add_argument("--nondet", action="store_true", help="represent X bits and PMUX conflicts by explicit choices")
@@ -68,12 +70,12 @@ def main():
             if name in params:
                 raise Unsupported("duplicate parameter "+name)
             params[name] = int(v, 0)
-        options = Options(sv2v=args.sv2v, slang=args.slang, defer=args.defer,
+        options = Options(sv2v=args.sv2v, slang=args.slang, single_unit=args.single_unit, defer=args.defer,
                           yosys_memory_mib=args.yosys_memory_mib, incdirs=tuple(args.incdir),
                           zero_delay=args.zero_delay, pragmas=args.pragmas,
                           implicit_nets=args.implicit_nets, undriven=args.undriven,
                           tristate=args.tristate, expand_memory=args.expand_memory)
-        features = [k for k in ("levels", "latches", "tristate", "assertions") if getattr(args, k)]
+        features = [k for k in ("levels", "latches", "tristate", "assertions", "opaque") if getattr(args, k)]
         if args.auto:
             if args.nondet or args.events or args.ports_only or features:
                 p.error("--auto chooses the observation model itself")
