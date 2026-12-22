@@ -8,26 +8,13 @@ import resource
 import subprocess
 import time
 
-from .frontend import digest, elaborate
-from .lower import Circuit, Unsupported
+from .expr import Unsupported
+from .frontend import digest
+from .replay import rebuild
 
 
 def reconstruct(model):
-    meta = json.loads(model.with_suffix(".json").read_text())
-    data = model.read_bytes()
-    if digest(data) != meta["lean_sha256"]:
-        raise Unsupported("model digest mismatch")
-    m, fresh = elaborate([s["path"] for s in meta["sources"]], meta["top"],
-                         meta["parameters"], meta["defines"], sv2v=bool(meta.get("sv2v")),
-                         defer=meta.get("defer", False), yosys_memory_mib=meta.get("yosys_memory_mib"))
-    c = Circuit(m, True, events=meta.get("event_mode", False),
-                ports_only=meta.get("ports_only", False)).build()
-    if (fresh.get("sv2v") != meta.get("sv2v") or fresh["sources"] != meta["sources"]
-            or fresh["netlist_sha256"] != meta["netlist_sha256"]
-            or c.emit().encode() != data
-            or any(meta.get(key, []) != c.info[key] for key in ("inputs", "choices", "events"))):
-        raise Unsupported("re-elaboration drift")
-    return c, meta
+    return rebuild(model)
 
 
 def certificate(c):
@@ -54,14 +41,17 @@ end Generated
 """
 
 
-def audit(log):
-    expected = {"compiled_trace", "port_valid", "known_trace"}
+def audit_names(log):
+    """Audited theorem names and any dependency outside the standard three."""
     matches = re.findall(r"^'Generated\.(\w+)' (?:depends on axioms:\s*\[([^\]]*)\]|does not depend on any axioms)$",
                          log, re.MULTILINE)
-    names = [name for name, _ in matches]
     deps = {a.strip() for _, axioms in matches for a in axioms.split(",") if a.strip()}
-    return (set(names) == expected and len(names) == len(expected),
-            sorted(deps - {"propext", "Classical.choice", "Quot.sound"}))
+    return [name for name, _ in matches], sorted(deps - {"propext", "Classical.choice", "Quot.sound"})
+
+
+def audit(log):
+    names, extra = audit_names(log)
+    return sorted(names) == ["compiled_trace", "known_trace", "port_valid"], extra
 
 
 def check(model, dest, timeout=180):

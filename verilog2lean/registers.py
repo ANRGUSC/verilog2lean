@@ -1,17 +1,20 @@
 """Certify the register bank against independently structured cell records."""
 import argparse
-import json
 from pathlib import Path
 import os
 import subprocess
-from .frontend import digest, elaborate
-from .lower import Circuit, param, Unsupported
-from .expr import lit
+from .expr import Unsupported, lit
+from .lower import DFF, param
+from .replay import rebuild
+
+KINDS = DFF | {"$adff", "$adffe"}
 
 
 def cells(c):
     result = []
     for r in c.info["registers"]:
+        if r["kind"] not in KINDS or c.levels:
+            raise Unsupported(f"no register certificate for {r['kind']} in this mode")
         cell = c.module["cells"][r["cell"]]
         wires = cell["connections"]
         def control(key):
@@ -68,17 +71,14 @@ def main():
     args=parser.parse_args()
     if args.out.resolve()==args.model.resolve() or args.out.suffix!=".lean":
         parser.error("use a separate .lean target")
-    meta=json.loads(args.model.with_suffix(".json").read_bytes())
-    m,prov=elaborate([s["path"] for s in meta["sources"]],meta["top"],meta["parameters"],meta["defines"],
-                     sv2v=bool(meta.get("sv2v")),defer=meta.get("defer",False),
-                     yosys_memory_mib=meta.get("yosys_memory_mib"))
-    c=Circuit(m,True,events=meta.get("event_mode",False),ports_only=meta.get("ports_only",False)).build()
+    try:
+        c, _ = rebuild(args.model)
+        extra = certificate(c)
+    except Unsupported as e:
+        parser.error(str(e))
     model = c.emit()
-    if (model!=args.model.read_text() or digest(model.encode())!=meta["lean_sha256"] or
-        any(meta.get(k)!=prov.get(k) for k in ("netlist_sha256","sources","sv2v"))):
-        parser.error("model or elaboration drift")
     args.out.parent.mkdir(parents=True,exist_ok=True)
-    args.out.write_text("import Verilog2Lean.Register\n"+model+"\n"+certificate(c))
+    args.out.write_text("import Verilog2Lean.Register\n"+model+"\n"+extra)
     env = dict(os.environ, LEAN_PATH=str(Path(".lake/build/lib/lean").absolute()))
     subprocess.run(["lean","-DwarningAsError=true",str(args.out)],env=env,check=True)
     print("Checked",len(c.info["registers"]),"register bindings")

@@ -9,7 +9,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import time
 
-from verilog2lean.frontend import elaborate, digest, ident
+from verilog2lean.frontend import Options, elaborate, digest, ident
 from verilog2lean.lower import Circuit, Unsupported
 
 from .check import Interface, contract_object, audit, emit
@@ -112,7 +112,7 @@ def compare(directory, timeout=120):
         raise Unsupported("need an intact checked Lean run or a checked negation")
     start = time.monotonic()
     meta = report["frontend"]
-    if meta["defines"] or meta["sv2v"] or meta["defer"]:
+    if meta["defines"] or meta["sv2v"] or Options.load(meta) != Options():
         raise Unsupported("only direct elaboration with no preprocessor overrides")
     files = [s["path"] for s in meta["sources"]]
     m, current = elaborate(files, meta["top"], meta["parameters"], [])

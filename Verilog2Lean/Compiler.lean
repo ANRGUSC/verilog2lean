@@ -9,8 +9,13 @@ namespace Verilog2Lean.Circuit
 
 abbrev Env := (w : Nat) → Nat → BitVec w
 
+/-- Division truncates toward zero and a remainder takes the dividend's sign.
+The operators are total: a zero divisor gives quotient zero and remainder
+equal to the dividend. HDL division by zero is unspecified, so the importer
+guards every divisor that is not a nonzero constant with a fresh choice. -/
 inductive Binary where
   | and | or | xor | add | sub | mul | shl | lshr | ashr
+  | udiv | urem | sdiv | srem
   deriving DecidableEq, Repr
 
 inductive Cmp where
@@ -28,6 +33,10 @@ def Binary.apply (op : Binary) (a b : BitVec w) : BitVec w :=
   | .shl  => a <<< b.toNat
   | .lshr => a >>> b.toNat
   | .ashr => a.sshiftRight b.toNat
+  | .udiv => a.udiv b
+  | .urem => a.umod b
+  | .sdiv => a.sdiv b
+  | .srem => a.srem b
 
 /-- Lean's definition of a word shift first constructs a natural of up to
 w + b.toNat bits. Avoid constructing it when all bits will be discarded.
@@ -44,6 +53,10 @@ def Binary.fastApply (op : Binary) (a b : BitVec w) : BitVec w :=
   | .shl  => if w ≤ b.toNat then 0 else a <<< b.toNat
   | .lshr => a >>> b.toNat
   | .ashr => a.sshiftRight b.toNat
+  | .udiv => a.udiv b
+  | .urem => a.umod b
+  | .sdiv => a.sdiv b
+  | .srem => a.srem b
 
 @[csimp] theorem Binary.apply_eq_fastApply : @Binary.apply = @Binary.fastApply := by
   funext w op a b

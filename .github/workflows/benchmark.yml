@@ -1,0 +1,37 @@
+name: Benchmark
+on:
+  workflow_dispatch:
+    inputs:
+      split:
+        description: Held-out runs publish totals only
+        type: choice
+        options: [heldout, development]
+        default: heldout
+permissions:
+  contents: read
+jobs:
+  grade:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 350
+    steps:
+      - name: Install prerequisites
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl zstd elan python3 python3-venv build-essential ccache yosys verilator
+          python3 -m venv /opt/formal
+          /opt/formal/bin/pip install yowasp-yosys==0.72.0.0.post1310
+          echo /opt/formal/bin >> "$GITHUB_PATH"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: elan toolchain install "$(cat lean-toolchain)"
+      - run: lake build
+      - run: python3 -m bench.corpus fetch --root /tmp/rtl
+      - run: python3 -m bench.corpus index --root /tmp/rtl
+      - run: python3 -m bench.run --root /tmp/rtl --split ${{ inputs.split }} --simulate 2 --workers 4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: totals
+          path: build/bench/*-summary.json
+          if-no-files-found: error

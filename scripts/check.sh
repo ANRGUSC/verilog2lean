@@ -17,3 +17,6 @@ python3 -m verilog2lean.known build/Counter.lean --out build/CounterKnown.lean
 python3 -m verilog2lean.prove build/Counter.lean --out build/CountProof.lean
 bash examples/slot/check.sh
 python3 differential/run.py --report build/differential.json
+python3 differential/hardware.py
+python3 -m verilog2lean examples/arbiter.sv --top arbiter --auto --check --out build/Arbiter.lean
+python3 -m verilog2lean.invariants build/Arbiter.lean --out build/ArbiterProof.lean

@@ -1,0 +1,615 @@
+{
+ "note": "inspected marks projects whose per-design results were read before the split",
+ "projects": [
+  {
+   "repo": "YosysHQ/picorv32",
+   "family": "YosysHQ",
+   "inspected": false,
+   "commit": "ef203c2b0a3fb793280f5114941416c425c5b461",
+   "split": "development"
+  },
+  {
+   "repo": "olofk/serv",
+   "family": "olofk",
+   "inspected": true,
+   "commit": "f200eb2ed7b69ac1c6b8eddd47654522aeee5ce8",
+   "split": "development"
+  },
+  {
+   "repo": "alexforencich/verilog-axi",
+   "family": "alexforencich",
+   "inspected": true,
+   "commit": "516bd5dadc3365b7f9e225d2af8fe0b8d804fe53",
+   "split": "development"
+  },
+  {
+   "repo": "alexforencich/verilog-axis",
+   "family": "alexforencich",
+   "inspected": true,
+   "commit": "48ff7a7e2ef782cf778d47910cf85835c64b1bce",
+   "split": "development"
+  },
+  {
+   "repo": "alexforencich/verilog-ethernet",
+   "family": "alexforencich",
+   "inspected": true,
+   "commit": "77320a9471d19c7dd383914bc049e02d9f4f1ffb",
+   "split": "development"
+  },
+  {
+   "repo": "alexforencich/verilog-uart",
+   "family": "alexforencich",
+   "inspected": true,
+   "commit": "1b867e53af738e4a8bc7c839ca2f1c07f40382dc",
+   "split": "development"
+  },
+  {
+   "repo": "alexforencich/verilog-i2c",
+   "family": "alexforencich",
+   "inspected": false,
+   "commit": "a65be4045e898a52e791c6ee71f8f79a7cd2e129",
+   "split": "development"
+  },
+  {
+   "repo": "secworks/sha256",
+   "family": "secworks",
+   "inspected": true,
+   "commit": "ccb3c08a2e268dfffd14d0a9f3fc55bf36de2b48",
+   "split": "development"
+  },
+  {
+   "repo": "secworks/aes",
+   "family": "secworks",
+   "inspected": true,
+   "commit": "953247a75a0cc63de0c77fd3c51d85b0fe81e924",
+   "split": "development"
+  },
+  {
+   "repo": "secworks/chacha",
+   "family": "secworks",
+   "inspected": true,
+   "commit": "c853bb38937b4f4616ea9ca9a8667617aa3de065",
+   "split": "development"
+  },
+  {
+   "repo": "secworks/siphash",
+   "family": "secworks",
+   "inspected": true,
+   "commit": "5e83b2914a53c53b5bf82b2e637a17f1669a4075",
+   "split": "development"
+  },
+  {
+   "repo": "ZipCPU/wb2axip",
+   "family": "ZipCPU",
+   "inspected": true,
+   "commit": "2e8d3bc2d26ddc33d1881022a2a2b9d3f0c16b9b",
+   "split": "development"
+  },
+  {
+   "repo": "ZipCPU/wbuart32",
+   "family": "ZipCPU",
+   "inspected": true,
+   "commit": "f43a6b83c3a70fb2ac0696a45c5545b233fb860b",
+   "split": "development"
+  },
+  {
+   "repo": "ZipCPU/cordic",
+   "family": "ZipCPU",
+   "inspected": true,
+   "commit": "8ede08a1865d87a357a3a2c188206e843dd9bde6",
+   "split": "development"
+  },
+  {
+   "repo": "ZipCPU/dspfilters",
+   "family": "ZipCPU",
+   "inspected": true,
+   "commit": "16d7dc3b23af167759693da9caff7c7111805873",
+   "split": "development"
+  },
+  {
+   "repo": "ZipCPU/zipcpu",
+   "family": "ZipCPU",
+   "inspected": true,
+   "commit": "42606d2d6ef55df313772232977621b2d72f0159",
+   "split": "development"
+  },
+  {
+   "repo": "ultraembedded/biriscv",
+   "family": "ultraembedded",
+   "inspected": true,
+   "commit": "6af9c4be5a0807d368eaad5e49af52322e31d073",
+   "split": "development"
+  },
+  {
+   "repo": "ultraembedded/riscv",
+   "family": "ultraembedded",
+   "inspected": false,
+   "commit": "7ae6f803e30f78c6ea3121e73c3adf50ff912730",
+   "split": "development"
+  },
+  {
+   "repo": "ultraembedded/cores",
+   "family": "ultraembedded",
+   "inspected": false,
+   "commit": "cf4d771b5fbfa5ba9a34d58b127af54832c17545",
+   "split": "development"
+  },
+  {
+   "repo": "lowRISC/ibex",
+   "family": "pulp-platform",
+   "inspected": false,
+   "commit": "85b41d552f14f17c3ef7e45d49f92fa216289785",
+   "split": "development"
+  },
+  {
+   "repo": "pulp-platform/common_cells",
+   "family": "pulp-platform",
+   "inspected": true,
+   "commit": "7bc4cf929b4140a340bc485cd39cb821e8fac9ed",
+   "split": "development"
+  },
+  {
+   "repo": "pulp-platform/axi",
+   "family": "pulp-platform",
+   "inspected": true,
+   "commit": "5210dd43453c63c596d5bad32c4e751dec1396e3",
+   "split": "development"
+  },
+  {
+   "repo": "bespoke-silicon-group/basejump_stl",
+   "family": "bespoke-silicon-group",
+   "inspected": true,
+   "commit": "9b141608fee9b1347599bb774bb69462b8edf673",
+   "split": "development"
+  },
+  {
+   "repo": "NVlabs/verilog-eval",
+   "family": "NVlabs",
+   "inspected": true,
+   "commit": "c498220d0a52248f8e3fdffe279075215bde2da6",
+   "split": "development"
+  },
+  {
+   "repo": "hkust-zhiyao/RTLLM",
+   "family": "hkust-zhiyao",
+   "inspected": true,
+   "commit": "51ed553d0ffd32797a1a0a13e051656bf302c81f",
+   "split": "development"
+  },
+  {
+   "repo": "projf/projf-explore",
+   "family": "projf",
+   "inspected": true,
+   "commit": "dd212c2e5e0e0d8bdcf93ba077630dbfd49ae708",
+   "split": "development"
+  },
+  {
+   "repo": "stffrdhrn/sdram-controller",
+   "family": "stffrdhrn",
+   "inspected": false,
+   "commit": "cd6c4c511fae5f5f4df1e234037a40dde9b6b7ab",
+   "split": "heldout"
+  },
+  {
+   "repo": "nmoroze/kronos",
+   "family": "SonalPinto",
+   "inspected": true,
+   "commit": "56fd7e473f16a1af7d05788a9fbabba268d70442",
+   "split": "development"
+  },
+  {
+   "repo": "SonalPinto/kronos",
+   "family": "SonalPinto",
+   "inspected": true,
+   "commit": "13678d47ccae4f889690ec1e0ba648299c7027d8",
+   "split": "development"
+  },
+  {
+   "repo": "darklife/darkriscv",
+   "family": "darklife",
+   "inspected": true,
+   "commit": "09cd936333fddd2183ee006b6874e297033dc25d",
+   "split": "development"
+  },
+  {
+   "repo": "ultraembedded/core_jpeg",
+   "family": "ultraembedded",
+   "inspected": true,
+   "commit": "bb03cce45d0b7459d395486e9e1db3de1b416bd2",
+   "split": "development"
+  },
+  {
+   "repo": "chipsalliance/Cores-VeeR-EL2",
+   "family": "chipsalliance",
+   "inspected": false,
+   "commit": "8066af6a390499a3ef736b407a011fa31c308dab",
+   "split": "development"
+  },
+  {
+   "repo": "openhwgroup/cv32e40p",
+   "family": "pulp-platform",
+   "inspected": true,
+   "commit": "b353438ff469c030c89f6804f3b24a2852880e8b",
+   "split": "development"
+  },
+  {
+   "repo": "WangXuan95/FPGA-FOC",
+   "family": "WangXuan95",
+   "inspected": true,
+   "commit": "3816c6c08f0cab4ff61e9ce9ff829c9f25b62cb3",
+   "split": "development"
+  },
+  {
+   "repo": "WangXuan95/FPGA-SDcard-Reader",
+   "family": "WangXuan95",
+   "inspected": true,
+   "commit": "71d6b36f4df548b71dba1aa32a7ea14846fb5175",
+   "split": "development"
+  },
+  {
+   "repo": "dpretet/async_fifo",
+   "family": "dpretet",
+   "inspected": false,
+   "commit": "606b27ebf9e3c754205d5b6b044c027cd2e84f14",
+   "split": "heldout"
+  },
+  {
+   "repo": "taichi-ishitani/tnoc",
+   "family": "taichi-ishitani",
+   "inspected": true,
+   "commit": "7e9841ff775ea22fba3f222f7bdfe35668345e00",
+   "split": "development"
+  },
+  {
+   "repo": "fpganinja/taxi",
+   "family": "alexforencich",
+   "inspected": true,
+   "commit": "cc70b270b910d369ab1ad7b3855e76399fd461f1",
+   "split": "development"
+  },
+  {
+   "repo": "BrunoLevy/learn-fpga",
+   "family": "BrunoLevy",
+   "inspected": true,
+   "commit": "f5ada24ae6cca67d99889daec2c4ee44a6e59417",
+   "split": "development"
+  },
+  {
+   "repo": "jamieiles/80x86",
+   "family": "jamieiles",
+   "inspected": true,
+   "commit": "a12778b40ae905f82eb2c23ea4ac037f98099fae",
+   "split": "development"
+  },
+  {
+   "repo": "syntacore/scr1",
+   "family": "syntacore",
+   "inspected": false,
+   "commit": "6a4ed70df7f45f639d9b066e44d13eff760357eb",
+   "split": "development"
+  },
+  {
+   "repo": "liangkangnan/tinyriscv",
+   "family": "liangkangnan",
+   "inspected": false,
+   "commit": "7cb8c8aa0676a27bacb574a80ac20a3c4508c939",
+   "split": "heldout"
+  },
+  {
+   "repo": "T-head-Semi/wujian100_open",
+   "family": "T-head-Semi",
+   "inspected": false,
+   "commit": "83e297583bb3454b688f9f27d6bc20ff3276ad32",
+   "split": "heldout"
+  },
+  {
+   "repo": "jbush001/NyuziProcessor",
+   "family": "jbush001",
+   "inspected": false,
+   "commit": "55b7220ab456e75359ac0184128920410b11ed3e",
+   "split": "heldout"
+  },
+  {
+   "repo": "vortexgpgpu/vortex",
+   "family": "vortexgpgpu",
+   "inspected": false,
+   "commit": "5abc4940e9cbf6b7b239ff0b1d1917232578d008",
+   "split": "development"
+  },
+  {
+   "repo": "aolofsson/oh",
+   "family": "aolofsson",
+   "inspected": false,
+   "commit": "7edfcb5f0506fb854449fbe09598a7ec88bb2067",
+   "split": "heldout"
+  },
+  {
+   "repo": "splinedrive/kianRiscV",
+   "family": "splinedrive",
+   "inspected": false,
+   "commit": "ccf75542c545abecd6b3368ee0a2c24e2602e641",
+   "split": "development"
+  },
+  {
+   "repo": "grahamedgecombe/icicle",
+   "family": "grahamedgecombe",
+   "inspected": false,
+   "commit": "a3839c84d155bcf53348fccc3e7b8c5c4acb81c3",
+   "split": "heldout"
+  },
+  {
+   "repo": "tinyfpga/TinyFPGA-Bootloader",
+   "family": "tinyfpga",
+   "inspected": false,
+   "commit": "97f6353540bf7c0d27f5612f202b48f41da75299",
+   "split": "heldout"
+  },
+  {
+   "repo": "jotego/jt12",
+   "family": "jotego",
+   "inspected": false,
+   "commit": "aad286de1a7c84f4d19b662b26934b736777b693",
+   "split": "heldout"
+  },
+  {
+   "repo": "jotego/jt51",
+   "family": "jotego",
+   "inspected": false,
+   "commit": "2ca6601e6e69e1a3a529920506ee0657ccd30513",
+   "split": "heldout"
+  },
+  {
+   "repo": "pConst/basic_verilog",
+   "family": "pConst",
+   "inspected": false,
+   "commit": "2654273b2c4e556a98e806f3a19b52c9b3c74614",
+   "split": "development"
+  },
+  {
+   "repo": "mczerski/SD-card-controller",
+   "family": "mczerski",
+   "inspected": false,
+   "commit": "7a5dfa89744e77840dada990ebf7397a1dbe261d",
+   "split": "development"
+  },
+  {
+   "repo": "tommythorn/yarvi",
+   "family": "tommythorn",
+   "inspected": false,
+   "commit": "1fa4014267b0628be37e3ec0b71c4627456c9acb",
+   "split": "development"
+  },
+  {
+   "repo": "dawsonjon/fpu",
+   "family": "dawsonjon",
+   "inspected": false,
+   "commit": "c45d5e0a9f1b7e945e2be6770dbc1203825a05c4",
+   "split": "heldout"
+  },
+  {
+   "repo": "Wren6991/Hazard3",
+   "family": "Wren6991",
+   "inspected": false,
+   "commit": "8af992930f71a69b0e06c38734c1094f41a05ca0",
+   "split": "heldout"
+  },
+  {
+   "repo": "marmolejo/zet",
+   "family": "marmolejo",
+   "inspected": false,
+   "commit": "aaad74d51a4b558e48031df20d80f20e350cd771",
+   "split": "development"
+  },
+  {
+   "repo": "ridecore/ridecore",
+   "family": "ridecore",
+   "inspected": false,
+   "commit": "200c6a663e01cb2231004bb2543e7ce8b1c92cca",
+   "split": "development"
+  },
+  {
+   "repo": "openrisc/mor1kx",
+   "family": "openrisc",
+   "inspected": false,
+   "commit": "e0b29932f77055c4ca5307165282c7895efae430",
+   "split": "heldout"
+  },
+  {
+   "repo": "hdl-util/hdmi",
+   "family": "hdl-util",
+   "inspected": false,
+   "commit": "517e21413d90affef34584c535e366be85a6b4cb",
+   "split": "heldout"
+  },
+  {
+   "repo": "freecores/uart16550",
+   "family": "freecores/uart16550",
+   "inspected": false,
+   "commit": "2b0ad80d0968f201f95506854ad769c8a44abe2b",
+   "split": "development"
+  },
+  {
+   "repo": "freecores/i2c",
+   "family": "freecores/i2c",
+   "inspected": false,
+   "commit": "3b067f00ccced753b0502024766a51f58f3e04bc",
+   "split": "heldout"
+  },
+  {
+   "repo": "freecores/sha3",
+   "family": "freecores/sha3",
+   "inspected": false,
+   "commit": "c25a5befc75e8f8392fdbff040165428b2f54bfd",
+   "split": "development"
+  },
+  {
+   "repo": "freecores/ethmac",
+   "family": "freecores/ethmac",
+   "inspected": false,
+   "commit": "dd26899086edf3b797d2775ef9502d204a9a8149",
+   "split": "development"
+  },
+  {
+   "repo": "freecores/sdr_ctrl",
+   "family": "freecores/sdr_ctrl",
+   "inspected": false,
+   "commit": "4f3f0b4e000039e09bacbae41fe7db5a7309b5a8",
+   "split": "development"
+  },
+  {
+   "repo": "nand2mario/nestang",
+   "family": "nand2mario",
+   "inspected": false,
+   "commit": "5b24a710b176fc33575cb7a69d3afabad92f1f7d",
+   "split": "development"
+  },
+  {
+   "repo": "scarv/xcrypto",
+   "family": "scarv",
+   "inspected": false,
+   "commit": "9ff3426a9d498bf41880caca4bc3769eec0e5093",
+   "split": "development"
+  },
+  {
+   "repo": "efabless/caravel",
+   "family": "efabless",
+   "inspected": false,
+   "commit": "27cbe49c90ba5362ad52c9968dd98e035c30c74f",
+   "split": "development"
+  },
+  {
+   "repo": "sergeykhbr/riscv_vhdl",
+   "family": "sergeykhbr",
+   "inspected": false,
+   "commit": "7f3e3a366726443c40ba19f0459451683988d48e",
+   "split": "development"
+  },
+  {
+   "repo": "hamsternz/FPGA_DisplayPort",
+   "family": "hamsternz",
+   "inspected": false,
+   "commit": "8b9cba275af11566e219f393b6493753ecec87ae",
+   "split": "development"
+  },
+  {
+   "repo": "lnis-uofu/OpenFPGA",
+   "family": "lnis-uofu",
+   "inspected": false,
+   "commit": "8f27685c0afc43c4fd8f08a571e3e09f7b2311b8",
+   "split": "heldout"
+  },
+  {
+   "repo": "rsd-devel/rsd",
+   "family": "rsd-devel",
+   "inspected": false,
+   "commit": "3ac575a1b997d826173ef9e7c890a5a1a1a94f32",
+   "split": "development"
+  },
+  {
+   "repo": "openasic-org/xk265",
+   "family": "openasic-org",
+   "inspected": false,
+   "commit": "832e564a8e59dd90a18fb7ee8e2ed87d96aa03bc",
+   "split": "development"
+  },
+  {
+   "repo": "Digilent/vivado-library",
+   "family": "Digilent",
+   "inspected": false,
+   "commit": "0362ce72d39eebc400fdabacff706ee7fa8ad564",
+   "split": "heldout"
+  },
+  {
+   "repo": "nvdla/hw",
+   "family": "nvdla",
+   "inspected": false,
+   "commit": "8e06b1b9d85aab65b40d43d08eec5ea4681ff715",
+   "split": "development"
+  },
+  {
+   "repo": "riscv-mcu/e203_hbirdv2",
+   "family": "riscv-mcu",
+   "inspected": false,
+   "commit": "9f3e34f337f5d0a1236a285871ffa2032491617a",
+   "split": "development"
+  },
+  {
+   "repo": "zslwyuan/Basic-SIMD-Processor-Verilog-Tutorial",
+   "family": "zslwyuan",
+   "inspected": false,
+   "commit": "44952cdcde3ea135950ccea62d1dab64787b9871",
+   "split": "development"
+  },
+  {
+   "repo": "mattvenn/fpga-sdft",
+   "family": "mattvenn",
+   "inspected": false,
+   "commit": "93c9361fb596fc29b3753e10efc4e6148b5a3b93",
+   "split": "development"
+  },
+  {
+   "repo": "lawrie/ulx3s_examples",
+   "family": "lawrie",
+   "inspected": false,
+   "commit": "b6ff00099265401fef4843e4e89c2ac54254c95f",
+   "split": "development"
+  },
+  {
+   "repo": "google/verible",
+   "family": "google",
+   "inspected": false,
+   "commit": "18044dc8bb8f2cdfdabc10f288a39b3ffd11bd01",
+   "split": "development"
+  },
+  {
+   "repo": "im-tomu/fomu-workshop",
+   "family": "im-tomu",
+   "inspected": false,
+   "commit": "af55dff1ffdd7cd833ed4619295053c87f7a07a0",
+   "split": "heldout"
+  },
+  {
+   "repo": "cliffordwolf/icotools",
+   "family": "YosysHQ",
+   "inspected": false,
+   "commit": "9c6185bad15323e5982b68e60923aaea22b074d4",
+   "split": "development"
+  },
+  {
+   "repo": "gsmecher/minimax",
+   "family": "gsmecher",
+   "inspected": false,
+   "commit": "9d443f5fe5c9147bff1a86ee8758fb82cfb2d78c",
+   "split": "development"
+  },
+  {
+   "repo": "cornell-brg/pymtl3-net",
+   "family": "cornell-brg",
+   "inspected": false,
+   "commit": "5d62d1519d883b81a02db4c4f385f2fec297cdbf",
+   "split": "development"
+  },
+  {
+   "repo": "openhwgroup/cvw",
+   "family": "pulp-platform",
+   "inspected": false,
+   "commit": "4a741a101ad5f04d494d7c2a8c1e17d099ad463e",
+   "split": "development"
+  },
+  {
+   "repo": "pulp-platform/register_interface",
+   "family": "pulp-platform",
+   "inspected": false,
+   "commit": "0b1f7ee1cb70518de3cb9e192c24ce751ae5fcc5",
+   "split": "development"
+  },
+  {
+   "repo": "pulp-platform/hci",
+   "family": "pulp-platform",
+   "inspected": false,
+   "commit": "384e80b131653ab7d68058cdc1a01f4fa36bf7eb",
+   "split": "development"
+  }
+ ],
+ "manifest_sha256": "e505fca0660bd40e181c1458cdab6cec522b3ac90731463fe3cf55880cad6cbd"
+}
