@@ -9,6 +9,7 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 from .expr import Unsupported
+from .processes import scan
 from .sources import active, audit_source, dependencies, simple
 
 
@@ -34,6 +35,8 @@ class Options:
     zero_delay: bool = False
     pragmas: bool = False
     implicit_nets: bool = False
+    edge_order: bool = False
+    full_sensitivity: bool = False
     undriven: bool = False
     tristate: bool = False
     expand_memory: bool = False
@@ -80,6 +83,20 @@ def triage(stderr, options):
             if any(re.search(p, line) for p in ps):
                 raise Unsupported("unsafe Yosys diagnostic: " + stderr[-1800:], need=key)
         raise Unsupported("unsafe Yosys diagnostic: " + line + "\n" + stderr[-1800:])
+
+
+def judge_processes(source, path, top, options):
+    """Name each process whose simulation can differ from the netlist."""
+    races, missing, unread = scan(source.decode(errors="replace"), top)
+    show = lambda rows: ", ".join(f"{m}.{v}" for m, v in rows[:6])
+    if races and not options.edge_order:
+        raise Unsupported(f"blocking assignment on an edge is read elsewhere, so simulators may disagree: {show(races)} in {path}",
+                          need="edge_order")
+    if missing and not options.full_sensitivity:
+        raise Unsupported(f"read but not in the sensitivity list: {show(missing)} in {path}", need="full_sensitivity")
+    rows = [dict(path=path, reading="edge_order", module=m, name=v) for m, v in races]
+    rows += [dict(path=path, reading="full_sensitivity", module=m, name=v) for m, v in missing]
+    return rows + [dict(path=path, reading="not scanned", module=m) for m in unread]
 
 
 def convert_sv(args, defines, incdirs, timeout):
@@ -140,8 +157,10 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
     deps, missing = dependencies(args, incdirs, digest)
     source_notes = []
     shared = not (options.sv2v or options.slang) or options.single_unit
+    readings = []
     for path, source in active(args, incdirs, defines, shared).items():
         notes = audit_source(source, path, options.zero_delay, options.pragmas)
+        readings += judge_processes(source, path, top, options)
         if notes:
             source_notes.append({"path": path, "occurrences": notes})
     sources = [{"path": path, "sha256": digest(Path(path).read_bytes())} for path in args]
@@ -209,7 +228,7 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
         if m.get("attributes", {}).get("blackbox") or m.get("memories") or m.get("processes"):
             raise Unsupported("opaque top, residual memories or processes")
         return m, dict(sources=sources, dependencies=deps, missing_includes=missing,
-                       source_notes=source_notes, top=top, parameters=params, defines=list(defines),
+                       source_notes=source_notes, readings=readings, top=top, parameters=params, defines=list(defines),
                        elaboration=json.loads(json.dumps(asdict(options))),
                        creator=design["creator"], netlist_sha256=digest(data),
                        sv2v=converter, synthesis=script, diagnostics=p.stderr.splitlines())

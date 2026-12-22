@@ -51,6 +51,9 @@ def main():
     p.add_argument("--zero-delay", action="store_true", help="ignore # delays and specify blocks")
     p.add_argument("--pragmas", action="store_true", help="honor translate_off regions as synthesis does")
     p.add_argument("--implicit-nets", action="store_true", help="accept undeclared one-bit nets")
+    p.add_argument("--edge-order", action="store_true",
+                   help="read values from before the edge, also where a blocking assignment leaves the order open")
+    p.add_argument("--full-sensitivity", action="store_true", help="complete each sensitivity list, as synthesis does")
     p.add_argument("--undriven", action="store_true", help="let undriven nets take any value (needs --nondet)")
     p.add_argument("--ports-only", action="store_true", help="exclude display-only $print side effects, logged in metadata")
     p.add_argument("--sv2v", action="store_true", help="preprocess SystemVerilog with external sv2v")
@@ -73,7 +76,8 @@ def main():
         options = Options(sv2v=args.sv2v, slang=args.slang, single_unit=args.single_unit, defer=args.defer,
                           yosys_memory_mib=args.yosys_memory_mib, incdirs=tuple(args.incdir),
                           zero_delay=args.zero_delay, pragmas=args.pragmas,
-                          implicit_nets=args.implicit_nets, undriven=args.undriven,
+                          implicit_nets=args.implicit_nets, edge_order=args.edge_order,
+                          full_sensitivity=args.full_sensitivity, undriven=args.undriven,
                           tristate=args.tristate, expand_memory=args.expand_memory)
         features = [k for k in ("levels", "latches", "tristate", "assertions", "opaque") if getattr(args, k)]
         if args.auto:

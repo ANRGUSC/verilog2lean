@@ -98,7 +98,7 @@ def grade(job):
     if args["simulate"] and n % args["simulate"] == 0:
         work = args["work"] / hashlib.sha256((d["id"]+d["file"]).encode()).hexdigest()[:16]
         try:
-            row["simulation"] = compare(d, c, work, meta["dependencies"])
+            row["simulation"] = compare(d, c, work, meta["dependencies"], meta["readings"])
         except (ValueError, OSError, KeyError) as e:
             row["simulation"] = dict(status="harness error", detail=repr(e)[:300])
         if row["simulation"]["status"] .startswith(("agree", "skipped")):

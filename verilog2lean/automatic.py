@@ -12,7 +12,8 @@ from .expr import Unsupported
 from .frontend import Options, elaborate, executable
 from .lower import Circuit, FEATURES
 
-ELABORATION = {"zero_delay", "pragmas", "implicit_nets", "undriven", "tristate"}
+ELABORATION = {"zero_delay", "pragmas", "implicit_nets", "undriven", "tristate",
+               "edge_order", "full_sensitivity"}
 
 
 def front_ends(options):
@@ -45,7 +46,7 @@ def settle(files, top, params, defines, options, timeout):
     notes, module = [], None
     nondet = events = ports_only = False
     features = set()
-    for _ in range(16):
+    for _ in range(20):
         try:
             if module is None:
                 module, meta = elaborate(files, top, params, defines, timeout, options=options)

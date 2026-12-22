@@ -34,6 +34,8 @@ installed, and records each failure.
 | `--opaque` | Outputs of a cell without a body take any value at every sample. |
 | `--zero-delay` | `#` delays and specify blocks have no effect. |
 | `--pragmas` | `translate_off` text is skipped. `full_case` and `parallel_case` leave unmatched and doubly matched selectors open. |
+| `--edge-order` | Every edge-triggered process reads values from before the edge. The source leaves the order open when one such process assigns with `=` and another reads the result, and simulators may disagree. |
+| `--full-sensitivity` | A level-sensitive process reacts to every signal that it reads, as in synthesis. A simulator reacts only to the listed ones. |
 | `--undriven` | A net without a driver takes any value. Needs `--nondet`. |
 | `--implicit-nets` | An undeclared identifier is a one-bit net. |
 | `--ports-only` | Display statements are dropped and listed. |
@@ -66,7 +68,7 @@ The [compiler reference](compiler.md) identifies its exact starting point.
 | Four values | The separate [four-state library](logic.md) proves correspondence under known-value and well-formedness premises. JSON lowering targets two-state synthesis. It does not preserve driver strengths or perform IEEE event simulation. |
 
 The frontend can reject inappropriate netlists. It cannot detect every source
-construct ignored or rewritten before JSON emission. Four measures limit that
+construct ignored or rewritten before JSON emission. Five measures limit that
 risk.
 
 * Driver checks run before any optimization. Yosys otherwise resolves a net
@@ -75,6 +77,8 @@ risk.
   and yields theorems about values that the source leaves unknown.
 * A Yosys diagnostic must match a known harmless pattern. Any other message
   stops the translation.
+* A scan of the processes finds blocking assignments that race between edges
+  and incomplete sensitivity lists. The sidecar lists each name under `readings`.
 * A lexical guard rejects `force`, `fork` and similar constructs, delays and
   translate pragmas. It judges only text that conditional compilation keeps.
 

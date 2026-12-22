@@ -51,7 +51,8 @@ Verilator parses the original source on its own. Both sides run 80 random
 cycles with three samples each. A difference is acceptable on bits that the model
 leaves open. Any other difference goes to a four-state Icarus run on the same
 stimulus. The model passes only if it denies no bit that Icarus knows. The
-rest are mismatches to investigate. Agreement on one stimulus is evidence and
+rest are mismatches to investigate, unless the translator already declared that
+the source has a race or an incomplete sensitivity list. Those count separately. Agreement on one stimulus is evidence and
 not a proof.
 
 [differential/hardware.py](../differential/hardware.py) complements this with

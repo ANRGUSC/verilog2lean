@@ -110,6 +110,26 @@ class Soundness(unittest.TestCase):
         c = Circuit(dict(cells=dict(d=cell), netnames={}, ports=ports)).build()
         self.assertIn(".bin .shl", str(c.bindings["gates"][0][1]))
 
+    def test_simulation_order_needs_an_explicit_reading(self):
+        text = ("module dut(input clk, input d, output reg r); reg q; always @(posedge clk) q %s d;"
+                "always @(posedge clk) r <= q; endmodule")
+        source = self.write(text % "=")
+        with self.assertRaisesRegex(Unsupported, "blocking assignment on an edge"):
+            translate([source], "dut", {}, [], False, self.out)
+        self.auto(text % "=")
+        self.assertEqual([(r["reading"], r["name"]) for r in self.meta()["readings"]], [("edge_order", "q")])
+        self.auto(text % "<=")
+        self.assertEqual(self.meta()["readings"], [])
+
+    def test_incomplete_sensitivity_needs_an_explicit_reading(self):
+        text = ("module dut(input a, b, input [1:0] s, output reg y); parameter K = 1; reg t; integer i;"
+                "always @(%s) begin t = a; y = 0; for (i = 0; i < 2; i = i+1) if (s == i) y = t & b & K; end endmodule")
+        self.auto(text % "a or b")
+        self.assertEqual([r["name"] for r in self.meta()["readings"]], ["s"])
+        for complete in ("a or b or s", "a, b, s", "*"):
+            self.auto(text % complete)
+            self.assertEqual(self.meta()["readings"], [])
+
     def test_delays_need_an_explicit_reading(self):
         self.auto("module dut(input clk, d, output reg q); always @(posedge clk) q <= #1 d; endmodule")
         self.assertIn("zero_delay", [r["option"] for r in self.meta()["relaxations"]])

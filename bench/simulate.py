@@ -131,7 +131,7 @@ def contradictions(trace, runs, first):
     return known, denied
 
 
-def compare(design, c, work, dependencies=()):
+def compare(design, c, work, dependencies=(), readings=()):
     """Grade one built circuit. Paths in `design` are relative to the current directory."""
     info = c.info
     if any(p.get("direction") == "inout" for p in info["inputs"]):
@@ -186,7 +186,9 @@ def compare(design, c, work, dependencies=()):
     events = lambda edge: [e["id"] for e in info["events"] if e["clock"]["edge"] == edge]
     edge = info["clock"]["edge"] if info["clock"] else None
     # Pure level models step only by settling. Synchronous models never settle.
-    settle = SETTLE if c.levels else 2 if c.events or any(r["kind"] in LATCH for r in info["registers"]) else 0
+    # A ripple chain needs one step for each derived clock.
+    chain = sum(r["kind"] == "$previous" for r in info["registers"])
+    settle = min(SETTLE + chain, 40) if c.levels else 2 if c.events or any(r["kind"] in LATCH for r in info["registers"]) else 0
     phase = lambda before, after, name: (
         f"({before}, {after}, {events(name) if name else []}, "
         f"{str(bool(name) and (c.events or edge == name)).lower()})")
@@ -241,5 +243,7 @@ def compare(design, c, work, dependencies=()):
             result.update(icarus_known=known, icarus_denied=denied)
             if known and not denied:
                 return dict(result, status="agree with Icarus, not Verilator")
+        if any(r["reading"] != "not scanned" for r in readings):
+            return dict(result, status="differs under a declared reading")
         return dict(result, status="inconclusive" if info["choices"] and trace is None else "mismatch")
     return dict(result, status="agree")
