@@ -2,10 +2,41 @@
 
 The public input contract is a synthesizable RTL design, its top, the explicit
 parameter values and defines, and a choice of observation model. The Python
-frontend invokes Yosys, flattens hierarchy and lowers memories into logic and
-registers. It converts Yosys JSON into a width-indexed Lean circuit. Lean checks
+frontend invokes Yosys, flattens hierarchy and keeps each memory as one packed
+register. It converts Yosys JSON into a width-indexed Lean circuit. Lean checks
 the generated model and a compiler theorem for all time. A second command
 generates proofs of specific properties of that model.
+
+## Strict and automatic settings
+
+By default the translator refuses anything that needs an interpretation: an
+unknown value, a second clock, an asynchronous reset, a delay, a latch. Every
+refusal of this kind names the option that would admit the construct.
+
+```sh
+python3 -m verilog2lean design.sv --top design --auto --out build/Design.lean
+```
+
+`--auto` starts from the strict settings, adds one named option at a time and
+prints the reason for each. The sidecar records them under `relaxations`. The
+same model results from passing those options by hand. If the Yosys parser
+fails, it tries the slang front end of YoWASP Yosys and then sv2v, when
+installed, and records each failure.
+
+| Option | Reading it applies |
+|---|---|
+| `--nondet` | Each value that the source leaves open becomes a fresh input. Theorems hold for every value. |
+| `--events` | One edge input for each clock and polarity. Admits several clocks and asynchronous resets. |
+| `--levels` | Clocks are ordinary level inputs. Edges come from comparing consecutive samples. Admits derived and gated clocks. Give each new input combination a few samples to settle. |
+| `--latches` | A latch is transparent within a sample and stores its value at the end of it. |
+| `--tristate` | A bidirectional port `p` becomes an input for the outside drive, an output for the resolved value and an output `p$oe` for the drive enable. The outside drive is ignored on enabled bits, so contention is not modeled. |
+| `--assertions` | An RTL assertion becomes a one-bit output that is 1 when the assertion holds. An assumption is also only an output. It never restricts a theorem. |
+| `--opaque` | Outputs of a cell without a body take any value at every sample. |
+| `--zero-delay` | `#` delays and specify blocks have no effect. |
+| `--pragmas` | `translate_off` text is skipped. `full_case` and `parallel_case` leave unmatched and doubly matched selectors open. |
+| `--undriven` | A net without a driver takes any value. Needs `--nondet`. |
+| `--implicit-nets` | An undeclared identifier is a one-bit net. |
+| `--ports-only` | Display statements are dropped and listed. |
 
 ## Reading an output
 
@@ -24,29 +55,39 @@ The [compiler reference](compiler.md) identifies its exact starting point.
 
 | Surface | Behavior |
 |---|---|
-| Verilog and SystemVerilog | Yosys synthesis subset with implicit nets disabled. Hierarchy, generates, combinational processes, synchronous blocks and small inferred memories are elaborated externally. Use `--defer` to apply parameters before elaborating the default instance. |
-| Operators | Fixed-width arithmetic and logic, comparisons, signed and unsigned extension, shifts, bit selections, reductions, priority selection, concatenation. Operations are checked against a whitelist after synthesis. Division cells and opaque IP are examples of unsupported residual cells. |
+| Verilog and SystemVerilog | Yosys synthesis subset with implicit nets disabled. Hierarchy, generates, combinational processes and synchronous blocks are elaborated externally. Includes and memory images are resolved, read and hashed. Use `--defer` to apply parameters before elaborating the default instance. `--slang` and `--sv2v` select other parsers. |
+| Operators | Fixed-width arithmetic and logic, division and remainder, comparisons, signed and unsigned extension, shifts, bit selections, reductions, priority selection, concatenation. Operations are checked against a whitelist after synthesis. A divisor that can be zero needs `--nondet`, since the source leaves that result open. |
 | State | Single positive or negative edge by default. Initial state is arbitrary, including registers with init attributes. These attributes are recorded. To rely on a particular power-up state, supply and justify that premise in a separate property. |
-| Nondeterminism | By default residual X bits, ambiguous parallel multiplexers and dynamic out-of-range padding are rejected. With `--nondet` they use fresh choice ports, universally quantified by the trace theorem. This can introduce extra behaviors. No fixed zero replacement is assumed. |
+| Nondeterminism | By default residual X bits, ambiguous parallel multiplexers and dynamic out-of-range padding are rejected. With `--nondet` they use fresh choice ports, universally quantified by the trace theorem. This can introduce extra behaviors. An X that no execution can select needs no choice. Two processes that write one memory word at the same edge leave the result open. |
 | Multiple domains | `--events` makes each clock and edge pair a separate 1-bit event input, listed in the metadata. No event holds the corresponding registers. Simultaneous events read the same old state. Asynchronous resets take priority on every sampled update, including a sample with no edge. Outputs are sampled before updates. Supply an additional sample to observe the result. |
+| Memories | A memory of n words is one register of n times the word width. Word a starts at bit a times the width. A read outside the declared range is open and a write there has no effect. `--expand-memory` maps each word to its own register instead. |
 | Observation scope | `--ports-only` expressly excludes output-free Yosys $print diagnostics and records every excluded cell. Assertions and other effectful cells still fail. The default rejects $print too. |
 | Limits | The edge-event model is discrete. It has no metastability, setup/hold timing, continuous reset propagation, delta-cycle ordering or constraint that input levels correspond to supplied edges. Exclude internal use of clock values as data unless the environment separately enforces that relationship. |
 | Four values | The separate [four-state library](logic.md) proves correspondence under known-value and well-formedness premises. JSON lowering targets two-state synthesis. It does not preserve driver strengths or perform IEEE event simulation. |
 
 The frontend can reject inappropriate netlists. It cannot detect every source
-construct ignored or rewritten before JSON emission. In particular, Yosys can
-remove delays, translate-off regions, initialization effects, unknowns and
-unused logic. A passing result cannot be used as a source simulation theorem.
-Use self-contained trusted input files. The source digests cover explicit
-files only. Both frontends now reject detected includes, external memory
-loads, common delay controls, translate pragmas and selected simulation-only
-constructs before invoking synthesis. This conservative lexical guard can
-reject inactive preprocessor branches and miss macro-generated constructs.
+construct ignored or rewritten before JSON emission. Four measures limit that
+risk.
+
+* Driver checks run before any optimization. Yosys otherwise resolves a net
+  with two drivers to a constant.
+* Every optimization keeps don't-care bits. A plain `opt -full` replaces them
+  and yields theorems about values that the source leaves unknown.
+* A Yosys diagnostic must match a known harmless pattern. Any other message
+  stops the translation.
+* A lexical guard rejects `force`, `fork` and similar constructs, delays and
+  translate pragmas. It judges only text that conditional compilation keeps.
+
+Models generated before these checks existed can be wrong for sources with
+conflicting drivers or explicit X values. Regenerate them.
+
 The sidecar's `source_notes` reports occurrences such as initialization,
 case synthesis attributes and case matching modes for review. None of these
-checks establishes source-language equivalence. Earlier benchmark revisions
-predate the guard. The optional sv2v path adds a second external translator and
-records hashes for its executable and converted bytes.
+checks establishes source-language equivalence. `python3 -m
+verilog2lean.crosscheck build/Design.lean` reads the sources with two
+independent front ends and asks Yosys to prove the netlists equal. The optional
+sv2v path adds a second external translator and records hashes for its
+executable and converted bytes.
 
 ## Generating properties
 

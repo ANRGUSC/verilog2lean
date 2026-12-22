@@ -18,7 +18,7 @@ Read the [evidence and open obligations](docs/experiments.md) for the proof boun
 
 ## Verify a counter
 
-Use Linux with Python 3.11+, Yosys, Icarus Verilog and the Lean toolchain pinned in [lean-toolchain](lean-toolchain). Run these commands from the project root.
+Use Linux with Python 3.11+, Yosys 0.52 or later, Icarus Verilog and the Lean toolchain pinned in [lean-toolchain](lean-toolchain). Run these commands from the project root.
 
 ```sh
 lake build
@@ -28,6 +28,21 @@ python3 -m verilog2lean.prove build/Counter.lean --out build/CountProof.lean
 ```
 
 The [counter](examples/counter.sv) resets to zero, holds when disabled and wraps at 11. Inspect the generated theorem in CountProof.lean for its reset premise and the bound it establishes. The separate known-input certificate checks wiring and proves agreement between two interpretations of the same circuit on known inputs.
+
+## Prove assertions without writing an invariant
+
+```sh
+python3 -m verilog2lean examples/arbiter.sv --top arbiter --auto --out build/Arbiter.lean
+python3 -m verilog2lean.invariants build/Arbiter.lean --out build/ArbiterProof.lean
+```
+
+The second command computes which values the [arbiter](examples/arbiter.sv)'s registers can reach from reset, finds that its grant is always zero or one-hot, and proves the three assertions in the source for every later cycle. Lean's kernel checks each claim on all assignments of the relevant bits. [Read how](docs/invariants.md).
+
+## Use your own design
+
+`--auto` starts from strict settings and adds only the options that a design needs, such as several clocks, latches, bidirectional ports or open values for unknowns. It prints the reason for each and records it beside the model. [The translation guide](docs/translation.md) explains what every option assumes.
+
+The [benchmark](bench/) measures acceptance and simulation agreement on 1,595 modules from 83 public projects. A fifth of them, from separate authors, is held out.
 
 ## Examples and checks
 
@@ -39,6 +54,7 @@ Run `bash scripts/check.sh` for the Lean build, theorem audits, Python tests, ge
 | [Elastic buffer](examples/slot/) | Safety and progress arguments for a ready/valid interface |
 | [Clock domains](examples/domains.sv) | Explicit edge inputs and simultaneous register updates |
 | [Differential tests](differential/) | Reproducible Icarus and Lean output comparisons on finite traces |
+| [Hardware tests](differential/hardware/) | Latches, gated clocks, pads, division and memories against four-state Icarus runs |
 
 ## Direct SystemVerilog proof
 

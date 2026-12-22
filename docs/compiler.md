@@ -17,7 +17,7 @@ In [Compiler.lean](../Verilog2Lean/Compiler.lean), `Expr w` evaluates to `BitVec
 An environment takes a width and a numeric ID. Arithmetic wraps modulo
 $2^w$. Operands of a binary operation have equal width, so all coercions are
 explicit. The operators include bitwise AND, OR, XOR, complement, addition,
-subtraction, multiplication, three shifts, equality, signed and unsigned order,
+subtraction, multiplication, signed and unsigned division and remainder, three shifts, equality, signed and unsigned order,
 one-bit selection, concatenation, constant part selection, zero extension and
 sign extension. Concatenation places the first operand at the high end.
 Resizing to a smaller width retains the low bits. A shift count is the unsigned

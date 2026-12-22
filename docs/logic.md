@@ -10,7 +10,7 @@ encodes X for data 0 or Z for data 1. Signal positions start at the LSB.
 | Bitwise inversion, AND, OR and XOR | Masked vector operations. A controlling 0 dominates AND and a controlling 1 dominates OR. Inversion of Z produces X. |
 | Integral conditional | A known selector picks one operand. An ambiguous selector keeps matching 0s and matching 1s, with X elsewhere, including two Zs. |
 | Procedural branch | Only definite true selects the true branch for a one-bit condition. |
-| Addition, subtraction, multiplication | Any masked operand bit makes the entire result X. |
+| Addition, subtraction, multiplication, division, remainder | Any masked operand bit makes the entire result X. Division by a known zero follows the total two-state operator. The importer places a choice in front of it. |
 | Shifts | An unknown shift amount produces X. For a known amount both planes shift, with sign replication for arithmetic right shift. |
 | Logical equality | A mismatch between known bits forces false. Remaining ambiguity produces X. Case equality compares both planes exactly. |
 | Signed and unsigned ordering | A masked operand yields X. |
