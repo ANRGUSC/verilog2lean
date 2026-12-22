@@ -125,7 +125,7 @@ def executable(slang):
     return os.environ.get("YOSYS", "yosys")
 
 
-HINTS = re.compile(rb"^[ \t]*attribute \\(?:full|parallel)_case 1\r?\n", re.M)
+HINTS = re.compile(rb"^[ \t]*attribute \\(?:full|parallel)_case\b[^\n]*\n", re.M)
 
 
 def hinted(sources, options):
