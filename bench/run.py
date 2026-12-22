@@ -50,6 +50,9 @@ def reference(d, cache):
         if name in result["errors"]:
             continue
         code, log = run_with_stderr(command)
+        if code == 0 and re.search(r"Identifier `\\[^']*[.\[][^']*' is implicitly declared", log):
+            # The parser took a struct or interface member for a new wire.
+            code, log = 1, "misread member: " + log
         if code == 0:
             result.update(front_end=name, conflict="conflicting" in log or "Driver-driver" in log)
             break
