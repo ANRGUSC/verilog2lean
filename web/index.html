@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Where did the carry go? How Verilog2Lean proves properties of RTL · ANRG USC</title>
+<meta name="description" content="Explore a two-bit adder, change its specification, and follow a hardware proof from SystemVerilog to the Lean kernel.">
+<style>
+*{box-sizing:border-box}body{--ink:#152f43;--teal:#006a60;--mint:#dbf3e9;--rust:#9c381a;--rose:#ffe8dc;margin:0;background:#faf9f5;color:var(--ink);font:19px/1.68 Georgia,serif}main,nav{width:min(91%,754px);margin:auto}nav,aside,figure,button,select,table,small,footer,.tag{font:16px/1.5 system-ui,sans-serif}nav{padding:20px 0;border-bottom:1px solid #bacbc9;display:flex;justify-content:space-between;flex-wrap:wrap;margin-bottom:52px}a{color:var(--teal);text-underline-offset:4px}h1,h2{line-height:1.06;letter-spacing:-.04em}h1{font-size:clamp(48px,8vw,81px);margin:16px 0}h2{font-size:clamp(31px,5vw,43px);margin:56px 0 20px}h3{font:700 21px/1.3 system-ui}header p{font-size:clamp(23px,4vw,32px);line-height:1.24;margin:14px 0}aside,figure{padding:clamp(14px,3vw,28px);border:1px solid #c6d4d2;border-radius:14px;background:white;margin:30px 0}aside{background:var(--mint);border-left:5px solid var(--teal);font-size:18px}.tag{font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--teal);font-weight:750}code,pre{font:.86em/1.65 ui-monospace,monospace;overflow-wrap:anywhere}pre{background:var(--ink);color:#f2fcff;border-radius:10px;padding:18px;white-space:pre-wrap}figure pre{font-size:15px}button,select{color:var(--ink);border:1px solid #acbdbd;background:#fff;border-radius:7px;padding:9px;cursor:pointer;max-width:100%}button:hover{border-color:var(--teal)}button[aria-pressed=true],.dark{background:var(--ink);color:white}button:focus-visible,select:focus-visible{outline:3px solid #ce8214}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:14px 0}.grid{display:grid;gap:7px;grid-template-columns:repeat(5,1fr);align-items:center;text-align:center;font-variant-numeric:tabular-nums}.grid button{font-weight:700;border:0;padding:10px 1px}.grid button[aria-pressed=true]{outline:3px solid var(--ink);outline-offset:1px}.pass{background:var(--mint);color:#005d51}.fail{background:var(--rose);color:var(--rust)}.panel{padding:16px;border-radius:8px;margin:16px 0}.big{font:700 clamp(22px,4vw,34px) monospace;letter-spacing:.03em}.accent{color:#ffc176}figcaption,footer{color:#475d69;margin-top:17px}table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid #ccd7d6;text-align:left;padding:11px 5px;vertical-align:top}footer{padding:24px 0 60px;border-top:1px solid #c6d4d2}.flow{display:grid;grid-template-columns:1fr 1fr;gap:10px;text-align:center;margin-top:18px}.flow>*{padding:12px;border-radius:8px}.wide{grid-column:1/-1}.trace{display:flex;gap:5px;align-items:end;height:150px}.trace div{flex:1;min-width:0;font-size:clamp(10px,2.7vw,15px);text-align:center;border-radius:5px 5px 0 0;font-weight:bold}.trace div:last-child{outline:2px solid var(--ink)}input{accent-color:var(--teal);width:100%}summary{cursor:pointer;color:var(--teal)}@media(max-width:540px){table,figure,button,select,nav{font-size:14px}body{font-size:18px}td,th{padding:9px 3px}pre{padding:12px}.panel{padding:12px}}
+</style></head><body><nav><b>ANRG USC &nbsp; / &nbsp; Verilog2Lean</b><a href="https://github.com/ANRGUSC/verilog2lean">GitHub ↗</a></nav>
+<main><header><div class="tag">Field notes &nbsp; / &nbsp; Hardware verification</div>
+<h1>Where did the carry go?</h1>
+<p>How Verilog2Lean proves properties of RTL, and what we learn from lint and SMT model checking</p>
+<small>Bhaskar Krishnamachari · USC · December 22, 2026</small></header>
+<aside><b>TL;DR &nbsp; We can prove an adder correct for every input and still get zero when we add three and one.</b> The proof depends on what we mean by addition. Lint can flag suspicious widths. An SMT solver can find a counterexample to our intended arithmetic. Verilog2Lean turns the circuit into an executable Lean model and lets us build a checked theorem we can use in a larger proof. All three depend on someone asking the right question.</aside>
+<p>Suppose I hand you a piece of hardware with two input ports, each two bits wide. I tell you that it adds the inputs. You set one port to <code>11</code> and the other to <code>01</code>. Both output lights stay dark.</p>
+<p>Did I give you a broken adder?</p>
+<p>If the output selects the next entry in a circular buffer with four slots, advancing from slot three to slot zero is exactly right. If we’re adding the numbers of packets in two queues, reporting zero packets would be a rather unfortunate way to tell a scheduler that four packets are waiting.</p>
+<p>What I like about this example is that we can see every possible input on one screen. We can also see where the meaning of the design enters a formal proof.</p>
+<h2>One circuit, two specifications</h2>
+<p>RTL stands for register-transfer level. At this level we describe the values stored in registers and the logic that computes outputs and updates. Let’s start with just the logic. Our SystemVerilog module has no memory and no clock.</p>
+<pre>module wrap(input logic [1:0] a, b,
+            output logic [1:0] sum);
+  assign sum = a + b;
+endmodule</pre>
+<p>Each unsigned input ranges from zero to three. The largest sum is six, or <code>110</code> in binary. Only two bits leave this module. The result is the remainder after division by four.</p>
+<figure><div class="tag">01 &nbsp; / &nbsp; Explore all 16 input pairs</div>
+<h3>Which inputs disagree with the specification?</h3>
+<div class="row"><label for="hw">Hardware</label><select id="hw"><option value="2">2-bit output</option><option value="3">3-bit output</option></select>
+<label for="spec">Requirement</label><select id="spec"><option value="exact">Exact sum</option><option value="mod">Low two bits</option></select></div>
+<div id="matrix" class="grid"></div>
+<div class="dark panel" aria-live="polite"><div id="bits" class="big"></div><div id="explain"></div></div>
+<b id="score"></b>
+<figcaption>Choose a cell to inspect the output in decimal and binary. A check means the requirement holds. A cross marks a counterexample. Try changing only the requirement, then only the hardware.</figcaption></figure>
+<p>With the exact-sum requirement, six input pairs fail. You can count them without running anything. For <i>a</i> equal to 0, 1, 2 and 3, there are respectively 0, 1, 2 and 3 values of <i>b</i> that make the sum at least four. That diagonal boundary in the grid is the carry bit.</p>
+<p>Now select “Low two bits.” All sixteen cells pass. Leave that requirement selected and switch to the wider circuit. All sixteen still pass. A check that looks only at the low bits cannot tell us whether the upper bit is right, wrong, or even present.</p>
+<h2>What lint can tell us</h2>
+<p>A linter reads a design and looks for patterns that deserve attention. A signal might be undriven, a branch might leave a combinational output unassigned, or a value might be narrowed on its way to a port. These are good questions to ask before running a slower verification flow.</p>
+<p>Here the operands and the result are all two bits wide. There is no obvious mismatch between their declared widths. A particular lint configuration might warn about arithmetic overflow, but the declarations alone give it no way to choose between our packet counter and our circular buffer.</p>
+<p>We can make the problem especially clear by adding a third output wire in the wrong place.</p>
+<pre>logic [1:0] low;
+assign low = a + b;
+assign sum = {1'b0, low};  // sum is now 3 bits</pre>
+<p>Every width in that concatenation is deliberate. By the time we attach the zero, the carry is gone. For three plus one the new output is <code>000</code>. The packet counter still reports an empty system.</p>
+<h2>Ask an SMT solver for a disagreement</h2>
+<p>SMT stands for satisfiability modulo theories. For hardware, one particularly useful theory describes fixed-width bit vectors. We can ask a solver to find values of <i>a</i> and <i>b</i> for which the circuit disagrees with an independent reference calculation. Hardware engineers often call a comparison circuit like this a <em>miter</em>.</p>
+<figure><div class="tag">02 &nbsp; / &nbsp; Follow the carry</div><h3>Does widening commute with addition?</h3>
+<div class="row"><button id="late" aria-pressed="true">Widen after adding</button><button id="early" aria-pressed="false">Widen before adding</button></div>
+<div class="flow"><div class="wide dark" id="operands"></div><div class="pass"><b>Design</b><div id="design"></div></div><div class="pass"><b>Reference</b><div id="ref"></div></div><div class="wide" id="compare" aria-live="polite"></div></div>
+<div class="row"><button id="overflow">3 + 1</button><button id="small">1 + 2</button><button id="max">3 + 3</button></div>
+<figcaption>The two paths share the same inputs. The comparator asks if any output bit differs. The reference always adds after extending both operands. The browser illustrates the calculation using JavaScript.</figcaption></figure>
+<p>Here is the entire query in SMT-LIB. <code>bvadd</code> returns the same width as its arguments. The order of operations matters.</p>
+<pre>(set-logic QF_BV)
+(declare-const a (_ BitVec 2))
+(declare-const b (_ BitVec 2))
+(define-fun dut () (_ BitVec 3)
+  ((_ zero_extend 1) (bvadd a b)))
+(define-fun ref () (_ BitVec 3)
+  (bvadd ((_ zero_extend 1) a)
+         ((_ zero_extend 1) b)))
+(assert (distinct dut ref))
+(check-sat)</pre>
+<p>The answer is <b>sat</b>. We already know a witness. Set <i>a</i> to three and <i>b</i> to one. If instead the design adds the extended inputs, the disagreement query becomes <b>unsat</b>. Since this circuit is combinational and the inputs are unconstrained, that settles the comparison for every input. There is no time bound hiding in this result.</p>
+<p>Here is the corrected RTL for the exact-sum requirement. The leading zeros make the intended operand widths explicit. This also changes the port contract, so a downstream consumer needs to accept the third bit.</p>
+<pre>module full(input logic [1:0] a, b,
+            output logic [2:0] sum);
+  assign sum = {1'b0, a} + {1'b0, b};
+endmodule</pre>
+<p>For this particular repair the two sides of the miter have become identical. I would still like to know whether either side agrees with ordinary arithmetic. That question gives us a useful first Lean theorem.</p>
+<h2>What is Lean?</h2>
+<p><a href="https://lean-lang.org/">Lean</a> is a programming language and a proof assistant. You can write a function, run it on an input, state a mathematical proposition about the function, and supply a proof in the same language.</p>
+<p>A useful way to think about the last step is to imagine a very demanding type checker. If a function promises to return three bits, Lean checks that its result has type <code>BitVec 3</code>. In Lean, a proposition can itself be a type. A proof is a term having that type. A small part of Lean called the kernel checks whether the term really has the claimed type.</p>
+<p>We rarely write those terms out in full. We use tactics, programs that help construct them. For this tiny circuit, Lean can settle the arithmetic by computation. Here are three statements from our <a href="https://github.com/ANRGUSC/verilog2lean/blob/main/examples/adder2/Adder.lean">runnable Lean file</a>.</p>
+<pre>import Std
+
+theorem wraps : ∀ a b : BitVec 2,
+    (a + b).toNat = (a.toNat + b.toNat) % 4 := by
+  decide +kernel</pre>
+<p>Read <code>∀</code> as “for every.” The inputs are two-bit words. On the left, addition happens <em>inside</em> the two-bit world. We then convert the result to a natural number. On the right, we convert first, add two unbounded natural numbers and take the remainder modulo four. The theorem says these two calculations agree.</p>
+<pre>example : ((3 + 1 : BitVec 2)).toNat ≠ 3 + 1 := by
+  decide +kernel</pre>
+<p>This is also a successful proof. We have proved that a particular input refutes the exact-sum claim. The type annotation on the left forces a two-bit addition. On the right Lean infers natural-number arithmetic from the comparison. One side evaluates to zero, the other to four.</p>
+<pre>theorem exactSum : ∀ a b : BitVec 2,
+    (a.zeroExtend 3 + b.zeroExtend 3).toNat =
+      a.toNat + b.toNat := by
+  decide +kernel</pre>
+<p>Here <code>zeroExtend 3</code> means “extend to a total width of three.” SMT-LIB’s <code>zero_extend 1</code> means “add one bit.” Both operations take us from two bits to three. The right side now contains no modulus. We are proving equality with the ordinary integer count of packets.</p>
+<p>In each case <code>decide +kernel</code> uses a decision procedure whose computation the kernel checks. The finite domain makes this practical. With two 32-bit inputs we would face 2<sup>64</sup> pairs. We’d look for structure, use lemmas about arithmetic, or apply a specialized bit-vector procedure. A universal quantifier says which inputs the theorem covers. It doesn’t prescribe how to prove it.</p>
+<aside><b>Have we verified either SystemVerilog file yet?</b> So far, we have proved facts about three handwritten Lean expressions. We could change the RTL from addition to subtraction and every one of these proofs would still pass. That’s the reason we built Verilog2Lean.</aside>
+<h2>Getting from a file to a theorem</h2>
+<p>The standard Verilog2Lean path starts with a synthesizable design, a top module and the choices that determine which hardware gets built. A different parameter value, preprocessor definition or top module can give you a different circuit from the same files.</p>
+<figure><div class="tag">03 &nbsp; / &nbsp; Inspect the proof boundary</div>
+<h3>Where does the Lean guarantee begin?</h3>
+<div class="flow" id="stages">
+<button class="wide" aria-pressed="false">1 &nbsp; SystemVerilog → Yosys JSON</button>
+<button class="wide" aria-pressed="false">2 &nbsp; Python → typed Lean netlist</button>
+<div class="wide pass">↓ &nbsp; Compiler theorem starts at this netlist</div>
+<button aria-pressed="true">3a &nbsp; Reference evaluator</button><button aria-pressed="false">3b &nbsp; Compiled evaluator</button>
+<button class="wide" aria-pressed="false">4 &nbsp; Functional property → kernel check</button>
+</div><div id="stage" class="panel pass" aria-live="polite"></div>
+<figcaption>Select any box. The two evaluators are alternative ways to run the same circuit. Their agreement and the designer’s arithmetic requirement are separate theorems.</figcaption></figure>
+<h3>1. Elaborate the hardware</h3>
+<p>Our <a href="https://github.com/ANRGUSC/verilog2lean/blob/main/verilog2lean/frontend.py">Python frontend</a> invokes Yosys as an external tool. Yosys resolves the hierarchy, lowers processes, and expresses the design as cells and connections. Its JSON output tells us, among other things, which bits drive an adder’s input ports and which bits leave its output port. The original spelling of the expression may have disappeared by this point.</p>
+<h3>2. Make widths part of the representation</h3>
+<p>The <a href="https://github.com/ANRGUSC/verilog2lean/blob/main/verilog2lean/lower.py">importer</a> translates supported cells into a Lean term called <code>Generated.design</code>. It arranges combinational gates in dependency order and builds separate lists for register updates and outputs. Unsupported residual cells cause the import to fail. The accompanying JSON records source hashes, synthesis settings and port identifiers.</p>
+<p>Inside Lean an expression of type <code>Expr w</code> evaluates to a <code>BitVec w</code>. Resizing is explicit. A signal environment has this compact type.</p>
+<pre>abbrev Env := (w : Nat) → Nat → BitVec w</pre>
+<p>Give it a width and a signal ID and you get a word of that width. If the ID for input <i>a</i> were 7, then <code>i 2 7</code> would be the two-bit value at that input. Our proof script reads the actual IDs from the generated metadata. A new synthesis run may assign different numbers.</p>
+<p>Types alone cannot tell us whether we used the right wire. A generated <code>#guard</code> also checks structural conditions such as widths, producer ordering and valid slices. That executable check is useful, but it cannot tell us whether a designer meant to count packets.</p>
+<h3>3. Prove that the two ways to run the circuit agree</h3>
+<p>The reference evaluator follows the netlist directly. The compiled evaluator runs optimized stack programs and uses an indexed table for wires. Here is the actual theorem the translator emits for each design.</p>
+<pre>theorem compiled_trace (s : Env) (u : Nat → Env) (t : Nat) :
+    design.compiledObserve
+      (design.compiledStateAt s u t) (u t) =
+    design.observe
+      (design.stateAt s u t) (u t) :=
+  design.trace_correct s u t</pre>
+<p>Pick any initial state <code>s</code>, any stream <code>u</code> of input environments and any clock index <code>t</code>. Run both versions from that state with those inputs. Their observations at that time agree. The short final line applies a <a href="https://github.com/ANRGUSC/verilog2lean/blob/main/Verilog2Lean/Compiler.lean">general theorem</a> already proved about the compiler.</p>
+<p>Imagine both evaluators faithfully computing the narrow sum. They agree even on the six cases where the packet count is wrong. We need a second statement about the output itself.</p>
+<h3>4. Put the generated output on the left of the equation</h3>
+<p>For the wrapping adder we can use the existing equation contract. This is the complete contents of <a href="https://github.com/ANRGUSC/verilog2lean/blob/main/examples/adder2/wrap.json">wrap.json</a>.</p>
+<pre>[{"kind":"equation","port":"sum",
+  "op":"add","args":["a","b"]}]</pre>
+<p>The built-in equation generator requires equal input and output widths. It proves two-bit addition in this case. That restriction is useful here because it forces us to be explicit about the leap from two bits to three. We wrote a <a href="https://github.com/ANRGUSC/verilog2lean/blob/main/examples/adder2/full.py">short additional generator</a> for the wider circuit. With symbolic names in place of the numeric port IDs, its goal reads as follows.</p>
+<pre>theorem full_sum (s i : Env) :
+    (design.compiledObserve s i 3 sumId).toNat =
+      (i 2 aId).toNat + (i 2 bId).toNat := by
+  rw [Netlist.observe_correct]
+  -- unfold the generated gates and wiring
+  -- generalize the two inputs and decide</pre>
+<p>This excerpt abbreviates the proof body. The first rewrite replaces the compiled observation with the reference observation using the compiler’s correctness result. Simplification unfolds the actual gates and follows the wires. Once only the two input words remain, we can give them arbitrary names and check the resulting finite arithmetic statement.</p>
+<p>Notice the asymmetry. The left side comes from the synthesized network. The right side comes from our requirement. If we accidentally implement a subtraction, the arithmetic lemma about addition remains true, but this circuit-specific equality now has a counterexample.</p>
+<p>There is a boundary to this claim. On the standard path we trust Yosys and the Python import to describe the original RTL correctly. A perfect proof about a miswired import would concern the wrong circuit. The project also has a <a href="https://github.com/ANRGUSC/verilog2lean/tree/main/source">direct Lean reader</a> for a restricted, single-process clocked SystemVerilog subset. It proves a correspondence starting from its own source semantics. That separate result doesn’t cover the general Yosys flow used here.</p>
+<h2>What changes when we add a clock?</h2>
+<p>Consider the repository’s <a href="https://github.com/ANRGUSC/verilog2lean/blob/main/examples/counter.sv">eight-bit counter</a>. A synchronous reset sets the count to zero. With the enable signal low the counter holds. When enabled, it increments unless the old count is 11, in which case it returns to zero.</p>
+<pre>always_ff @(posedge clk)
+  if (rst) count &lt;= 0;
+  else if (en)
+    count &lt;= count == LIMIT ? 0 : count + 1'b1;</pre>
+<p>Now suppose we accidentally delete the comparison and simply increment every time the enable is high. We want to check that the count never exceeds 11 after reset. How many transitions do we have to explore before we see a problem?</p>
+<figure><div class="tag">04 &nbsp; / &nbsp; Move the verification bound</div>
+<h3>How far can the counter get?</h3>
+<div class="row"><button id="broken" aria-pressed="true">Always increment</button><button id="correct" aria-pressed="false">Wrap at 11</button></div>
+<div id="chart" class="trace" aria-hidden="true"></div>
+<div class="row"><label for="depth">Enabled edges since reset &nbsp; <b id="k"></b></label><input id="depth" type="range" min="0" max="15" value="11"></div>
+<div class="panel" id="result" aria-live="polite"></div>
+<figcaption>State zero is the value immediately after a reset edge. Each subsequent bar is the state after one more enabled edge. Move from 11 to 12, then restore the wrap logic. This is one concrete trace, with enable held high.</figcaption></figure>
+<p>A bounded model checker does more than play the trace above. It can leave each enable symbolic, so a single query represents every permitted enable history. Starting from zero, the faulty design can rise by at most one per edge. No input history of length 11 can expose the error. At depth 12, twelve consecutive enables suffice.</p>
+<p>In a typical SMT encoding we ask for an initial state satisfying our reset assumption, a sequence of transitions, and at least one state in that sequence with count greater than 11. The solver can return a satisfying assignment that we read as a waveform. An unsatisfiable answer rules out such a trace up to that depth. To go further we need an argument about why later states are safe too.</p>
+<h3>A proof that fits in a paragraph</h3>
+<p>After reset the count is zero. Assume the current count lies between zero and 11. Reset brings it to zero. A disabled edge preserves it. An enabled edge from 11 produces zero. In the remaining case the old value is at most ten, so adding one produces at most 11. We have exhausted the possibilities. By induction the bound holds after every subsequent edge.</p>
+<p>This proof depends on the starting point. An arbitrary eight-bit register could initially contain 200. With enable low and no reset it could stay at 200 forever. The reset assumption belongs in the theorem. In Verilog2Lean’s sampled model, outputs use the old register state and current inputs, and all register updates use that same snapshot. An assertion about the sample on a reset edge differs from one about the next state.</p>
+<p>SMT-based tools can also prove unbounded safety. For example, they can discharge base and induction queries, sometimes with strengthened invariants. Lean can also state a bounded result. The distinction between finite and unbounded time comes from the claim and the proof method we choose.</p>
+<h2>Which tool would I reach for?</h2>
+<table><thead><tr><th>Approach</th><th>Question for this design</th><th>Useful result</th></tr></thead>
+<tbody><tr><th>Lint</th><td>Is there a suspicious width, driver or assignment?</td><td>A location and a rule to investigate.</td></tr>
+<tr><th>SMT model checking</th><td>Can any allowed input or trace violate the assertion?</td><td>A witness, a bounded exclusion, or a proof with an appropriate unbounded method.</td></tr>
+<tr><th>Verilog2Lean</th><td>What theorem connects this generated circuit to the mathematical specification?</td><td>A Lean declaration with explicit assumptions that another proof can invoke.</td></tr></tbody></table>
+<p>For the short counterexample, I would start with a solver. For a larger theorem about a queueing system, I would want a lemma saying that the hardware’s observed count equals the mathematical sum, so I could rewrite an expression in the next proof. Lean makes that workflow particularly natural.</p>
+<p>These approaches overlap. Some SAT and SMT workflows produce independently checkable certificates. Lean tactics can use automated solvers too. The practical questions are what the tool encoded, what evidence it returned, which checker validated that evidence and whether I can use the result in the next argument. A timeout or an unfinished tactic leaves the question open.</p>
+<h2>From two bits to a processor</h2>
+<p>Our <a href="https://github.com/ANRGUSC/verilog2lean/tree/main/examples/picorv32">PicoRV32 example</a> asks a question that crosses a hardware and software boundary. We compile a C function that returns the larger of two unsigned 32-bit words. A small boot program loads the arguments. On return, a store makes the answer visible on the processor’s memory bus.</p>
+<figure><div class="tag">05 &nbsp; / &nbsp; Two views of one computation</div>
+<div class="flow"><div class="wide dark">Two unsigned 32-bit arguments · 2⁶⁴ possible pairs</div>
+<div class="pass"><b>Hardware</b><br>PicoRV32 circuit<br>↓<br>First accepted store</div>
+<div class="pass"><b>Software</b><br>Linked RISC-V bytes<br>↓<br>RV2Lean interpreter</div>
+<div class="wide dark">Lean checks completion and agreement on all 32 result bits</div></div>
+<figcaption>The hardware execution has a fixed horizon of 48 sampled states. The input quantifier covers every pair of words. These two facts are compatible.</figcaption></figure>
+<p>Why insist on completion? A theorem saying “if the processor stores a result, that result is correct” could hold for a processor that never stores anything. In this demo <a href="https://github.com/ANRGUSC/verilog2lean/blob/main/examples/picorv32/Check.lean">Replay.execution</a> also establishes the success signal. That is a much more useful statement for someone waiting for the answer.</p>
+<p>The proof concerns a specific synthesized execution circuit, program, and environment. It leaves the translation to that circuit trusted. It says nothing general about every program the processor might run, or about whether a fabricated device meets its timing constraints. The value is in being able to name the exact computation at both ends of the proof.</p>
+<h2>Try it on your own machine</h2>
+<p>On Linux, install Git, Python 3.11 or newer, Yosys, and the Lean toolchain specified in <code>lean-toolchain</code> using elan. The <a href="https://github.com/ANRGUSC/verilog2lean/actions/runs/51030106178">tutorial verification run</a> checks the following example at revision <code>9b1fca6</code>.</p>
+<pre>git clone https://github.com/ANRGUSC/verilog2lean.git
+cd verilog2lean
+git checkout 9b1fca6f8896b016118dc65d5816269d2ce73d36
+elan toolchain install "$(cat lean-toolchain)"
+bash examples/adder2/check.sh</pre>
+<p>Start with <code>examples/adder2/Adder.lean</code>. Then open <code>build/WrapProof.lean</code> and <code>build/FullProof.lean</code>. Look for <code>compiled_trace</code> in each, followed by <code>property_1</code> or <code>full_sum</code>. The <code>#print axioms</code> commands let you inspect the logical dependencies of the declarations.</p>
+<details><summary>Show the translation and proof commands</summary><pre>lake build
+d=examples/adder2
+lake env lean "$d/Adder.lean"
+python3 -m verilog2lean "$d/wrap.sv" --top wrap --out build/Wrap.lean
+python3 -m verilog2lean.prove build/Wrap.lean --contract "$d/wrap.json" --out build/WrapProof.lean
+python3 -m verilog2lean "$d/full.sv" --top full --out build/Full.lean
+python3 "$d/full.py" &gt; build/FullProof.lean
+lake env lean -DwarningAsError=true build/FullProof.lean</pre></details>
+<p>For a final experiment, change the widened adder to add the two low bits first and prepend a zero. Rerun the script. The handwritten lemmas should survive. The compiled evaluator can still agree with the reference evaluator. The exact-sum theorem is the one we expect to lose. To see why, go back to the first figure and select three plus one.</p>
+<p>That is the question I would ask in a design review. <b>If we dropped the carry, which of our proofs would stop working?</b></p>
+<footer>Further reading &nbsp; <a href="https://github.com/ANRGUSC/verilog2lean/blob/main/docs/translation.md">Supported RTL</a> · <a href="https://github.com/ANRGUSC/verilog2lean/blob/main/docs/compiler.md">Compiler theorem</a> · <a href="https://github.com/ANRGUSC/verilog2lean/blob/main/docs/experiments.md">Evidence and limits</a> · <a href="https://verilator.org/guide/latest/warnings.html">Verilator warnings</a> · <a href="https://symbiyosys.readthedocs.io/en/latest/reference.html">SymbiYosys modes</a> · <a href="https://lean-lang.org/doc/reference/latest/">Lean reference</a></footer>
+</main>
+<script>
+const el=id=>document.getElementById(id),bin=(x,w)=>x.toString(2).padStart(w,'0')
+let a=3,b=1,wide=false,fixed=false
+const grid=el('matrix')
+for(let i=0;i<5;i++)for(let j=0;j<5;j++){
+ const btn=document.createElement(i*j?'button':'b')
+ if(!i||!j)btn.textContent=i+j?i+j-1:'a ↓ b →'
+ else {btn.id='pair'+(i-1)+(j-1);btn.onclick=()=>{a=i-1;b=j-1;update()}}
+ grid.append(btn)
+}
+function update(){
+ const w=+el('hw').value,exact=el('spec').value==='exact',sum=a+b,actual=sum%(2**w)
+ let bad=0
+ for(let i=0;i<4;i++)for(let j=0;j<4;j++){
+ const z=el('pair'+i+j),v=(i+j)%(2**w),fail=exact&&v!==i+j
+ bad+=Number(fail);z.className=fail?'fail':'pass';z.textContent=v+(fail?' ×':' ✓')
+ z.setAttribute('aria-pressed',i===a&&j===b);z.setAttribute('aria-label',i+' plus '+j+' gives '+v+(fail?', fails':', passes'))
+ }
+ el('bits').textContent=bin(a,2)+' + '+bin(b,2)+' → '+bin(actual,w)
+ el('explain').textContent='Output '+actual+' · '+(exact?'Exact sum '+sum:'Low bits '+sum%4)+' · '+(w===2&&sum>3?'Carry lost':sum>3?'Carry kept':'No carry')
+ el('score').textContent=(16-bad)+' of 16 pass · '+bad+' counterexamples'
+ miter()
+}
+function press(id,on){el(id).setAttribute('aria-pressed',on)}
+function miter(){
+ press('early',wide);press('late',!wide)
+ const s=a+b,d=wide?s:s%4
+ el('operands').textContent='a = '+bin(a,2)+'     ·     b = '+bin(b,2)
+ const path=bin(a,3)+' + '+bin(b,3)+'<br>↓<br>'+bin(s,3)
+ el('ref').innerHTML=path
+ el('design').innerHTML=wide?path:bin(a,2)+' + '+bin(b,2)+'<br>↓ '+bin(d,2)+' ↓<br>'+bin(d,3)
+ el('compare').className='wide '+(d===s?'pass':'fail')
+ el('compare').textContent=d===s?'Equal for this pair · '+s:'Mismatch · '+d+' ≠ '+s+' · counterexample'
+}
+el('hw').onchange=el('spec').onchange=update
+el('early').onclick=()=>{wide=true;miter()};el('late').onclick=()=>{wide=false;miter()}
+for(const [id,x,y] of [['overflow',3,1],['small',1,2],['max',3,3]])el(id).onclick=()=>{a=x;b=y;update()}
+const notes=['Trusted step. Yosys chooses a concrete circuit for the source and settings. Inspect the synthesis record if a parameter changes.','Trusted step. Python maps cells to typed gates, records port IDs and emits a wiring check. A wrong connection can still have the right width.','Follow the gates in order and evaluate their expressions. This defines the reference behavior of the Lean netlist.','Execute optimized stack programs. The trace theorem equates their observations with the reference at every sampled time.','Specify the required result independently. A proof term must establish that the observed output meets that requirement.']
+const stages=document.querySelectorAll('#stages button')
+stages.forEach((btn,i)=>btn.onclick=()=>{stages.forEach(b=>b.setAttribute('aria-pressed',b===btn));el('stage').textContent=notes[i]})
+el('stage').textContent=notes[2]
+function counter(){
+ press('broken',!fixed);press('correct',fixed)
+ const k=+el('depth').value
+ el('k').textContent=k;el('chart').replaceChildren()
+ for(let t=0;t<=k;t++){
+ const v=fixed?t%12:t,z=document.createElement('div')
+ z.className=v>11?'fail':'pass';z.style.height=(23+8*v)+'px';z.textContent=v;el('chart').append(z)
+ }
+ const fail=!fixed&&k>11
+ el('result').className='panel '+(fail?'fail':'pass')
+ el('result').textContent=fail?'Violation at edge 12 · count reached 12.':'No violation through edge '+k+' · current count '+(fixed?k%12:k)+'.'
+}
+el('depth').oninput=counter;el('broken').onclick=()=>{fixed=false;counter()};el('correct').onclick=()=>{fixed=true;counter()}
+update();counter()
+</script></body></html>
