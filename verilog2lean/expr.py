@@ -62,8 +62,13 @@ def inp(w, idx):
     return E(w, f"(.input {idx} : Expr {w})", ("input", w, idx))
 
 
+def numeral(n):
+    """Hexadecimal for wide constants, such as the contents of a memory."""
+    return str(n) if n < 1 << 64 else hex(n)
+
+
 def lit(w, n):
-    return E(w, f"(.lit ({n}#{w}) : Expr {w})", ("lit", w, n))
+    return E(w, f"(.lit ({numeral(n)}#{w}) : Expr {w})", ("lit", w, n))
 
 
 def balanced(items, combine):

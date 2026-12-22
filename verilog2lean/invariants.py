@@ -20,7 +20,7 @@ from .expr import Unsupported
 from .frontend import digest
 from .known import audit_names
 from .replay import rebuild
-from .sweep import Cone, needs
+from .sweep import Cone, Sweep, needs
 
 BUDGET = 16
 STATES = 8
@@ -187,6 +187,28 @@ class Explorer:
             if len(reached) < size and (best is None or len(reached) < len(best["values"])):
                 best = dict(group=group, values=reached, kind=kind, start=what, cone=cone, sweep=s)
         return best
+
+    def holds(self, group, values, kind, start):
+        """Recheck a claim on this circuit. None means the cone does not fit."""
+        roots = [self.next[i] for i in group] + [("input", self.reg[i]["width"], i) for i in group]
+        cone = Cone(self.c, roots, BUDGET)
+        if not cone.ok:
+            return None
+        s = cone.sweep()
+        inv = self.predicate(group, values)
+        after = Sweep(cone.bits)
+        after.table = {i: s.eval(self.next[i]) for i in group}
+        now, then = s.eval(inv)[0], after.eval(inv)[0]
+        if then is None:
+            return None
+        given = 0
+        if kind == "start":
+            given = s.full
+            for i, v in start:
+                col = s.table.get(i, [None])[0]
+                if col is not None:
+                    given &= col if v else s.full ^ col
+        return (now | given) & (s.full ^ then) == 0
 
     def initial(self, group):
         value = shift = 0
