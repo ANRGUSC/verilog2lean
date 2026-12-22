@@ -1,0 +1,247 @@
+"""Conditions implied by a wire value, used to remove unreachable don't-cares.
+
+Yosys fills unselected branches with x, for example the data of a disabled
+memory write. An x that a multiplexer cannot select under the condition that
+consumes it needs no choice input. Every rule here overapproximates the set of
+satisfying assignments, so a missed rule only leaves an extra choice."""
+
+LIMIT = 24
+
+
+def merge(p, q):
+    if len(q) > len(p):
+        p, q = q, p
+    for k, v in q.items():
+        if p.get(k, v) != v:
+            return None
+    return {**p, **q}
+
+
+class Facts:
+    def __init__(self, cells):
+        self.source = {}
+        for c in cells.values():
+            for i, b in enumerate(c["connections"].get("Y", [])):
+                if type(b) is int:
+                    self.source[b] = (c, i)
+        self.memo = {}
+
+    @staticmethod
+    def operand(c, port, i):
+        bits = c["connections"][port]
+        if i < len(bits):
+            return bits[i]
+        signed = int(c["parameters"].get(port + "_SIGNED", "0"), 2)
+        return bits[-1] if signed else "0"
+
+    def every(self, pairs):
+        out = [{}]
+        for b, v in pairs:
+            out = [m for p in out for q in self.cubes(b, v) if (m := merge(p, q)) is not None]
+            if len(out) > LIMIT:
+                return None
+        return out
+
+    def some(self, pairs):
+        out = [q for b, v in pairs for q in self.cubes(b, v)]
+        return out if len(out) <= LIMIT else None
+
+    def cubes(self, b, v):
+        """Assignments, one of which holds whenever wire b has value v."""
+        if b in ("0", "1"):
+            return [{}] if int(b) == v else []
+        if type(b) is not int:
+            return [{}]
+        if (b, v) not in self.memo:
+            self.memo[b, v] = [{b: v}]  # Guards against combinational cycles.
+            found = self.expand(b, v) if len(self.active) < 60 else None
+            if found is not None:
+                self.memo[b, v] = [m for q in found if (m := merge(q, {b: v})) is not None]
+        return self.memo[b, v]
+
+    active = ()
+
+    def expand(self, b, v):
+        if b not in self.source:
+            return None
+        c, i = self.source[b]
+        kind, wires = c["type"], c["connections"]
+        self.active = self.active + (b,)
+        try:
+            if kind == "$not":
+                return self.cubes(self.operand(c, "A", i), 1 - v)
+            if kind in ("$and", "$or"):
+                pairs = [(self.operand(c, p, i), v) for p in "AB"]
+                return self.every(pairs) if (kind == "$and") == bool(v) else self.some(pairs)
+            if kind == "$mux":
+                left = self.every([(wires["S"][0], 0), (wires["A"][i], v)])
+                right = self.every([(wires["S"][0], 1), (wires["B"][i], v)])
+                return None if left is None or right is None else left + right
+            if kind not in ("$logic_and", "$logic_or", "$logic_not", "$reduce_or", "$reduce_bool",
+                            "$reduce_and", "$eq", "$ne", "$eqx", "$nex"):
+                return None
+            if i:
+                return [] if v else [{}]
+            if kind in ("$eq", "$eqx", "$ne", "$nex"):
+                if (kind in ("$eq", "$eqx")) != bool(v):
+                    return None
+                n = max(len(wires["A"]), len(wires["B"]))
+                pairs = [(self.operand(c, "A", k), self.operand(c, "B", k)) for k in range(n)]
+                fixed = [(p, int(q)) if q in ("0", "1") else (q, int(p))
+                         for p, q in pairs if q in ("0", "1") or p in ("0", "1")]
+                return self.every(fixed)
+            if kind == "$reduce_and":
+                pairs = [(b, v) for b in wires["A"]]
+                return self.every(pairs) if v else self.some(pairs)
+            if kind in ("$logic_not", "$reduce_or", "$reduce_bool"):
+                high = v if kind != "$logic_not" else 1 - v
+                pairs = [(b, high) for b in wires["A"]]
+                return self.some(pairs) if high else self.every(pairs)
+            sides = []
+            for p in "AB":
+                pairs = [(b, v) for b in wires[p]]
+                sides.append(self.some(pairs) if v else self.every(pairs))
+            if None in sides:
+                return None
+            if (kind == "$logic_and") == bool(v):
+                both = [m for p in sides[0] for q in sides[1] if (m := merge(p, q)) is not None]
+                return both if len(both) <= LIMIT else None
+            return sides[0] + sides[1]
+        finally:
+            self.active = self.active[:-1]
+
+    def implied(self, b, v):
+        cubes = self.cubes(b, v)
+        if not cubes:
+            return {}
+        return {k: x for k, x in cubes[0].items() if all(q.get(k) == x for q in cubes[1:])}
+
+    def exclusive(self, bits):
+        """No two of these select wires can be high together."""
+        if len(bits) > 300:
+            return False
+        sets = [self.cubes(b, 1) for b in bits]
+        return all(merge(p, q) is None for i, ps in enumerate(sets)
+                   for qs in sets[i+1:] for p in ps for q in qs)
+
+    def skips_x(self, b):
+        c = self.source.get(b, (None,))[0] if type(b) is int else None
+        return c is not None and c["type"] == "$mux" and any(
+            "x" in c["connections"][p] for p in "AB")
+
+    def strip(self, bits, sel, value):
+        """Follow x-filled multiplexers whose branch is fixed by sel = value."""
+        if not any(self.skips_x(b) for b in bits):
+            return bits
+        known = self.implied(sel, value)
+        out = []
+        for b in bits:
+            while self.skips_x(b):
+                c, i = self.source[b]
+                s = c["connections"]["S"][0]
+                if s not in known:
+                    break
+                taken, other = ("B", "A") if known[s] else ("A", "B")
+                if c["connections"][other][i] != "x":
+                    break
+                b = c["connections"][taken][i]
+            out.append(b)
+        return out
+
+    def covers(self, selects):
+        """The selects match every value of one small word, so none is never low."""
+        sets = [self.cubes(b, 1) for b in selects]
+        if any(not q for q in sets) or len(selects) > 256:
+            return False
+        shared = None
+        for b in selects:
+            c, i = self.source.get(b, (None, 0))
+            leaves = [c] if c and c["type"] != "$reduce_or" else [
+                self.source.get(x, (None, 0))[0] for x in c["connections"]["A"]] if c else [None]
+            for leaf in leaves:
+                if leaf is None or leaf["type"] not in ("$eq", "$logic_not", "$and", "$not"):
+                    return False
+                pins = {x for p in "AB" for x in leaf["connections"].get(p, []) if type(x) is int}
+                shared = pins if shared is None else shared | pins
+        if not shared or len(shared) > 8:
+            return False
+        order = sorted(shared)
+        seen = set()
+        for cube in (q for qs in sets for q in qs):
+            if any(b not in cube for b in order):
+                return False
+            seen.add(tuple(cube[b] for b in order))
+        return len(seen) == 1 << len(order)
+
+    def never(self, b):
+        return b == "0" or type(b) is int and not self.cubes(b, 1)
+
+
+def binary(c, key, default="0"):
+    text = c["parameters"].get(key, default)
+    return int(text, 2) if set(text) <= {"0", "1"} else None
+
+
+def memory_pins(c, facts):
+    """Data and address pins of each write port, under that port's enable."""
+    wires = dict(c["connections"])
+    width, abits, ports = (binary(c, k) for k in ("WIDTH", "ABITS", "WR_PORTS"))
+    enable, data, where = [], [], []
+    for p in range(ports):
+        es = ["0" if facts.never(e) else e for e in wires["WR_EN"][p*width:(p+1)*width]]
+        ds = wires["WR_DATA"][p*width:(p+1)*width]
+        at = wires["WR_ADDR"][p*abits:(p+1)*abits]
+        live = set(es) - {"0"}
+        if len(live) == 1:
+            e, = live
+            ds = facts.strip(ds, e, 1)
+            at = facts.strip(at, e, 1)
+        else:
+            memo = {e: facts.strip(ds, e, 1) for e in live}
+            ds = [memo[e][i] if e in memo else ds[i] for i, e in enumerate(es)]
+        if not live:
+            at = ["0"] * abits
+        enable += es
+        data += ["0" if e == "0" else d for d, e in zip(ds, es)]
+        where += at
+    wires.update(WR_EN=enable, WR_DATA=data, WR_ADDR=where)
+    return wires
+
+
+def simplify(module):
+    """Drop don't-cares that no execution can observe, then drop unused logic."""
+    facts = Facts(module["cells"])
+    cells = {}
+    for name, c in module["cells"].items():
+        wires, kind = dict(c["connections"]), c["type"]
+        if kind == "$mux":
+            for port, value in (("A", 0), ("B", 1)):
+                wires[port] = facts.strip(wires[port], wires["S"][0], value)
+        elif kind == "$pmux":
+            n = len(wires["Y"])
+            wires["B"] = [b for i, s in enumerate(wires["S"])
+                          for b in facts.strip(wires["B"][i*n:(i+1)*n], s, 1)]
+            if "x" in wires["A"] and facts.covers(wires["S"]):
+                wires["A"] = ["0" if b == "x" else b for b in wires["A"]]
+        elif kind == "$mem_v2" and binary(c, "WR_PORTS"):
+            wires = memory_pins(c, facts)
+        elif "D" in wires and len(wires.get("EN", [])) == 1:
+            wires["D"] = facts.strip(wires["D"], wires["EN"][0], binary(c, "EN_POLARITY"))
+        cells[name] = dict(c, connections=wires)
+    combinational = {n for n, c in cells.items()
+                     if [k for k, v in c["port_directions"].items() if v == "output"] == ["Y"]
+                     and c["type"].startswith("$")}
+    source = {b: n for n in combinational for b in cells[n]["connections"]["Y"]}
+    pending = [b for p in module["ports"].values() if p["direction"] != "input" for b in p["bits"]]
+    live = set(cells) - combinational
+    for n in live:
+        pending += [b for k, bits in cells[n]["connections"].items()
+                    if cells[n]["port_directions"][k] != "output" for b in bits]
+    seen = set()
+    while pending:
+        n = source.get(pending.pop())
+        if n is None or n in seen:
+            continue
+        seen.add(n)
+        pending += [b for k, bits in cells[n]["connections"].items() if k != "Y" for b in bits]
+    return dict(module, cells={n: c for n, c in cells.items() if n in live or n in seen})

@@ -3,7 +3,10 @@ from dataclasses import dataclass
 
 
 class Unsupported(ValueError):
-    pass
+    """A refusal. `need` names the option that would admit the construct."""
+    def __init__(self, message, need=None):
+        super().__init__(message)
+        self.need = need
 
 
 @dataclass(frozen=True)
@@ -91,6 +94,7 @@ def arithmetic(op, a, b, width, sa, sb):
     signed = sa and sb
     w = max(width, a.w, b.w)
     a, b = a.resize(w, signed), b.resize(w, signed)
+    op = {"eqx": "eq", "nex": "ne"}.get(op, op)  # Operands are two-state.
     if op in ("lt", "le", "gt", "ge", "eq", "ne"):
         if op in ("gt", "ge"):
             a, b = b, a
@@ -101,6 +105,9 @@ def arithmetic(op, a, b, width, sa, sb):
         return a.nz().bin(op[6:], b.nz()).resize(width)
     if op == "xnor":
         return a.bin("xor", b).inv().resize(width)
+    if op in ("div", "mod"):
+        kind = ("s" if signed else "u") + ("div" if op == "div" else "rem")
+        return a.bin(kind, b).resize(width)
     if op in ("add", "sub", "mul", "and", "or", "xor"):
         return a.bin(op, b).resize(width)
     raise Unsupported("unsupported binary cell $"+op)

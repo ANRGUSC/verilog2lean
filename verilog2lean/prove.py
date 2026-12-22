@@ -12,8 +12,9 @@ import resource
 import subprocess
 import time
 
-from .frontend import digest, elaborate
-from .lower import Circuit, Unsupported
+from .expr import Unsupported
+from .frontend import digest
+from .replay import rebuild
 
 
 def constant(bits):
@@ -160,17 +161,8 @@ def check(model, props, dest, timeout=180):
     dest.parent.mkdir(parents=True, exist_ok=True)
     report = dest.with_suffix(".json")
     report.write_text(json.dumps(dict(status="unresolved", tokens=None))+"\n")
-    meta = json.loads(model.with_suffix(".json").read_bytes())
-    base = model.read_text()
-    if digest(base.encode()) != meta["lean_sha256"]:
-        raise Unsupported("model digest mismatch")
-    m, fresh = elaborate([s["path"] for s in meta["sources"]], meta["top"],
-                         meta["parameters"], meta["defines"], sv2v=bool(meta.get("sv2v")),
-                         defer=meta.get("defer", False), yosys_memory_mib=meta.get("yosys_memory_mib"))
-    c = Circuit(m, True, events=meta.get("event_mode",False), ports_only=meta.get("ports_only",False)).build()
-    if (fresh.get("sv2v") != meta.get("sv2v") or fresh["sources"] != meta["sources"] or c.emit() != base or
-        fresh["netlist_sha256"] != meta["netlist_sha256"]):
-        raise Unsupported("re-elaboration drift")
+    c, meta = rebuild(model)
+    base = c.emit()
     if props is None:
         props = discover(c)
     if not isinstance(props,list) or not props:

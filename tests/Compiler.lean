@@ -34,6 +34,11 @@ example (s : Env) (u : Nat → Env) (t : Nat) :
 #guard compile (.mux (.lit 0) (.input 7) (.lit 3#8)) == [.push 3]
 #guard compile (.inv (.inv (.input 13 : Expr 4))) == [.load 4 13]
 #guard execute (.bin .ashr (.lit 240#8) (.lit 2#8)) zeros == 252#8
+#guard execute (.bin .udiv (.lit 200#8) (.lit 7#8)) zeros == 28#8
+#guard execute (.bin .urem (.lit 200#8) (.lit 7#8)) zeros == 4#8
+#guard execute (.bin .sdiv (.lit 249#8) (.lit 2#8)) zeros == 253#8
+#guard execute (.bin .srem (.lit 249#8) (.lit 2#8)) zeros == 255#8
+#guard execute (.bin .sdiv (.lit 128#8) (.lit 255#8)) zeros == 128#8
 #guard execute (.cmp .slt (.lit 240#8) (.lit 2#8)) zeros == 1#1
 #guard execute (.cmp .ult (.lit 240#8) (.lit 2#8)) zeros == 0#1
 #guard execute (.cat (.lit 12#4) (.lit 15#4)) zeros == 207#8

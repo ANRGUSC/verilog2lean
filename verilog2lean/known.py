@@ -8,26 +8,13 @@ import resource
 import subprocess
 import time
 
-from .frontend import digest, elaborate
-from .lower import Circuit, Unsupported
+from .expr import Unsupported
+from .frontend import digest
+from .replay import rebuild
 
 
 def reconstruct(model):
-    meta = json.loads(model.with_suffix(".json").read_text())
-    data = model.read_bytes()
-    if digest(data) != meta["lean_sha256"]:
-        raise Unsupported("model digest mismatch")
-    m, fresh = elaborate([s["path"] for s in meta["sources"]], meta["top"],
-                         meta["parameters"], meta["defines"], sv2v=bool(meta.get("sv2v")),
-                         defer=meta.get("defer", False), yosys_memory_mib=meta.get("yosys_memory_mib"))
-    c = Circuit(m, True, events=meta.get("event_mode", False),
-                ports_only=meta.get("ports_only", False)).build()
-    if (fresh.get("sv2v") != meta.get("sv2v") or fresh["sources"] != meta["sources"]
-            or fresh["netlist_sha256"] != meta["netlist_sha256"]
-            or c.emit().encode() != data
-            or any(meta.get(key, []) != c.info[key] for key in ("inputs", "choices", "events"))):
-        raise Unsupported("re-elaboration drift")
-    return c, meta
+    return rebuild(model)
 
 
 def certificate(c):

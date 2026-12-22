@@ -155,7 +155,7 @@ def bin (op : Binary) (a b : Word w) : Word w :=
     if b.mask = 0 then
       ⟨a.data.sshiftRight b.data.toNat, a.mask.sshiftRight b.data.toNat⟩
     else allX _
-  | .add | .sub | .mul =>
+  | .add | .sub | .mul | .udiv | .urem | .sdiv | .srem =>
     if a.mask = 0 ∧ b.mask = 0 then known (op.apply a.data b.data) else allX _
 
 /-- Equality is definitely false if a pair of known bits disagree. -/
