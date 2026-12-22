@@ -66,12 +66,20 @@ BENIGN = [
 ALLOWED = dict(
     tristate=[r"Yosys has only limited support for tri-state logic"],
     undriven=[r"[Ww]ire \S+(?: \[[\d:]+\])? is used but has no driver"],
-    implicit_nets=[r"Identifier `[^']*' is implicitly declared"],
+    implicit_nets=[r"Identifier `\\[A-Za-z_][\w$]*' is implicitly declared"],
     pragmas=[r"Encountered `translate_o(?:ff|n)' comment"],
 )
 
 
+def misread(stderr):
+    """A member such as fifo[0].addr that the parser took for a new net."""
+    for name in re.findall(r"Identifier `([^']*)' is implicitly declared", stderr):
+        if not re.fullmatch(r"\\[A-Za-z_][\w$]*", name):
+            raise Unsupported(f"the front end does not resolve {name.lstrip(chr(92))} and would invent a net for it")
+
+
 def triage(stderr, options):
+    misread(stderr)
     allowed = BENIGN + [p for key, ps in ALLOWED.items() if getattr(options, key) for p in ps]
     for line in stderr.splitlines():
         if not re.match(r"\s*(?:Warning|warning)\b|.*\b(?:warning|error):", line):
@@ -230,6 +238,7 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
                                timeout=timeout, text=True, errors="replace")
             if p.returncode:
                 need = None
+                misread(p.stderr)
                 if re.search(r"implicitly declared", p.stderr) and not options.implicit_nets:
                     need = "implicit_nets"
                 elif re.search(r"unsynthesizable timing control", p.stderr) and not options.zero_delay:

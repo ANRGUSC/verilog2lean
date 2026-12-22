@@ -79,6 +79,18 @@ class Soundness(unittest.TestCase):
                 values = {r["name"]: s.eval(e.tree) for r, (_, e) in zip(c.info["outputs"], c.bindings["outputs"])}
                 self.assertEqual(values, dict(x=[0], y=[1]))
 
+    def test_struct_member_is_not_an_implicit_net(self):
+        text = ("module dut(input logic [7:0] a, output logic [7:0] y); typedef struct packed {logic [7:0] v;} t;"
+                "t [0:0] q; assign q[0] = a; assign y = q[0].v; endmodule")
+        source = self.write(text)
+        with self.assertRaisesRegex(Unsupported, "invent a net"):
+            translate([source], "dut", {}, [], True, self.out, options=Options(implicit_nets=True, undriven=True))
+        if shutil.which(executable(True)):
+            c = self.auto(text)
+            self.assertEqual((self.meta()["front_end"], c.info["choices"]), ("slang", []))
+        self.auto("module dut(input a, output y); assign w = a; assign y = w; endmodule")
+        self.assertIn("implicit_nets", [r["option"] for r in self.meta()["relaxations"]])
+
     def test_only_compiled_text_is_judged(self):
         body = "module dut(input a, output y); %s assign y = a; endmodule"
         off = "`ifndef SYNTHESIS\ninitial force y = 0;\n`else\n`endif\n"
