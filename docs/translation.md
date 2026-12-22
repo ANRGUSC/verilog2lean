@@ -33,7 +33,7 @@ installed, and records each failure.
 | `--assertions` | An RTL assertion becomes a one-bit output that is 1 when the assertion holds. An assumption is also only an output. It never restricts a theorem. |
 | `--opaque` | Outputs of a cell without a body take any value at every sample. |
 | `--zero-delay` | `#` delays and specify blocks have no effect. |
-| `--pragmas` | `translate_off` text is skipped. `full_case` and `parallel_case` leave unmatched and doubly matched selectors open. |
+| `--pragmas` | `translate_off` text is skipped. |
 | `--edge-order` | Every edge-triggered process reads values from before the edge. The source leaves the order open when one such process assigns with `=` and another reads the result, and simulators may disagree. |
 | `--full-sensitivity` | A level-sensitive process reacts to every signal that it reads, as in synthesis. A simulator reacts only to the listed ones. |
 | `--undriven` | A net without a driver takes any value. Needs `--nondet`. |
@@ -68,13 +68,16 @@ The [compiler reference](compiler.md) identifies its exact starting point.
 | Four values | The separate [four-state library](logic.md) proves correspondence under known-value and well-formedness premises. JSON lowering targets two-state synthesis. It does not preserve driver strengths or perform IEEE event simulation. |
 
 The frontend can reject inappropriate netlists. It cannot detect every source
-construct ignored or rewritten before JSON emission. Five measures limit that
+construct ignored or rewritten before JSON emission. Six measures limit that
 risk.
 
 * Driver checks run before any optimization. Yosys otherwise resolves a net
   with two drivers to a constant.
 * Every optimization keeps don't-care bits. A plain `opt -full` replaces them
   and yields theorems about values that the source leaves unknown.
+* The hints `unique`, `priority`, `full_case` and `parallel_case` are removed.
+  A simulator takes the first matching branch whatever they say. Synthesis may
+  assume that no conflict happens and would fix a different value.
 * A Yosys diagnostic must match a known harmless pattern. Any other message
   stops the translation.
 * A scan of the processes finds blocking assignments that race between edges

@@ -83,10 +83,10 @@ def evaluate(c, rows, outputs, choices, work):
     """Lean evaluation of the compiled model, for one constant choice value."""
     info = c.info
     pairs = lambda xs: "[" + ", ".join(f"({', '.join(map(str, x))})" for x in xs) + "]"
-    initial = pairs((r["width"], r["id"], int(r.get("init", "0").replace("x", "0"), 2)) for r in info["registers"])
+    initial = pairs((r["width"], r["id"], hex(int(r.get("init", "0").replace("x", "0"), 2))) for r in info["registers"])
     given = [(p["width"], p["id"], None) for p in info["inputs"]]
     (work/"rows.txt").write_text("".join(" ".join(str(r[p["name"]]) for p in info["inputs"]) + "\n" for r in rows))
-    fixed = pairs((p["width"], p["id"], (1 << p["width"])-1 if choices else 0) for p in info["choices"])
+    fixed = pairs((p["width"], p["id"], hex((1 << p["width"])-1) if choices else 0) for p in info["choices"])
     ticks = [e["id"] for e in info["events"]]
     if ticks or info["clock"]:
         raise RuntimeError("hardware cases must use combinational or clock-level models")

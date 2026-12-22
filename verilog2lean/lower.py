@@ -26,7 +26,10 @@ def largest(bits):
 
 
 class Circuit:
-    def __init__(self, module, nondet=False, *, events=False, ports_only=False, features=()):
+    def __init__(self, module, nondet=False, *, events=False, ports_only=False, features=(), witness=None):
+        # Only for tests. A witness picks one selected branch instead of a fresh
+        # choice, so its behavior is one of those that the ordinary model allows.
+        self.witness = witness
         self.features = frozenset(features)
         if self.features - FEATURES:
             raise Unsupported("unknown lowering feature")
@@ -149,9 +152,9 @@ class Circuit:
             if b.w != w*s.w or a.w != w:
                 raise Unsupported("invalid parallel mux widths")
             result = a
-            for i in range(s.w):
+            for i in range(s.w) if self.witness != "first" else reversed(range(s.w)):
                 result = s.bits(i, 1).mux(b.bits(i*w, w), result)
-            if s.w == 1 or self.facts.exclusive(signals["S"]):
+            if self.witness or s.w == 1 or self.facts.exclusive(signals["S"]):
                 return result
             conflict = s.bin("and", s.bin("sub", lit(s.w, 1))).nz()
             return conflict.mux(self.choice(w, "parallel mux multiple selects"), result)

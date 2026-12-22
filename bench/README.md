@@ -50,8 +50,9 @@ alone.
 Verilator parses the original source on its own. Both sides run 80 random
 cycles with three samples each. A difference is acceptable on bits that the model
 leaves open. Any other difference goes to a four-state Icarus run on the same
-stimulus. The model passes only if it denies no bit that Icarus knows. The
-rest are mismatches to investigate, unless the translator already declared that
+stimulus. The model passes only if it denies no bit that Icarus knows. If it
+denies one, the design is a mismatch. If Icarus cannot judge, it is
+inconclusive. Both need an investigation, unless the translator already declared that
 the source has a race or an incomplete sensitivity list. Those count separately. Agreement on one stimulus is evidence and
 not a proof.
 

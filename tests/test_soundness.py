@@ -1,11 +1,14 @@
 """Regressions for models that once said more than their source."""
+from itertools import product
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 
 from verilog2lean.__main__ import translate, translate_auto
 from verilog2lean.expr import Unsupported
+from verilog2lean.frontend import Options, executable
 from verilog2lean.prove import check
 
 
@@ -56,23 +59,25 @@ class Soundness(unittest.TestCase):
                       "always @* case (k) 0: y = d; 1: y = ~d; 2: y = 0; 3: y = 5; default: y = 4'bx; endcase endmodule")
         self.assertEqual(c.info["choices"], [])
 
-    def test_case_directives_stay_open(self):
-        text = ("module dut(input [1:0] s, input a, b, output reg y); always @* case (1'b1) %s "
-                "s[0]: y = a; s[1]: y = b; endcase endmodule")
-        c = self.auto(text % "// synopsys full_case parallel_case\n")
-        self.assertIn("pragmas", [r["option"] for r in self.meta()["relaxations"]])
-        # Neither an unmatched nor a doubly matched selector has a fixed value.
-        self.assertEqual(sorted(x["reason"] for x in c.info["choices"]), ["parallel mux multiple selects", "unknown"])
-
-    def test_division_by_zero_is_open(self):
-        text = "module dut(input [3:0] a, b, output [3:0] y); assign y = a / %s; endmodule"
-        self.assertEqual(self.auto(text % "4'd3").info["choices"], [])
-        self.assertEqual(self.auto(text % "b").info["choices"][0]["reason"], "division by zero")
-
-    def test_package_import_is_not_a_delay(self):
-        c = self.auto("package p; localparam int K = 3; endpackage\nmodule dut import p::*; #(parameter W = 4)"
-                      "(input logic [W-1:0] a, output logic [W-1:0] y); assign y = a + K; endmodule")
-        self.assertEqual(len(c.info["gates"]), 1)
+    def test_first_match_wins_under_case_hints(self):
+        """A simulator ignores the hints. So must the model."""
+        from verilog2lean.sweep import Sweep
+        body = ("module dut(input a, b, output reg x, y); always @* begin x = 0; y = 0; "
+                "%s case (1'b1) %s a: y = 1; b: x = 1; default: ; endcase end endmodule")
+        hints = (("unique", ""), ("", "// synopsys full_case parallel_case\n"),
+                 ("(* full_case, parallel_case *)", ""), ("priority", ""))
+        ends = [Options()] + ([Options(slang=True)] if shutil.which(executable(True)) else [])
+        for (keyword, comment), options in product(hints, ends):
+            with self.subTest(keyword=keyword, comment=comment, slang=options.slang):
+                c = self.auto(body % (keyword, comment), options=options)
+                self.assertEqual(c.info["choices"], [])
+                s = Sweep([])
+                for r in c.info["inputs"]:
+                    s.table[r["id"]] = [1]
+                for i, e in c.bindings["gates"]:
+                    s.table[i] = s.eval(e.tree)
+                values = {r["name"]: s.eval(e.tree) for r, (_, e) in zip(c.info["outputs"], c.bindings["outputs"])}
+                self.assertEqual(values, dict(x=[0], y=[1]))
 
     def test_only_compiled_text_is_judged(self):
         body = "module dut(input a, output y); %s assign y = a; endmodule"

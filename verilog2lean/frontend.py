@@ -52,6 +52,7 @@ class Options:
 
 # Diagnostics are rejected unless one of these patterns explains them.
 BENIGN = [
+    r"Encountered `(?:full_case|parallel_case)' comment",  # Removed before synthesis.
     r"Replacing memory \S+ with list of registers",
     r"Resizing cell port \S+ from \d+ bits to \d+ bits",
     r"reg '[^']*' is assigned in a continuous assignment",
@@ -66,7 +67,7 @@ ALLOWED = dict(
     tristate=[r"Yosys has only limited support for tri-state logic"],
     undriven=[r"[Ww]ire \S+(?: \[[\d:]+\])? is used but has no driver"],
     implicit_nets=[r"Identifier `[^']*' is implicitly declared"],
-    pragmas=[r"Encountered `(?:translate_o(?:ff|n)|full_case|parallel_case)' comment"],
+    pragmas=[r"Encountered `translate_o(?:ff|n)' comment"],
 )
 
 
@@ -124,6 +125,15 @@ def executable(slang):
     return os.environ.get("YOSYS", "yosys")
 
 
+HINTS = re.compile(rb"^[ \t]*attribute \\(?:full|parallel)_case 1\r?\n", re.M)
+
+
+def hinted(sources, options):
+    """May the case statements carry unique, priority or directive hints?"""
+    words = rb"\b(?:unique0?|priority|full_case|parallel_case)\b"
+    return options.slang or any(re.search(words, s) for s in sources)
+
+
 def passes(options):
     """Netlist passes shared by all front ends.
 
@@ -158,7 +168,8 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
     source_notes = []
     shared = not (options.sv2v or options.slang) or options.single_unit
     readings = []
-    for path, source in active(args, incdirs, defines, shared).items():
+    texts = active(args, incdirs, defines, shared)
+    for path, source in texts.items():
         notes = audit_source(source, path, options.zero_delay, options.pragmas)
         readings += judge_processes(source, path, top, options)
         if notes:
@@ -174,7 +185,7 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
         generics = "".join(f" -G {ident(k)}={int(v)}" for k, v in sorted(params.items()))
         # Macros and compilation-unit items stay in their file unless asked otherwise.
         unit = (" --single-unit" if options.single_unit else "") + (" --ignore-timing" if options.zero_delay else "")
-        read = (f"read_slang -j 1 --unroll-limit 65536{unit} --top {top} -D SYNTHESIS=1 -D YOSYS=1 {flags}{generics} {' '.join(args)}")
+        read = (f"read_slang --no-proc -j 1 --unroll-limit 65536{unit} --top {top} -D SYNTHESIS=1 -D YOSYS=1 {flags}{generics} {' '.join(args)}")
         config = check
     else:
         implicit = "" if options.implicit_nets else " -noautowire"
@@ -186,7 +197,11 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
             config = " ".join(f"-set {ident(name)} {int(v)}" for name, v in sorted(params.items()))
             config = (f"chparam {config} {top}; " if config else "") + check
         read = f"read_verilog -sv{implicit} {flags} {' '.join(args)}"
-    script = f"{read}; {config}; {passes(options)}"
+    staged = hinted(texts.values(), options)
+    begin, rest = f"{read}; {config}", passes(options)
+    # A simulator takes the first matching branch, also under `unique` and
+    # `parallel_case`. Synthesis may drop that order, so the hints go first.
+    script = f"{begin}; [remove full_case and parallel_case]; {rest}" if staged else f"{begin}; {rest}"
     with TemporaryDirectory(dir=".") as td:
         dst = Path(td)/"net.json"
         tool = executable(options.slang)
@@ -203,23 +218,32 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
                     image = Path(td)/literal
                     image.parent.mkdir(parents=True, exist_ok=True)
                     image.write_bytes(Path(row["path"]).read_bytes())
-        dest = dst.name if options.sv2v else str(dst)
-        command = [tool, "-q", "-p", script+f"; write_json {dest}"]
-        mib = options.yosys_memory_mib
-        if mib is not None:
-            if mib <= 0:
-                raise Unsupported("Yosys memory limit must be positive")
-            command = ["prlimit", f"--as={mib * 1024**2}", "--", *command]
-        p = subprocess.run(command, cwd=td if options.sv2v else None, capture_output=True,
-                           timeout=timeout, text=True, errors="replace")
-        if p.returncode:
-            need = None
-            if re.search(r"implicitly declared", p.stderr) and not options.implicit_nets:
-                need = "implicit_nets"
-            elif re.search(r"unsynthesizable timing control", p.stderr) and not options.zero_delay:
-                need = "zero_delay"
-            raise Unsupported("Yosys failed: "+p.stderr[-1800:], need=need)
-        triage(p.stderr, options)
+        place = lambda name: name if options.sv2v else str(Path(td)/name)
+        def yosys(commands):
+            command = [tool, "-q", "-p", commands]
+            mib = options.yosys_memory_mib
+            if mib is not None:
+                if mib <= 0:
+                    raise Unsupported("Yosys memory limit must be positive")
+                command = ["prlimit", f"--as={mib * 1024**2}", "--", *command]
+            p = subprocess.run(command, cwd=td if options.sv2v else None, capture_output=True,
+                               timeout=timeout, text=True, errors="replace")
+            if p.returncode:
+                need = None
+                if re.search(r"implicitly declared", p.stderr) and not options.implicit_nets:
+                    need = "implicit_nets"
+                elif re.search(r"unsynthesizable timing control", p.stderr) and not options.zero_delay:
+                    need = "zero_delay"
+                raise Unsupported("Yosys failed: "+p.stderr[-1800:], need=need)
+            return p.stderr
+        if staged:
+            log = yosys(f"{begin}; write_rtlil {place('raw.il')}")
+            raw = Path(td)/"raw.il"
+            raw.write_bytes(HINTS.sub(b"", raw.read_bytes()))
+            log += yosys(f"read_rtlil {place('raw.il')}; hierarchy -check -top {top}; {rest}; write_json {place(dst.name)}")
+        else:
+            log = yosys(f"{script}; write_json {place(dst.name)}")
+        triage(log, options)
         data = dst.read_bytes()
         design = json.loads(data)
         if top not in design["modules"]:
@@ -231,4 +255,4 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
                        source_notes=source_notes, readings=readings, top=top, parameters=params, defines=list(defines),
                        elaboration=json.loads(json.dumps(asdict(options))),
                        creator=design["creator"], netlist_sha256=digest(data),
-                       sv2v=converter, synthesis=script, diagnostics=p.stderr.splitlines())
+                       sv2v=converter, synthesis=script, diagnostics=log.splitlines())

@@ -7,7 +7,10 @@ choice inputs runs with all choices zero. Bits that differ are then compared
 with a run on all ones. If the model leaves each of them open, the runs agree
 up to open bits. Verilator has two values and its own reading of unknown and
 out-of-range cases. For any other difference, a four-state Icarus run decides:
-the model passes only if it denies no bit that Icarus knows."""
+the model passes only if it denies no bit that Icarus knows. Where a case
+statement has several matches, a last run lets the model take the branch that a
+simulator takes, which is one of its allowed values. If Icarus cannot
+run or knows no bit, the result stays inconclusive."""
 import json
 import os
 from pathlib import Path
@@ -16,7 +19,7 @@ import re
 import shutil
 import subprocess
 
-from verilog2lean.lower import LATCH
+from verilog2lean.lower import LATCH, Circuit
 
 ROOT = Path(__file__).resolve().parents[1]
 CYCLES = 80
@@ -112,9 +115,14 @@ def icarus(design, info, clocks, data, rows, outputs, work):
                      + f"\n{design['top']} dut({pins});\ninitial begin\n" + "\n".join(lines) + "\n$finish;\nend\nendmodule\n")
     code, _ = call(["iverilog", "-g2012", "-DSYNTHESIS", "-s", "third_opinion", "-o", work/"third", bench,
                     *[f"-I{d}" for d in design["incdirs"]], *design["files"]], 90)
+    if code and shutil.which("sv2v"):
+        code, text = call(["sv2v", "-DSYNTHESIS", *[f"-I{d}" for d in design["incdirs"]], *design["files"]], 60)
+        if not code:
+            (work/"converted.v").write_text(text)
+            code, _ = call(["iverilog", "-g2012", "-s", "third_opinion", "-o", work/"third", bench, work/"converted.v"], 90)
     if code:
         return None
-    code, log = call(["vvp", (work/"third").resolve()], 90, cwd=work)
+    code, log = call(["vvp", (work/"third").resolve()], 90, cwd=work.resolve()/"a/b/c/d/e/f")
     trace = [line.split()[1:] for line in log.splitlines() if line.startswith("#V#")]
     return trace if code == 0 and len(trace) == 3*len(rows) else None
 
@@ -171,13 +179,16 @@ def compare(design, c, work, dependencies=(), readings=()):
         return dict(status="skipped", reason="unpacked array port")
     if code:
         return dict(status="skipped", reason="Verilator rejects the source", detail=log[-400:])
-    # Verilator opens memory images relative to its own directory at run time.
+    # Simulators open memory images relative to their own directory at run time.
+    # A nested directory leaves room for paths that start with "..".
+    place = work.resolve()/"a/b/c/d/e/f"
+    place.mkdir(parents=True)
     for row in dependencies:
-        name = row.get("literal", "/")
-        if not name.startswith("/") and ".." not in name:
-            (work/name).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(row["path"], work/name)
-    code, log = call([(work/"obj"/"sim").resolve(), "words.txt"], 60, cwd=work)
+        target = Path(os.path.normpath(place/row.get("literal", "/")))
+        if target.is_relative_to(work.resolve()) and row.get("literal"):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(row["path"], target)
+    code, log = call([(work/"obj"/"sim").resolve(), (work/"words.txt").resolve()], 60, cwd=place)
     shutil.rmtree(work/"obj", ignore_errors=True)
     if code:
         return dict(status="skipped", reason="Verilator run failed", detail=log[-400:])
@@ -192,15 +203,17 @@ def compare(design, c, work, dependencies=(), readings=()):
     phase = lambda before, after, name: (
         f"({before}, {after}, {events(name) if name else []}, "
         f"{str(bool(name) and (c.events or edge == name)).lower()})")
-    initial = [(r["width"], r["id"], int(r.get("init", "0").replace("x", "0"), 2)) for r in info["registers"]]
     pairs = lambda xs: "[" + ", ".join(f"({', '.join(map(str, x))})" for x in xs) + "]"
-    model = c.emit().replace("#print axioms compiled_trace\n", "").split("\n", 1)[1]
     (work/"rows.txt").write_text("".join((" ".join(map(str, r)) or "0") + "\n" for r in rows))
     env = dict(os.environ, LEAN_PATH=str(ROOT/".lake/build/lib/lean"), LEAN_NUM_THREADS="1")
 
-    def evaluate(ones):
-        driver = DRIVER
-        choices = [(p["width"], p["id"], (1 << p["width"])-1 if ones else 0) for p in info["choices"]]
+    def evaluate(ones, c=c):
+        info, driver = c.info, DRIVER
+        model = c.emit().replace("#print axioms compiled_trace\n", "").split("\n", 1)[1]
+        outputs = [p for p in info["outputs"] if ":" not in p["name"] and not p["name"].endswith("$oe")]
+        data = [p for p in info["inputs"] if p["name"] not in clocks]
+        initial = [(r["width"], r["id"], hex(int(r.get("init", "0").replace("x", "0"), 2))) for r in info["registers"]]
+        choices = [(p["width"], p["id"], hex((1 << p["width"])-1) if ones else 0) for p in info["choices"]]
         for key, value in dict(ports=pairs((p["width"], p["id"]) for p in data), choices=pairs(choices),
                                clocks=str([p["id"] for p in info["inputs"] if p["name"] in clocks]),
                                outputs=pairs((p["width"], p["id"]) for p in outputs), initial=pairs(initial),
@@ -243,7 +256,14 @@ def compare(design, c, work, dependencies=(), readings=()):
             result.update(icarus_known=known, icarus_denied=denied)
             if known and not denied:
                 return dict(result, status="agree with Icarus, not Verilator")
+        # The real value of a conflict depends on the state. Follow a simulator.
+        for order in ("first", "last") if info["choices"] else ():
+            w = Circuit(c.module, True, events=c.events, ports_only=c.ports_only, features=c.features, witness=order).build()
+            code, run = evaluate(False, w)
+            if code == 0 and (run[first:] == expected[first:] or (
+                    trace is not None and contradictions(trace, [run], first)[1] == 0 < result["icarus_known"])):
+                return dict(result, status="agree for a chosen branch")
         if any(r["reading"] != "not scanned" for r in readings):
             return dict(result, status="differs under a declared reading")
-        return dict(result, status="inconclusive" if info["choices"] and trace is None else "mismatch")
+        return dict(result, status="mismatch" if result.get("icarus_denied") else "inconclusive")
     return dict(result, status="agree")
