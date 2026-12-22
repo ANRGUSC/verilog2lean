@@ -5,6 +5,8 @@ with all other logic left free where it does not fit. The resulting set is
 closed under one clock edge by construction. Lean's kernel then rechecks that
 closure over all assignments and derives a theorem for every later cycle.
 
+A separate claim lists every register that the reset sets to a constant.
+
 RTL assertions exposed by --assertions are tried as goals under the invariant
 of the registers that they read."""
 import argparse
@@ -16,11 +18,11 @@ import resource
 import subprocess
 import time
 
-from .expr import Unsupported
+from .expr import Unsupported, numeral
 from .frontend import digest
 from .known import audit_names
 from .replay import rebuild
-from .sweep import Cone, Sweep, needs
+from .sweep import Cone, Sweep, needs, settled
 
 BUDGET = 16
 STATES = 8
@@ -33,7 +35,7 @@ def term(t):
     if tag == "input":
         return f"(.input {t[2]} : Expr {w})"
     if tag == "lit":
-        return f"(.lit ({t[2]}#{w}) : Expr {w})"
+        return f"(.lit ({numeral(t[2])}#{w}) : Expr {w})"
     if tag == "inv":
         return f"(.inv {term(t[2])})"
     return f"(.{tag} .{t[2]} {term(t[3])} {term(t[4])})"
@@ -47,6 +49,10 @@ def conj(op, items, empty):
         return items[0]
     mid = len(items)//2
     return ("bin", 1, op, conj(op, items[:mid], empty), conj(op, items[mid:], empty))
+
+
+def starting(pairs):
+    return "[" + ", ".join(f"({i}, {str(bool(v)).lower()})" for i, v in pairs) + "]"
 
 
 class Explorer:
@@ -168,13 +174,11 @@ class Explorer:
             options.append(("initial", initial))
         for kind, what in options:
             if kind == "start":
-                given = s.full
-                for i, v in what:
-                    col = s.table.get(i, [None])[0]
-                    if col is not None:
-                        given &= col if v else s.full ^ col
-                    # An absent input cannot matter to this cone.
-                reached = {v for v in range(size) if become[v] & given}
+                first = cone.sweep(what)
+                begin = [x for i in group for x in first.eval(self.next[i])]
+                if None in begin:
+                    continue
+                reached = {v for v in range(size) if equal(begin, v)}
             else:
                 reached = {what}
             pending = list(reached)
@@ -201,14 +205,23 @@ class Explorer:
         now, then = s.eval(inv)[0], after.eval(inv)[0]
         if then is None:
             return None
-        given = 0
+        if now & (s.full ^ then):
+            return False
         if kind == "start":
-            given = s.full
-            for i, v in start:
-                col = s.table.get(i, [None])[0]
-                if col is not None:
-                    given &= col if v else s.full ^ col
-        return (now | given) & (s.full ^ then) == 0
+            first = cone.sweep(start)
+            after.table = {i: first.eval(self.next[i]) for i in group}
+            entered = after.eval(inv)[0]
+            return None if entered is None else entered == s.full
+        return True
+
+    def resets_all(self):
+        """The registers that one start sample sets to constants, at any width."""
+        best = None
+        for start in self.starts:
+            values, gates = settled(self.c, start, self.next)
+            if values and (best is None or len(values) > len(best["values"])):
+                best = dict(kind="reset", start=start, values=values, gates=gates)
+        return best
 
     def initial(self, group):
         value = shift = 0
@@ -312,19 +325,30 @@ class Explorer:
                 group.append(i)
                 yield tuple(sorted(group))
 
+    def reset_certificate(self, k, result):
+        """One theorem for all registers that the reset sets to constants."""
+        name, values = f"claim_{k}", result["values"]
+        inv = conj("and", [("cmp", 1, "eq", ("input", self.reg[i]["width"], i), ("lit", self.reg[i]["width"], v))
+                           for i, v in values.items()], 1)
+        said = "reset sets " + ", ".join(f"{self.reg[i]['name']} = {v if v < 1 << 64 else hex(v)}" for i, v in list(values.items())[:40])
+        said += f" and {len(values)-40} more" if len(values) > 40 else ""
+        marks = lambda ids: "marks [" + ", ".join(map(str, ids)) + "]"
+        lines = [f"/-- {said.replace('-/', '- /')} -/", f"def {name} : Certificate where", "  bits := []", "  wires := []",
+                 f"  gates := {marks(result['gates'])}", f"  registers := {marks(values)}", "  outputs := marks []",
+                 f"  lo := {self.lo}", f"  inv := {term(inv)}", f"  start := {starting(result['start'])}",
+                 "  goal := (.lit (1#1) : Expr 1)",
+                 f"theorem {name}_entered : {name}.entered design = true := by decide +kernel",
+                 f"theorem {name}_once (s u : Env) (h : {name}.Starts u) : {name}.inv.eval (design.compiledStep s u) = 1 :=",
+                 f"  once {name}_entered s u h"]
+        names = [f"{name}_entered", f"{name}_once"]
+        return "\n".join(lines + [f"#print axioms {n}" for n in names]), names, said
+
     def certificate(self, k, result):
         """Lean text for one invariant and, if present, one goal."""
         group, cone = result["group"], result["cone"]
         inv = self.predicate(group, result["values"]) if group else ("lit", 1, 1)
-        lits = [("input", 1, i) if v else ("inv", 1, ("input", 1, i)) for i, v in
-                (result["start"] if result["kind"] == "start" else ())]
-        start = conj("and", lits, 1)
+        start = result["start"] if result["kind"] == "start" else ()
         bits = list(cone.bits)
-        # The start condition may read inputs that this cone does not contain.
-        present = {(w, i) for w, i, _ in bits}
-        for i, _ in (result["start"] if result["kind"] == "start" else ()):
-            if (1, i) not in present:
-                bits.append((1, i, 0))
         wires = sorted({(w, i) for w, i, _ in bits}, key=lambda p: p[1])
         marks = lambda ids: "marks [" + ", ".join(map(str, ids)) + "]"
         goal = f"(.input {result['goal']} : Expr 1)" if "goal" in result else "(.lit (1#1) : Expr 1)"
@@ -337,13 +361,13 @@ class Explorer:
                  f"  gates := {marks(cone.inside)}",
                  f"  registers := {marks(group)}",
                  f"  outputs := {marks([result['goal']] if 'goal' in result else [])}",
-                 f"  lo := {self.lo}", f"  inv := {term(inv)}", f"  start := {term(start)}", f"  goal := {goal}",
+                 f"  lo := {self.lo}", f"  inv := {term(inv)}", f"  start := {starting(start)}", f"  goal := {goal}",
                  f"theorem {name}_kept : {name}.kept design = true := by decide +kernel"]
         names = [f"{name}_kept"]
         ctx = "(s : Env) (u : Nat → Env)"
         if result["kind"] == "start":
             lines += [f"theorem {name}_entered : {name}.entered design = true := by decide +kernel",
-                      f"theorem {name}_always {ctx} (h : {name}.start.eval (u 0) = 1) (t : Nat) :",
+                      f"theorem {name}_always {ctx} (h : {name}.Starts (u 0)) (t : Nat) :",
                       f"    {name}.inv.eval (design.compiledStateAt s u (t+1)) = 1 :=",
                       f"  always_after {name}_kept {name}_entered s u h t"]
             names += [f"{name}_entered", f"{name}_always"]
@@ -356,7 +380,7 @@ class Explorer:
             lines.append(f"theorem {name}_shown : {name}.shown design = true := by decide +kernel")
             names += [f"{name}_shown", f"{name}_goal"]
             if result["kind"] == "start":
-                lines += [f"theorem {name}_goal {ctx} (h : {name}.start.eval (u 0) = 1) (t : Nat) :",
+                lines += [f"theorem {name}_goal {ctx} (h : {name}.Starts (u 0)) (t : Nat) :",
                           f"    {name}.goal.eval (design.compiledObserve (design.compiledStateAt s u (t+1)) (u (t+1))) = 1 :=",
                           f"  goal_after {name}_kept {name}_entered {name}_shown s u h t"]
             else:
@@ -374,7 +398,7 @@ def document(c, results, explorer):
             "def marks (ids : List Nat) : Trie Unit := ids.foldl (fun t i => t.put i ()) .empty"]
     names, rows = ["compiled_trace"], []
     for k, r in enumerate(results, 1):
-        text, mine, said = explorer.certificate(k, r)
+        text, mine, said = (explorer.reset_certificate if r["kind"] == "reset" else explorer.certificate)(k, r)
         head.append(text)
         names += mine
         def readable(pairs):
@@ -383,8 +407,10 @@ def document(c, results, explorer):
             return " and ".join(f"{label.get(i, i)} = {v}" for i, v in pairs)
         rows.append(dict(claim=f"claim_{k}", invariant=said, assertion=r.get("name"),
                          premise=readable(r["start"]) + " at the first sample" if r["kind"] == "start" else
+                         readable(r["start"]) + " at any sample" if r["kind"] == "reset" else
                          "the invariant holds initially, as the declared initial values do" if r["kind"] == "initial" else "none",
-                         free_bits=len(r["cone"].bits)))
+                         kind="reset" if r["kind"] == "reset" else "assertion" if r.get("name") else "invariant",
+                         free_bits=0 if r["kind"] == "reset" else len(r["cone"].bits)))
     return "\n".join(head + ["end Generated"]) + "\n", names, rows
 
 
@@ -400,11 +426,12 @@ def check(model, dest, timeout=300):
     explorer = Explorer(c)
     found = explorer.discover()
     proved, unproved = explorer.goals()
-    if not found and not proved:
+    reset = explorer.resets_all()
+    if not found and not proved and not reset:
         result.update(status="nothing found", unproved_assertions=unproved)
         report.write_text(json.dumps(result, indent=2) + "\n")
         raise Unsupported("no invariant or assertion within the search limits")
-    text, expected, rows = document(c, found + proved, explorer)
+    text, expected, rows = document(c, ([reset] if reset else []) + found + proved, explorer)
     dest.write_text(text)
     env = dict(os.environ, LEAN_PATH=str(Path(".lake/build/lib/lean").absolute()))
     searched = time.monotonic() - started

@@ -197,10 +197,50 @@ class Cone:
         self.bits = [(w, i, k) for (w, i), ks in sorted(free.items(), key=lambda x: x[0][1]) for k in sorted(ks)]
         return True
 
-    def sweep(self):
+    def sweep(self, fixed=()):
         s = Sweep(self.bits)
         for w, i in self.free:
             s.seed(w, i)
+        for i, v in fixed:
+            s.table[i] = [s.full if v else 0]
         for wire in self.inside:
             s.table[wire] = s.eval(self.gates[wire])
         return s
+
+
+def settled(circuit, fixed, targets):
+    """Constants that fixed inputs force, whatever every other wire holds.
+
+    Returns the targets with fully known next values, and the gates that show
+    it. Target terms are given by register id."""
+    s = Sweep([])
+    for i, v in fixed:
+        s.table[i] = [1 if v else 0]
+    for i in sorted(circuit.gate_terms):
+        t = circuit.gate_terms[i]
+        if t[1] <= 4096:
+            s.table[i] = s.eval(t)
+    values, used, pending = {}, set(), []
+    for i, t in targets.items():
+        if t[1] <= 4096:
+            bits = s.eval(t)
+            if None not in bits:
+                values[i] = sum(b << k for k, b in enumerate(bits))
+                pending.append(t)
+    while pending:
+        wires = {}
+        reads(pending.pop(), wires)
+        for i in wires:
+            if i not in used and i in circuit.gate_terms and any(b is not None for b in s.table.get(i, ())):
+                used.add(i)
+                pending.append(circuit.gate_terms[i])
+    return values, sorted(used)
+
+
+def reads(t, out):
+    if t[0] == "input":
+        out[t[2]] = t[1]
+    else:
+        for x in t[2:]:
+            if isinstance(x, tuple):
+                reads(x, out)

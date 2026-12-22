@@ -528,6 +528,30 @@ theorem plant_fits (bits : List Bit) (wires : List (Nat × Nat)) (env : Env) :
       · exact h i w l found
   exact key wires _ (by intro i w l h; simp at h)
 
+/-- Give some one-bit wires a constant column. -/
+def fix (full : Nat) (known : List (Nat × Bool)) (t : Table) : Table :=
+  known.foldl (fun t p => t.put p.1 (1, [const full p.2])) t
+
+theorem fix_fits {full r : Nat} (hr : full.testBit r = true) {env : Env}
+    (known : List (Nat × Bool)) (holds : ∀ p ∈ known, env 1 p.1 = BitVec.ofBool p.2)
+    {t : Table} (h : Fits r t env) : Fits r (fix full known t) env := by
+  unfold fix
+  induction known generalizing t with
+  | nil => exact h
+  | cons p ps ih =>
+    apply ih (fun q hq => holds q (List.mem_cons_of_mem _ hq))
+    intro i w l found
+    rw [Trie.get_put] at found
+    split at found
+    · next e =>
+      cases found
+      rw [← e, holds p (List.mem_cons_self ..)]
+      intro k
+      cases k with
+      | zero => simpa using const_sound hr p.2
+      | succ k => intro t ht; simp at ht
+    · exact h i w l found
+
 /-! ## Wires of one cycle -/
 
 def reads : Expr w → List (Nat × Nat)
@@ -668,7 +692,7 @@ theorem bank_fits {full r : Nat} (hr : full.testBit r = true) (mark : Nat → Bo
 /-- What to prove and how to split it into finitely many cases.
 
 `inv` is a condition on registers and `goal` a condition on outputs. `start`
-is a condition on the inputs of the first cycle, usually an active reset. -/
+lists one-bit inputs of the first cycle with their values, usually an active reset. -/
 structure Certificate where
   bits : List Bit
   wires : List (Nat × Nat)
@@ -677,10 +701,14 @@ structure Certificate where
   outputs : Trie Unit
   lo : Nat
   inv : Expr 1
-  start : Expr 1
+  start : List (Nat × Bool)
   goal : Expr 1
 
 def marked (t : Trie Unit) (i : Nat) : Bool := (t.get i).isSome
+
+/-- The inputs of a sample have the listed values. -/
+def Certificate.Starts (c : Certificate) (u : Env) : Prop :=
+  ∀ p ∈ c.start, u 1 p.1 = BitVec.ofBool p.2
 
 /-- Every assignment that satisfies the first column satisfies the second. -/
 def implies (full : Nat) (p q : Word) : Bool :=
@@ -701,40 +729,41 @@ theorem implies_sound {full r : Nat} (hr : full.testBit r = true) {p q : Word} {
 structure Certificate.Shape (c : Certificate) (n : Netlist) : Prop where
   gates : ordered c.lo n.gates = true
   inv : ∀ p ∈ reads c.inv, p.2 < c.lo ∧ ∃ r ∈ n.next, (r.width, r.id) = p
-  start : ∀ p ∈ reads c.start, p.2 < c.lo ∧ ∀ r ∈ n.next, r.id ≠ p.2
+  start : ∀ p ∈ c.start, p.1 < c.lo ∧ ∀ r ∈ n.next, r.id ≠ p.1
 
 def Certificate.shape (c : Certificate) (n : Netlist) : Bool :=
   ordered c.lo n.gates &&
   (reads c.inv).all (fun p => decide (p.2 < c.lo) && n.next.any (fun r => (r.width, r.id) == p)) &&
-  (reads c.start).all (fun p => decide (p.2 < c.lo) && n.next.all (fun r => r.id != p.2))
+  c.start.all (fun p => decide (p.1 < c.lo) && n.next.all (fun r => r.id != p.1))
 
 theorem Certificate.shape_sound {c : Certificate} {n : Netlist} (h : c.shape n = true) : c.Shape n := by
   simp only [shape, Bool.and_eq_true, List.all_eq_true, List.any_eq_true, decide_eq_true_eq,
     beq_iff_eq, bne_iff_ne] at h
   exact ⟨h.1.1, h.1.2, h.2⟩
 
-def Certificate.table (c : Certificate) (n : Netlist) : Table :=
-  grow (ones c.bits) (n.gates.filter fun g => marked c.gates g.id) (plant c.bits c.wires)
+def Certificate.table (c : Certificate) (n : Netlist) (known : List (Nat × Bool)) : Table :=
+  grow (ones c.bits) (n.gates.filter fun g => marked c.gates g.id)
+    (fix (ones c.bits) known (plant c.bits c.wires))
 
-def Certificate.after (c : Certificate) (n : Netlist) : Table :=
-  bank (ones c.bits) (marked c.registers) n.next (c.table n)
+def Certificate.after (c : Certificate) (n : Netlist) (known : List (Nat × Bool)) : Table :=
+  bank (ones c.bits) (marked c.registers) n.next (c.table n known)
 
 def Certificate.seen (c : Certificate) (n : Netlist) : Table :=
-  bank (ones c.bits) (marked c.outputs) n.outputs (c.table n)
+  bank (ones c.bits) (marked c.outputs) n.outputs (c.table n [])
 
 /-- The invariant survives every edge. -/
 def Certificate.kept (c : Certificate) (n : Netlist) : Bool :=
-  c.shape n && implies (ones c.bits) (sweep (ones c.bits) (c.table n) c.inv)
-    (sweep (ones c.bits) (c.after n) c.inv)
+  c.shape n && implies (ones c.bits) (sweep (ones c.bits) (c.table n []) c.inv)
+    (sweep (ones c.bits) (c.after n []) c.inv)
 
-/-- One edge under the start condition establishes the invariant from any state. -/
+/-- One edge with the start inputs establishes the invariant from any state. -/
 def Certificate.entered (c : Certificate) (n : Netlist) : Bool :=
-  c.shape n && implies (ones c.bits) (sweep (ones c.bits) (c.table n) c.start)
-    (sweep (ones c.bits) (c.after n) c.inv)
+  c.shape n && implies (ones c.bits) [const (ones c.bits) true]
+    (sweep (ones c.bits) (c.after n c.start) c.inv)
 
 /-- The invariant implies the goal on the outputs of the same cycle. -/
 def Certificate.shown (c : Certificate) (n : Netlist) : Bool :=
-  c.shape n && implies (ones c.bits) (sweep (ones c.bits) (c.table n) c.inv)
+  c.shape n && implies (ones c.bits) (sweep (ones c.bits) (c.table n []) c.inv)
     (sweep (ones c.bits) (c.seen n) c.goal)
 
 section Meaning
@@ -783,46 +812,57 @@ theorem inv_wires (sh : c.Shape n) (s u : Env) : c.inv.eval (wires n s u) = c.in
   unfold wires
   rw [run_frame _ sh.gates _ _ _ small, loaded, ite_eq_left ⟨r, m, e⟩]
 
-theorem start_wires (sh : c.Shape n) (s u : Env) : c.start.eval (wires n s u) = c.start.eval u := by
-  apply eval_reads
+theorem start_wires (sh : c.Shape n) (s u : Env) (h : c.Starts u) :
+    ∀ p ∈ c.start, wires n s u 1 p.1 = BitVec.ofBool p.2 := by
   intro p hp
   obtain ⟨small, other⟩ := sh.start p hp
   unfold wires
-  rw [run_frame _ sh.gates _ _ _ small, loaded, ite_eq_right]
+  rw [run_frame _ sh.gates _ _ _ small, loaded, ite_eq_right, h p hp]
   rintro ⟨r, m, e⟩
   exact other r m (congrArg Prod.snd e)
 
-theorem table_fits (sh : c.Shape n) (s u : Env) :
+theorem table_fits (sh : c.Shape n) (s u : Env) (known : List (Nat × Bool))
+    (holds : ∀ p ∈ known, wires n s u 1 p.1 = BitVec.ofBool p.2) :
     (ones c.bits).testBit (row c.bits (wires n s u)) = true ∧
-    Fits (row c.bits (wires n s u)) (c.table n) (wires n s u) := by
+    Fits (row c.bits (wires n s u)) (c.table n known) (wires n s u) := by
   have hr : (ones c.bits).testBit (row c.bits (wires n s u)) = true := by
     simp [ones, Nat.testBit_two_pow_sub_one, row_lt]
   exact ⟨hr, grow_fits hr _ (fun g hg => run_fixed _ sh.gates _ g (List.mem_filter.mp hg).1)
-    (plant_fits _ _ _)⟩
+    (fix_fits hr _ holds (plant_fits _ _ _))⟩
 
 theorem kept_sound (ok : c.kept n = true) (s u : Env) (h : c.inv.eval s = 1) :
     c.inv.eval (n.step s u) = 1 := by
   simp only [Certificate.kept, Bool.and_eq_true] at ok
   have sh := Certificate.shape_sound ok.1
-  obtain ⟨hr, fits⟩ := table_fits sh s u
+  obtain ⟨hr, fits⟩ := table_fits sh s u [] (by intro p h; cases h)
   exact implies_sound hr ok.2 (sweep_sound hr fits _) (sweep_sound hr (bank_fits hr _ _ fits) _)
     (by rw [inv_wires sh]; exact h)
 
-theorem entered_sound (ok : c.entered n = true) (s u : Env) (h : c.start.eval u = 1) :
+theorem entered_sound (ok : c.entered n = true) (s u : Env) (h : c.Starts u) :
     c.inv.eval (n.step s u) = 1 := by
   simp only [Certificate.entered, Bool.and_eq_true] at ok
   have sh := Certificate.shape_sound ok.1
-  obtain ⟨hr, fits⟩ := table_fits sh s u
-  exact implies_sound hr ok.2 (sweep_sound hr fits _) (sweep_sound hr (bank_fits hr _ _ fits) _)
-    (by rw [start_wires sh]; exact h)
+  obtain ⟨hr, fits⟩ := table_fits sh s u c.start (start_wires sh s u h)
+  have yes : Rep (row c.bits (wires n s u)) (1 : BitVec 1) [const (ones c.bits) true] := by
+    intro k
+    cases k with
+    | zero => simpa using const_sound hr true
+    | succ k => intro t ht; simp at ht
+  exact implies_sound hr ok.2 yes (sweep_sound hr (bank_fits hr _ _ fits) _) rfl
 
 theorem shown_sound (ok : c.shown n = true) (s u : Env) (h : c.inv.eval s = 1) :
     c.goal.eval (n.observe s u) = 1 := by
   simp only [Certificate.shown, Bool.and_eq_true] at ok
   have sh := Certificate.shape_sound ok.1
-  obtain ⟨hr, fits⟩ := table_fits sh s u
+  obtain ⟨hr, fits⟩ := table_fits sh s u [] (by intro p h; cases h)
   exact implies_sound hr ok.2 (sweep_sound hr fits _) (sweep_sound hr (bank_fits hr _ _ fits) _)
     (by rw [inv_wires sh]; exact h)
+
+/-- A reset alone: one start edge gives the condition from any state. -/
+theorem once (entered : c.entered n = true) (s u : Env) (h : c.Starts u) :
+    c.inv.eval (n.compiledStep s u) = 1 := by
+  rw [Netlist.step_correct]
+  exact entered_sound entered s u h
 
 /-- From any state that satisfies the invariant, it holds at every cycle. -/
 theorem always_from (kept : c.kept n = true) (s : Env) (u : Nat → Env) (h : c.inv.eval s = 1)
@@ -834,7 +874,7 @@ theorem always_from (kept : c.kept n = true) (s : Env) (u : Nat → Env) (h : c.
 
 /-- From any state at all, it holds at every cycle after one start edge. -/
 theorem always_after (kept : c.kept n = true) (entered : c.entered n = true) (s : Env)
-    (u : Nat → Env) (h : c.start.eval (u 0) = 1) (t : Nat) :
+    (u : Nat → Env) (h : c.Starts (u 0)) (t : Nat) :
     c.inv.eval (n.compiledStateAt s u (t+1)) = 1 := by
   rw [Netlist.stateAt_correct]
   induction t with
@@ -848,7 +888,7 @@ theorem goal_from (kept : c.kept n = true) (shown : c.shown n = true) (s : Env) 
   exact shown_sound shown _ _ (always_from kept s u h t)
 
 theorem goal_after (kept : c.kept n = true) (entered : c.entered n = true) (shown : c.shown n = true)
-    (s : Env) (u : Nat → Env) (h : c.start.eval (u 0) = 1) (t : Nat) :
+    (s : Env) (u : Nat → Env) (h : c.Starts (u 0)) (t : Nat) :
     c.goal.eval (n.compiledObserve (n.compiledStateAt s u (t+1)) (u (t+1))) = 1 := by
   rw [Netlist.observe_correct]
   exact shown_sound shown _ _ (always_after kept entered s u h t)

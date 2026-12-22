@@ -3,7 +3,8 @@
   python3 -m bench.proofs --root DIR --split development --every 10
 
 A design counts as proved when Lean's kernel accepts at least one nontrivial
-register invariant or RTL assertion. Each fault changes one cell of the
+register invariant or RTL assertion. A design where only the reset values are
+proved counts separately. Each fault changes one cell of the
 netlist. A fault is caught when some proved claim fails on the changed
 circuit. Many faults only touch data that no invariant describes, or change
 nothing observable, so the catch rate is a floor on usefulness and never
@@ -31,6 +32,7 @@ from verilog2lean.frontend import Options  # noqa: E402
 from verilog2lean.invariants import Explorer, document  # noqa: E402
 from verilog2lean.known import audit_names  # noqa: E402
 from verilog2lean.lower import Circuit  # noqa: E402
+from verilog2lean.sweep import settled  # noqa: E402
 
 FAULTS = 12
 SWAP = {"$eq": "$ne", "$ne": "$eq", "$add": "$sub", "$sub": "$add", "$and": "$or", "$or": "$and",
@@ -74,11 +76,13 @@ def grade(job):
     explorer = Explorer(c)
     found = explorer.discover(limit=12, seconds=40)
     proved, unproved = explorer.goals(seconds=20)
+    reset = explorer.resets_all()
     row.update(gates=len(c.info["gates"]), registers=len(c.info["registers"]), invariants=len(found),
-               assertions=len(proved), open_assertions=len(unproved), search=round(time.time()-started, 1))
-    if not found and not proved:
+               assertions=len(proved), open_assertions=len(unproved),
+               reset_registers=len(reset["values"]) if reset else 0, search=round(time.time()-started, 1))
+    if not found and not proved and not reset:
         return dict(row, grade="nothing found")
-    text, expected, claims = document(c, found + proved, explorer)
+    text, expected, claims = document(c, ([reset] if reset else []) + found + proved, explorer)
     row["claims"] = [x["invariant"] for x in claims]
     with TemporaryDirectory() as directory:
         path = Path(directory)/"Proof.lean"
@@ -90,9 +94,13 @@ def grade(job):
         except subprocess.TimeoutExpired:
             return dict(row, grade="Lean timeout")
     names, extra = audit_names(p.stdout)
+    if p.returncode < 0 or "memory" in p.stdout[-400:] + p.stderr[-400:]:
+        return dict(row, grade="Lean out of resources")
     if p.returncode or extra or sorted(names) != sorted(expected):
-        return dict(row, grade="rejected by Lean", detail=p.stdout[:600])
-    row["grade"] = "proved"
+        # A claim that the kernel evaluates to false would mean a wrong search.
+        false = "evaluated" in p.stdout and "false" in p.stdout
+        return dict(row, grade="claim false in Lean" if false else "other Lean error", detail=p.stdout[:600])
+    row["grade"] = "proved" if found or proved else "reset only"
     if mutate:
         rng, caught, tried = random.Random(d["id"]), 0, 0
         for _ in range(FAULTS):
@@ -105,6 +113,13 @@ def grade(job):
                 continue
             ids = {r["name"]: i for i, r in bad.reg.items()}
             tried += 1
+            if reset:
+                new = settled(bad.c, reset["start"], bad.next)[0]
+                names = {i: x["name"] for i, x in explorer.reg.items()}
+                if all(i in bad.inputs for i, _ in reset["start"]) and any(
+                        ids.get(names[i]) is not None and new.get(ids[names[i]]) != v for i, v in reset["values"].items()):
+                    caught += 1
+                    continue
             for r in found:
                 group = [ids.get(explorer.reg[i]["name"]) for i in r["group"]]
                 if None in group or (r["kind"] == "start" and any(i not in bad.inputs for i, _ in r["start"])):
@@ -138,6 +153,7 @@ def main():
     summary = dict(split=args.split, modules=len(rows), grades=dict(Counter(r["grade"] for r in rows)),
                    sequential=len(sequential), proved=sum(r["grade"] == "proved" for r in sequential),
                    invariants=sum(r["invariants"] for r in sequential if r["grade"] == "proved"),
+                   reset_theorems=sum(r["reset_registers"] > 0 for r in sequential if r["grade"] in ("proved", "reset only")),
                    assertions=sum(r["assertions"] for r in sequential if r["grade"] == "proved"),
                    faults=sum(r.get("faults", 0) for r in rows), caught=sum(r.get("caught", 0) for r in rows))
     (out/f"{args.split}-proofs.json").write_text(json.dumps(summary, indent=1) + "\n")

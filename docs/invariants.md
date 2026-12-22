@@ -8,17 +8,19 @@ python3 -m verilog2lean.invariants build/Arbiter.lean --out build/ArbiterProof.l
 For the [arbiter](../examples/arbiter.sv) this prints
 
 ```text
-claim_1: grant is zero or one-hot [rst_n = 0 at the first sample]
-claim_2: phase <= 2 [rst_n = 0 at the first sample]
-claim_3: age <= 9 [rst_n = 0 at the first sample]
-claim_4: (grant, phase) in {(0, 0), (1, 1), (2, 1), (4, 1), (0, 2)} [rst_n = 0 at the first sample]
-claim_5: assert:bounded from age <= 9 [rst_n = 0 at the first sample]
+claim_1: reset sets grant = 0, phase = 0, age = 0 [rst_n = 0 at any sample]
+claim_2: grant is zero or one-hot [rst_n = 0 at the first sample]
+claim_3: phase <= 2 [rst_n = 0 at the first sample]
+claim_4: age <= 9 [rst_n = 0 at the first sample]
+claim_5: (grant, phase) in {(0, 0), (1, 1), (2, 1), (4, 1), (0, 2)} [rst_n = 0 at the first sample]
+claim_6: assert:bounded from age <= 9 [rst_n = 0 at the first sample]
 ...
 ```
 
 Nobody supplies an invariant. Each claim is a Lean theorem about the compiled
 model for every initial state, every input stream and every cycle after one
-sample that satisfies the premise in brackets.
+sample that satisfies the premise in brackets. The reset claim covers a single
+edge from any state and registers of any width.
 
 ## How a claim is found
 
@@ -49,6 +51,7 @@ fraction of a second for a typical claim.
 | `grow_fits`, `bank_fits` | The table describes the real wires, next state and outputs, whichever wires were cut. |
 | `always_after`, `always_from` | A checked certificate gives the invariant at every cycle. |
 | `goal_after`, `goal_from` | It gives the assertion at every cycle. |
+| `once` | One edge with the start inputs establishes the condition from any state. |
 
 The theorems use only `propext`, `Classical.choice` and `Quot.sound`. The
 search in Python is untrusted. A wrong set of values fails in the kernel, and a
@@ -58,7 +61,7 @@ fault into the arbiter and require the matching assertion to stay open.
 ## Limits
 
 * Multiplication, division and shifts by a variable amount are cut.
-* Registers wider than eight bits are only considered as free wires.
+* Registers wider than eight bits take part in reset claims. Otherwise they are only free wires.
 * An assertion listed as `open` is not proved. It can be false or beyond the search.
 * An invariant describes what the design does. It need not be what the designer intended.
 * The import from RTL to the circuit stays trusted, as [described here](translation.md).
