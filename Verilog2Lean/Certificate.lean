@@ -4,7 +4,7 @@ import Verilog2Lean.Trie
 /-! A reducible certificate checker for the original width and wiring contract. -/
 namespace Verilog2Lean.Circuit.Certificate
 
-def expr (e : Expr w) (t : Trie) : Bool :=
+def expr (e : Expr w) (t : Trie Nat) : Bool :=
   match e with
   | .input i => decide (0 < w) && Trie.get t i == some w
   | .lit _ => decide (0 < w)
@@ -17,13 +17,13 @@ def expr (e : Expr w) (t : Trie) : Bool :=
   | .zext x => decide (0 < w) && expr x t
   | .sext x => decide (0 < w) && expr x t
 
-def declare (t : Trie) (p : Nat × Nat) : Option Trie :=
+def declare (t : Trie Nat) (p : Nat × Nat) : Option (Trie Nat) :=
   if p.1 = 0 ∨ (Trie.get t p.2).isSome then none else some (Trie.put t p.2 p.1)
 
-def gate (t : Trie) (b : Binding) : Option Trie :=
+def gate (t : Trie Nat) (b : Binding) : Option (Trie Nat) :=
   if expr b.rhs t then declare t b.port else none
 
-def check (n : Netlist) (inputs : List (Nat × Nat)) : Option Trie := do
+def check (n : Netlist) (inputs : List (Nat × Nat)) : Option (Trie Nat) := do
   let i ← inputs.foldlM declare Trie.empty
   let r ← (n.next.map Binding.port).foldlM declare i
   let g ← n.gates.foldlM gate r
@@ -31,13 +31,13 @@ def check (n : Netlist) (inputs : List (Nat × Nat)) : Option Trie := do
     (n.outputs.map Binding.port).foldlM declare g
   else none
 
-def Same (t : Trie) (d : Scope) : Prop := ∀ i, Trie.get t i = d[i]?
+def Same (t : Trie Nat) (d : Scope) : Prop := ∀ i, Trie.get t i = d[i]?
 
-theorem read_eq (e : Expr w) {t : Trie} {d : Scope} (h : Same t d) :
+theorem read_eq (e : Expr w) {t : Trie Nat} {d : Scope} (h : Same t d) :
     expr e t = e.valid d := by
   induction e <;> simp_all only [expr, Expr.valid, Same]
 
-theorem declare_eq {t : Trie} {d : Scope} (h : Same t d) (p : Nat × Nat) :
+theorem declare_eq {t : Trie Nat} {d : Scope} (h : Same t d) (p : Nat × Nat) :
     Option.Rel Same (declare t p) (extend d p) := by
   unfold declare extend
   rw [h,Std.HashMap.contains_eq_isSome_getElem?]
@@ -47,7 +47,7 @@ theorem declare_eq {t : Trie} {d : Scope} (h : Same t d) (p : Nat × Nat) :
     intro i
     simp only [Trie.get_put,Std.HashMap.getElem?_insert,h i,beq_iff_eq]
 
-theorem gate_eq {t : Trie} {d : Scope} (h : Same t d) (b : Binding) :
+theorem gate_eq {t : Trie Nat} {d : Scope} (h : Same t d) (b : Binding) :
     Option.Rel Same (gate t b) (checkGate d b) := by
   unfold gate checkGate
   rw [read_eq _ h]
@@ -55,18 +55,18 @@ theorem gate_eq {t : Trie} {d : Scope} (h : Same t d) (b : Binding) :
   · exact declare_eq h _
   · constructor
 
-private theorem chain {a : Option Trie} {b : Option Scope} (h : Option.Rel Same a b)
-    {f : Trie → Option Trie} {g : Scope → Option Scope}
+private theorem chain {a : Option (Trie Nat)} {b : Option Scope} (h : Option.Rel Same a b)
+    {f : Trie Nat → Option (Trie Nat)} {g : Scope → Option Scope}
     (step : ∀ t d, Same t d → Option.Rel Same (f t) (g d)) :
     Option.Rel Same (a.bind f) (b.bind g) := by
   cases h with
   | none => constructor
   | some e => exact step _ _ e
 
-private theorem fold {α : Type} (xs : List α) {f : Trie → α → Option Trie}
+private theorem fold {α : Type} (xs : List α) {f : Trie Nat → α → Option (Trie Nat)}
     {g : Scope → α → Option Scope}
     (step : ∀ {t d}, Same t d → ∀ x, Option.Rel Same (f t x) (g d x))
-    {t : Trie} {d : Scope} (h : Same t d) :
+    {t : Trie Nat} {d : Scope} (h : Same t d) :
     Option.Rel Same (xs.foldlM f t) (xs.foldlM g d) := by
   induction xs generalizing t d with
   | nil => exact .some h

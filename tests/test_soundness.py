@@ -1,0 +1,94 @@
+"""Regressions for models that once said more than their source."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from verilog2lean.__main__ import translate, translate_auto
+from verilog2lean.expr import Unsupported
+from verilog2lean.prove import check
+
+
+class Soundness(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=".")
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.out = self.dir/"Dut.lean"
+
+    def write(self, text, name="dut.sv"):
+        path = self.dir/name
+        path.write_text(text)
+        return path
+
+    def auto(self, text, **extra):
+        return translate_auto([self.write(text)], "dut", {}, [], self.out, **extra)
+
+    def meta(self):
+        return json.loads(self.out.with_suffix(".json").read_text())
+
+    def test_unknown_branch_stays_open(self):
+        source = self.write("module dut(input s, input [3:0] a, b, output [3:0] y);"
+                            "assign y = s ? a ^ b : 4'bx; endmodule")
+        with self.assertRaisesRegex(Unsupported, "unknown"):
+            translate([source], "dut", {}, [], False, self.out)
+        c = translate([source], "dut", {}, [], True, self.out)
+        self.assertEqual([x["width"] for x in c.info["choices"]], [4])
+        with self.assertRaisesRegex(Unsupported, "unresolved"):
+            check(self.out, [dict(kind="equation", port="y", op="xor", args=["a", "b"])], self.dir/"P.lean")
+
+    def test_conflicting_drivers(self):
+        for body in ("always @(posedge clk) q <= 0; always @(negedge clk) q <= 1;",
+                     "always @(posedge clk) q <= d; always @(posedge clk) q <= !d;"):
+            with self.subTest(body=body), self.assertRaisesRegex(Unsupported, "conflicting"):
+                self.auto("module dut(input clk, d, output reg q); initial q = 0; " + body + " endmodule")
+        with self.assertRaisesRegex(Unsupported, "conflicting"):
+            self.auto("module dut(input a, b, output y); assign y = a; assign y = b; endmodule")
+
+    def test_first_sample_is_not_the_constant(self):
+        c = self.auto("module dut(input clk, output reg q); always @(posedge clk) q <= 1; endmodule")
+        self.assertEqual(len(c.info["registers"]), 1)
+
+    def test_unreachable_unknowns_need_no_choice(self):
+        # The default of a full case, and data of a disabled write.
+        c = self.auto("module dut(input clk, we, input [1:0] k, a, input [3:0] d, output reg [3:0] y, output [3:0] z);"
+                      "reg [3:0] m [0:3]; always @(posedge clk) if (we) m[a] <= d; assign z = m[k];"
+                      "always @* case (k) 0: y = d; 1: y = ~d; 2: y = 0; 3: y = 5; default: y = 4'bx; endcase endmodule")
+        self.assertEqual(c.info["choices"], [])
+
+    def test_division_by_zero_is_open(self):
+        text = "module dut(input [3:0] a, b, output [3:0] y); assign y = a / %s; endmodule"
+        self.assertEqual(self.auto(text % "4'd3").info["choices"], [])
+        self.assertEqual(self.auto(text % "b").info["choices"][0]["reason"], "division by zero")
+
+    def test_package_import_is_not_a_delay(self):
+        c = self.auto("package p; localparam int K = 3; endpackage\nmodule dut import p::*; #(parameter W = 4)"
+                      "(input logic [W-1:0] a, output logic [W-1:0] y); assign y = a + K; endmodule")
+        self.assertEqual(len(c.info["gates"]), 1)
+
+    def test_delays_need_an_explicit_reading(self):
+        self.auto("module dut(input clk, d, output reg q); always @(posedge clk) q <= #1 d; endmodule")
+        self.assertIn("zero_delay", [r["option"] for r in self.meta()["relaxations"]])
+
+    def test_includes_and_images_are_hashed(self):
+        self.write("`define WIDTH 8\n", "defs.vh")
+        self.write("11\n22\n33\n44\n", "rom.hex")
+        text = ('`include "defs.vh"\nmodule dut(input [1:0] a, output [`WIDTH-1:0] y);'
+                'reg [7:0] rom [0:3]; initial $readmemh("rom.hex", rom); assign y = rom[a]; endmodule')
+        c = self.auto(text)
+        self.assertEqual(c.info["choices"], [])
+        self.assertEqual({d["kind"] for d in self.meta()["dependencies"]}, {"include", "data"})
+        (self.dir/"rom.hex").write_text("00\n00\n00\n00\n")
+        from verilog2lean.replay import rebuild
+        with self.assertRaisesRegex(Unsupported, "drift"):
+            rebuild(self.out)
+
+    def test_memory_collision_needs_no_word_registers(self):
+        c = self.auto("module dut(input clk, input [9:0] a, b, input [31:0] d, output reg [31:0] q);"
+                      "reg [31:0] m [0:1023]; always @(posedge clk) begin m[a] <= d; q <= m[b]; end endmodule")
+        self.assertEqual(sorted(r["width"] for r in c.info["registers"]), [32, 32768])
+        self.assertLess(len(c.info["gates"]), 6)
+
+
+if __name__ == "__main__":
+    unittest.main()

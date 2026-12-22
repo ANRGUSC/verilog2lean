@@ -1,5 +1,5 @@
 """Width checked construction of a small Lean AST. Yosys bit arrays are LSB first."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 class Unsupported(ValueError):
@@ -13,6 +13,8 @@ class Unsupported(ValueError):
 class E:
     w: int
     code: str
+    # The same term as nested tuples (tag, width, ...), for analyses in Python.
+    tree: tuple = field(repr=False, compare=False)
 
     def __post_init__(self):
         if self.w < 1:
@@ -22,45 +24,46 @@ class E:
         return self.code
 
     def inv(self):
-        return E(self.w, f"(.inv {self})")
+        return E(self.w, f"(.inv {self})", ("inv", self.w, self.tree))
 
     def bits(self, lo, w):
         if lo < 0 or w+lo > self.w:
             raise Unsupported("slice out of range")
         if w == self.w:
             return self
-        return E(w, f"(.slice {lo} {self} : Expr {w})")
+        return E(w, f"(.slice {lo} {self} : Expr {w})", ("slice", w, lo, self.tree))
 
     def resize(self, w, signed=False):
         if self.w >= w:
             return self.bits(0, w)
-        return E(w, f"(.{'s' if signed else 'z'}ext {self} : Expr {w})")
+        kind = "sext" if signed else "zext"
+        return E(w, f"(.{kind} {self} : Expr {w})", (kind, w, self.tree))
 
     def bin(self, op, b):
         if self.w != b.w:
             raise Unsupported("binary width mismatch")
-        return E(self.w, f"(.bin .{op} {self} {b})")
+        return E(self.w, f"(.bin .{op} {self} {b})", ("bin", self.w, op, self.tree, b.tree))
 
     def cmp(self, op, b):
         if self.w != b.w:
             raise Unsupported("comparison width mismatch")
-        return E(1, f"(.cmp .{op} {self} {b})")
+        return E(1, f"(.cmp .{op} {self} {b})", ("cmp", 1, op, self.tree, b.tree))
 
     def mux(self, t, f):
         if self.w != 1 or t.w != f.w:
             raise Unsupported("invalid mux width")
-        return E(t.w, f"(.mux {self} {t} {f})")
+        return E(t.w, f"(.mux {self} {t} {f})", ("mux", t.w, self.tree, t.tree, f.tree))
 
     def nz(self):
         return self if self.w == 1 else self.cmp("eq", lit(self.w, 0)).inv()
 
 
 def inp(w, idx):
-    return E(w, f"(.input {idx} : Expr {w})")
+    return E(w, f"(.input {idx} : Expr {w})", ("input", w, idx))
 
 
 def lit(w, n):
-    return E(w, f"(.lit ({n}#{w}) : Expr {w})")
+    return E(w, f"(.lit ({n}#{w}) : Expr {w})", ("lit", w, n))
 
 
 def balanced(items, combine):
@@ -73,7 +76,8 @@ def balanced(items, combine):
 
 
 def concat(low_first):
-    return balanced(low_first, lambda a, b: E(a.w+b.w, f"(.cat (m := {b.w}) (n := {a.w}) {b} {a})"))
+    return balanced(low_first, lambda a, b: E(
+        a.w+b.w, f"(.cat (m := {b.w}) (n := {a.w}) {b} {a})", ("cat", a.w+b.w, b.tree, a.tree)))
 
 
 def arithmetic(op, a, b, width, sa, sb):

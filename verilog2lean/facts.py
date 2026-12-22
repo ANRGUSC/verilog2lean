@@ -5,7 +5,7 @@ memory write. An x that a multiplexer cannot select under the condition that
 consumes it needs no choice input. Every rule here overapproximates the set of
 satisfying assignments, so a missed rule only leaves an extra choice."""
 
-LIMIT = 24
+LIMIT = 96
 
 
 def merge(p, q):
@@ -15,6 +15,18 @@ def merge(p, q):
         if p.get(k, v) != v:
             return None
     return {**p, **q}
+
+
+def absorb(cases):
+    """Drop a case that is stricter than another. The union stays the same."""
+    if len(cases) < 6 or len(cases) > 400:
+        return cases
+    items = sorted((frozenset(c.items()) for c in cases), key=len)
+    kept = []
+    for item in items:
+        if not any(k <= item for k in kept):
+            kept.append(item)
+    return [dict(k) for k in kept]
 
 
 class Facts:
@@ -38,12 +50,13 @@ class Facts:
         out = [{}]
         for b, v in pairs:
             out = [m for p in out for q in self.cubes(b, v) if (m := merge(p, q)) is not None]
+            out = absorb(out)
             if len(out) > LIMIT:
                 return None
         return out
 
     def some(self, pairs):
-        out = [q for b, v in pairs for q in self.cubes(b, v)]
+        out = absorb([q for b, v in pairs for q in self.cubes(b, v)])
         return out if len(out) <= LIMIT else None
 
     def cubes(self, b, v):
@@ -83,13 +96,14 @@ class Facts:
             if i:
                 return [] if v else [{}]
             if kind in ("$eq", "$eqx", "$ne", "$nex"):
-                if (kind in ("$eq", "$eqx")) != bool(v):
-                    return None
                 n = max(len(wires["A"]), len(wires["B"]))
                 pairs = [(self.operand(c, "A", k), self.operand(c, "B", k)) for k in range(n)]
                 fixed = [(p, int(q)) if q in ("0", "1") else (q, int(p))
                          for p, q in pairs if q in ("0", "1") or p in ("0", "1")]
-                return self.every(fixed)
+                if (kind in ("$eq", "$eqx")) == bool(v):
+                    return self.every(fixed)
+                # Unequal words differ somewhere. That needs a constant on one side.
+                return self.some([(p, 1-q) for p, q in fixed]) if len(fixed) == n else None
             if kind == "$reduce_and":
                 pairs = [(b, v) for b in wires["A"]]
                 return self.every(pairs) if v else self.some(pairs)
@@ -208,8 +222,65 @@ def memory_pins(c, facts):
     return wires
 
 
+def settle_private(module, cells, facts):
+    """Fix don't-cares in multiplexer trees that only one enabled pin reads.
+
+    The tree is entered under the enable condition and each branch adds its
+    select. A branch with no satisfying case is never observed, because no
+    other logic reads the tree. Its x bits then stand for nothing."""
+    users = {}
+    for n, c in cells.items():
+        for port, bits in c["connections"].items():
+            if c["port_directions"][port] != "output":
+                unit = len(c["connections"]["Y"]) if (c["type"], port) == ("$pmux", "B") else len(bits)
+                for i, b in enumerate(bits):
+                    if type(b) is int:
+                        users.setdefault(b, set()).add((n, port, i//unit))
+    for name, p in module["ports"].items():
+        if p["direction"] != "input":
+            for b in p["bits"]:
+                users.setdefault(b, set()).add(("port", name))
+
+    def meet(cases, more):
+        if more is None:
+            return cases
+        out = [m for p in cases for q in more if (m := merge(p, q)) is not None]
+        out = absorb(out)
+        return out if len(out) <= LIMIT else cases
+
+    def visit(user, bits, cases, depth):
+        for n in {facts.source[b][0]["name"] for b in bits if b in facts.source}:
+            c = cells[n]
+            wires, kind = c["connections"], c["type"]
+            if kind not in ("$mux", "$pmux") or depth > 40:
+                continue
+            if any(users.get(b, set()) - {user} for b in wires["Y"]):
+                continue
+            width = len(wires["Y"])
+            low = cases
+            for s in wires["S"]:
+                low = meet(low, facts.cubes(s, 0))
+            branches = [("A", 0, low)]  # Port, first bit, cases that select it.
+            for i, s in enumerate(wires["S"]):
+                branches.append(("B", i*width, meet(cases, facts.cubes(s, 1))))
+            for port, at, inner in branches:
+                part = wires[port][at:at+width]
+                if not inner:
+                    fixed = ["0" if b == "x" else b for b in part]
+                    wires[port] = wires[port][:at] + fixed + wires[port][at+width:]
+                else:
+                    visit((n, port, at//width), part, inner, depth + 1)
+
+    for name, c in cells.items():
+        wires = c["connections"]
+        if "D" in wires and len(wires.get("EN", [])) == 1:
+            enable = facts.cubes(wires["EN"][0], binary(c, "EN_POLARITY"))
+            visit((name, "D", 0), wires["D"], enable, 0)
+
+
 def simplify(module):
     """Drop don't-cares that no execution can observe, then drop unused logic."""
+    module = dict(module, cells={n: dict(c, name=n) for n, c in module["cells"].items()})
     facts = Facts(module["cells"])
     cells = {}
     for name, c in module["cells"].items():
@@ -228,6 +299,7 @@ def simplify(module):
         elif "D" in wires and len(wires.get("EN", [])) == 1:
             wires["D"] = facts.strip(wires["D"], wires["EN"][0], binary(c, "EN_POLARITY"))
         cells[name] = dict(c, connections=wires)
+    settle_private(module, cells, facts)
     combinational = {n for n, c in cells.items()
                      if [k for k, v in c["port_directions"].items() if v == "output"] == ["Y"]
                      and c["type"].startswith("$")}

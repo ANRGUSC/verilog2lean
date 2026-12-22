@@ -41,14 +41,17 @@ end Generated
 """
 
 
-def audit(log):
-    expected = {"compiled_trace", "port_valid", "known_trace"}
+def audit_names(log):
+    """Audited theorem names and any dependency outside the standard three."""
     matches = re.findall(r"^'Generated\.(\w+)' (?:depends on axioms:\s*\[([^\]]*)\]|does not depend on any axioms)$",
                          log, re.MULTILINE)
-    names = [name for name, _ in matches]
     deps = {a.strip() for _, axioms in matches for a in axioms.split(",") if a.strip()}
-    return (set(names) == expected and len(names) == len(expected),
-            sorted(deps - {"propext", "Classical.choice", "Quot.sound"}))
+    return [name for name, _ in matches], sorted(deps - {"propext", "Classical.choice", "Quot.sound"})
+
+
+def audit(log):
+    names, extra = audit_names(log)
+    return sorted(names) == ["compiled_trace", "known_trace", "port_valid"], extra
 
 
 def check(model, dest, timeout=180):
