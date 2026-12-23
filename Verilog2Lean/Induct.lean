@@ -671,4 +671,14 @@ theorem Claim.free {c : Claim} {n : Netlist} {lo top : Nat} {r : Proof} {post : 
   rw [none_, List.append_nil] at he
   exact h.2 _ e he
 
+/-- What holds one cycle after a sample with some property, usually an active reset. -/
+theorem after {n : Netlist} {lo top : Nat} {p : Proof} {pre post : List (Expr 1)} (sh : shaped n lo top = true)
+    (ok : check n p (pre.map (.at 0)) (post.map (.at 1)) = true) (s : Env) (u : Nat → Env) (t : Nat)
+    (h : ∀ e ∈ pre, e.eval (trace n s u t) = 1) : ∀ e ∈ post, e.eval (trace n s u (t+1)) = 1 := by
+  intro e he
+  refine check_sound sh ok s u t ?_ (.at 1 e) (List.mem_map_of_mem he)
+  intro q hq
+  obtain ⟨e, he, rfl⟩ := List.mem_map.mp hq
+  exact h e he
+
 end Verilog2Lean.Induct

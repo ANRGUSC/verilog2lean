@@ -417,8 +417,9 @@ class Miner:
             said = " and ".join(x for x in (before, self.say(guard)) if x)
             return Fact(implies([*quiet, *terms], eq(target[0], term)), (said + " -> " if said else "") + f"{target[1]} = {text}", step)
         forms = [f for f in forms if (f[2] & room).bit_count() > 4]
-        # Collect rules for the most common forms, then take those that explain most.
-        forms.sort(key=lambda f: (-(f[2] & room).bit_count(), "{" in f[1], len(f[1])))
+        # Collect rules for the forms that explain most changes, then take the best rules.
+        same = next((f[2] for f in forms if f[1] + "'" == target[1]), 0)
+        forms.sort(key=lambda f: (f[2] != same, -(f[2] & room & ~same).bit_count() * (.5 if "{" in f[1] else 1), len(f[1])))
         part = {(id(a), v): g for g, a, v in literals}
         rules = []
         for term, text, goal in forms[:16]:
@@ -585,7 +586,7 @@ class Miner:
             before = " and ".join(f"{self.name[i]} = {1-v}" for i, v in self.resets)
         else:
             calm = self.pairs
-        settings = {}
+        settings, skip = {}, {i for i, _ in self.resets}
         def setting(event):
             """Samples of interest for registers of one clock, and the conditions of all samples."""
             if event not in settings:
@@ -637,7 +638,8 @@ class Miner:
                 if w <= STATES or v in (0, mask) or v in self.sim.constants.get(w, ()):
                     forms.append((const(w, v), number(v), bits([b == v for b in new])))
             if w > 1:
-                ones = [j for j in [*self.inputs, *self.registers, *self.named] if self.width[j] == 1][:12]
+                ones = [j for j in [*self.inputs, *self.registers, *self.named] if self.width[j] == 1 and
+                        j not in skip and len(set(self.columns[j])) > 1][:12]
                 for j in [None, *ones]:
                     b = [self.columns[j][k] for k in now] if j is not None else [0]*n
                     z = shifted(self.w(j), 2, 0) if j is not None else const(1, 0)

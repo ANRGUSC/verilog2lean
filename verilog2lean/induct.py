@@ -472,16 +472,17 @@ def discover(circuit, starts, seconds=60, seed=1):
     return best[1] if best and best[0] else None
 
 
-HINTS = 60000       # Longest proof that the kernel should replay in one theorem.
+WORK = 90000        # Longest proof that the kernel should replay in one theorem.
 GROUP = 48          # Facts about one or two samples in one theorem.
 
 
 def certify(p, k, given, goals, seconds):
-    """A proof that the given facts imply the goals, as (uses, Lean text, clauses, hints)."""
+    """A proof that the given facts imply the goals, as (uses, Lean text, clauses, work).
+    Work counts the hints, and twice the literals of derived clauses."""
     parts = p.cone([(f[1] if f[0] == "at" else None, f[-1]) for f in given + goals], k)
     clauses, _ = emit(k, p.jobs(parts) + [("given", f) for f in given] + [("goal", f) for f in goals])
     _, steps = solve(clauses, seconds, proof=True)
-    return parts, lean_steps(steps, clauses), len(clauses), sum(len(h) for _, h in steps)
+    return parts, lean_steps(steps, clauses), len(clauses), sum(len(h) + 2*len(c) for c, h in steps)
 
 
 def finish(result, seconds=60):
@@ -495,7 +496,7 @@ def finish(result, seconds=60):
         at = lambda k: [("at", k, f.term) for f in result.invariant]
         done["base"] = certify(p, k0, begin + always[:k0*len(p.assumed)], at(k0-1), seconds)
         done["step"] = certify(p, 2, always + at(0), at(1), seconds)
-        if max(done["base"][3], done["step"][3]) > 4*HINTS:
+        if max(done["base"][3], done["step"][3]) > 4*WORK:
             raise Unsupported("the proof of the invariant is too long")
     both = [("at", k, t) for k in (0, 1) for t in [*p.assumed, *(f.term for f in result.invariant)]]
     groups = [result.relations[k:k+GROUP] for k in range(0, len(result.relations), GROUP)]
@@ -507,7 +508,7 @@ def finish(result, seconds=60):
             proof = certify(p, 2, both, goals, max(1, min(20, deadline-time.monotonic())))
         except Limit:
             proof = None
-        if proof is None or proof[3] > HINTS:
+        if proof is None or proof[3] > WORK:
             if len(group) > 1 and time.monotonic() < deadline:
                 groups[:0] = [group[:len(group)//2], group[len(group)//2:]]
             continue
@@ -515,6 +516,32 @@ def finish(result, seconds=60):
         result.groups.append(group)
     result.relations = [f for g in result.groups for f in g]
     return done
+
+
+def reset_facts(prover, reset):
+    """The start condition and the register values one cycle later, as terms."""
+    begin = [wire(1, i) if v else no(wire(1, i)) for i, v in reset["start"]]
+    widths = dict(prover.sim.registers)
+    return begin, [eq(wire(widths[i], i), const(widths[i], v)) for i, v in reset["values"].items()]
+
+
+def lean_reset(prover, reset, said, seconds=30, name="reset"):
+    """A theorem for all registers that a reset sets to constants, from any state."""
+    begin, values = reset_facts(prover, reset)
+    parts, steps, _, work = certify(prover, 2, [("at", 0, t) for t in begin], [("at", 1, t) for t in values], seconds)
+    if work > 4*WORK:
+        raise Unsupported("the proof of the reset is too long")
+    lo, top = min([*prover.gates, *prover.outputs]), min(prover.outputs)
+    names = [f"{name}_shape", f"{name}_given", f"{name}_after"]
+    return "\n".join([
+        comment(said), f"def {name}_when : List (Expr 1) := {listed(map(term, begin))}",
+        f"def {name}_values : List (Expr 1) := {listed(map(term, values))}",
+        f"def {name}_proof : Proof := ⟨{uses(parts)},\n  {steps}⟩",
+        f"theorem {name}_shape : shaped design {lo} {top} = true := by decide +kernel",
+        f"theorem {name}_given : check design {name}_proof ({name}_when.map (.at 0)) ({name}_values.map (.at 1)) = true := by decide +kernel",
+        f"theorem {name}_after (s : Env) (u : Nat → Env) (t : Nat) (h : ∀ e ∈ {name}_when, e.eval (trace design s u t) = 1) :",
+        f"    ∀ e ∈ {name}_values, e.eval (trace design s u (t+1)) = 1 := after {name}_shape {name}_given s u t h",
+        *(f"#print axioms {n}" for n in names)]) + "\n", names
 
 
 def renamed(t, table, step):

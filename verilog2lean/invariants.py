@@ -22,7 +22,7 @@ import time
 
 from .expr import Unsupported, numeral
 from .frontend import digest
-from .induct import discover, finish, follows, lean
+from .induct import Prover, discover, finish, follows, lean, lean_reset
 from .known import audit_names
 from .refute import Limit
 from .replay import rebuild
@@ -329,13 +329,17 @@ class Explorer:
                 group.append(i)
                 yield tuple(sorted(group))
 
+    def reset_said(self, result):
+        values = result["values"]
+        said = "reset sets " + ", ".join(f"{self.reg[i]['name']} = {v if v < 1 << 64 else hex(v)}" for i, v in list(values.items())[:40])
+        return said + (f" and {len(values)-40} more" if len(values) > 40 else "")
+
     def reset_certificate(self, k, result):
-        """One theorem for all registers that the reset sets to constants."""
+        """One theorem for all registers that the reset sets to constants, without the solver."""
         name, values = f"claim_{k}", result["values"]
         inv = conj("and", [("cmp", 1, "eq", ("input", self.reg[i]["width"], i), ("lit", self.reg[i]["width"], v))
                            for i, v in values.items()], 1)
-        said = "reset sets " + ", ".join(f"{self.reg[i]['name']} = {v if v < 1 << 64 else hex(v)}" for i, v in list(values.items())[:40])
-        said += f" and {len(values)-40} more" if len(values) > 40 else ""
+        said = self.reset_said(result)
         marks = lambda ids: "marks [" + ", ".join(map(str, ids)) + "]"
         lines = [f"/-- {said.replace('-/', '- /')} -/", f"def {name} : Certificate where", "  bits := []", "  wires := []",
                  f"  gates := {marks(result['gates'])}", f"  registers := {marks(values)}", "  outputs := marks []",
@@ -411,7 +415,13 @@ class Findings:
             # The exact method below still works without the solver.
             self.behaviour, self.trouble = None, f"{type(e).__name__}: {e}"[:300]
         left = max(5, seconds - (time.monotonic()-started))
-        self.reset = self.explorer.resets_all()
+        self.reset, self.reset_text = self.explorer.resets_all(), None
+        if self.reset:
+            prover = self.behaviour.prover if self.behaviour else Prover(circuit)
+            try:
+                self.reset_text = lean_reset(prover, self.reset, self.explorer.reset_said(self.reset))
+            except (Limit, Unsupported, RecursionError, MemoryError):
+                pass
         self.exact = [r for r in self.explorer.discover(exact, left*.6) if not self.known(r)]
         asserted = {f.text for f in self.behaviour.invariant} if self.behaviour else set()
         self.goals, self.open = self.explorer.goals(left*.4, asserted)
@@ -445,14 +455,25 @@ def document(found):
     names, rows = ["compiled_trace"], []
     if found.behaviour:
         text, mine, rows = lean(found.behaviour, found.proofs)
-        head += ["section", "open Verilog2Lean.Induct Verilog2Lean.Refute", text, "end"]
+        head += ["section", "set_option maxRecDepth 1000000",
+                 "open Verilog2Lean.Induct Verilog2Lean.Refute", text, "end"]
         names += mine
         named = set(found.assertions())
         for row in rows:
             row["assertion"] = row["fact"] if row["fact"] in named else None
             if row["assertion"]:
                 row["kind"] = "assertion"
-    results = ([found.reset] if found.reset else []) + found.exact + found.goals
+    def readable(pairs):
+        label = {**{i: x["name"] for i, x in explorer.inputs.items()},
+                 **{x["id"]: x["name"] for x in c.info["events"]}}
+        return " and ".join(f"{label.get(i, i)} = {v}" for i, v in pairs)
+    if found.reset and found.reset_text:
+        text, mine = found.reset_text
+        head += ["section", "set_option maxRecDepth 1000000", "open Verilog2Lean.Induct Verilog2Lean.Refute", text, "end"]
+        names += mine
+        rows.append(dict(claim=mine[-1], fact=explorer.reset_said(found.reset), assertion=None, kind="reset",
+                         premise=readable(found.reset["start"]) + " at any sample"))
+    results = ([found.reset] if found.reset and not found.reset_text else []) + found.exact + found.goals
     if results:
         head += ["section", "open Verilog2Lean.Sweep",
                  "def marks (ids : List Nat) : Trie Unit := ids.foldl (fun t i => t.put i ()) .empty"]
@@ -460,10 +481,6 @@ def document(found):
         text, mine, said = (explorer.reset_certificate if r["kind"] == "reset" else explorer.certificate)(k, r)
         head.append(text)
         names += mine
-        def readable(pairs):
-            label = {**{i: x["name"] for i, x in explorer.inputs.items()},
-                     **{x["id"]: x["name"] for x in c.info["events"]}}
-            return " and ".join(f"{label.get(i, i)} = {v}" for i, v in pairs)
         rows.append(dict(claim=f"claim_{k}", fact=said, assertion=r.get("name"),
                          premise=readable(r["start"]) + " at the first sample" if r["kind"] == "start" else
                          readable(r["start"]) + " at any sample" if r["kind"] == "reset" else

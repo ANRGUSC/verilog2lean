@@ -55,7 +55,7 @@ class Invariants(unittest.TestCase):
         target = next(r for r in found if "age" in explorer.describe(r["group"], r["values"]))
         target["values"] = {v for v in target["values"] if v != 9}
         text, _, _ = invariants.document(SimpleNamespace(
-            c=c, explorer=explorer, behaviour=None, reset=None, exact=[target], goals=[], assertions=list))
+            c=c, explorer=explorer, behaviour=None, reset=None, reset_text=None, exact=[target], goals=[], assertions=list))
         proof = self.dir/"False.lean"
         proof.write_text(text)
         env = dict(os.environ, LEAN_PATH=str(Path(".lake/build/lib/lean").absolute()))

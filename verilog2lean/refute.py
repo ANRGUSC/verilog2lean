@@ -138,6 +138,15 @@ def replay(steps, clauses):
     return out
 
 
+def turned(clause, k):
+    """The literals from another start for each clause. Lean hashes a number by its low 64
+    bits, so long clauses that begin alike would collide in the kernel's caches."""
+    if len(clause) < 4:
+        return clause
+    k = k*7919 % len(clause)
+    return clause[k:] + clause[:k]
+
+
 def lean_steps(steps, cnf, chunk=4000):
     """A Verilog2Lean.Refute.Steps term. Fields of about `chunk` bits share a numeral.
 
@@ -168,6 +177,6 @@ def lean_steps(steps, cnf, chunk=4000):
             out.append(stream(now, width))
         return "[" + ",\n    ".join(out) + "]"
     names = rows([[x] for x in used], wide)
-    left = rows(([len(c)+1, *map(short, c)] for c, _ in steps), width)
+    left = rows(([len(c)+1, *map(short, turned(c, k))] for k, (c, _) in enumerate(steps)), width)
     right = rows(([n, *fields] for n, fields in hints), width)
     return f"⟨{width}, {wide}, {max(total, len(used)+1).bit_length()},\n   {names},\n   {left},\n   {right}⟩"
