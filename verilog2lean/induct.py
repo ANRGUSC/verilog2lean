@@ -9,7 +9,7 @@ import time
 
 from .blast import Blaster, emit, lookup
 from .expr import Unsupported, numeral
-from .mine import Fact, Miner, const, eq, no, shifted, wire
+from .mine import ASSERTED, Fact, Miner, const, eq, no, shifted, wire
 from .refute import Limit, SPARE, lean_steps, solve
 from .simulate import Coder, HELPERS, Simulator, named_wires
 from .sweep import settled
@@ -353,7 +353,7 @@ class Prover:
             self.gates, self.outputs, self.next = gates, outputs, following
         clauses = clauses + [(l,) for key, l in lits.items() if len(key) == 3]
         keep = set(range(len(facts)))
-        for n in sorted(keep, key=lambda n: (facts[n].rank, -len(facts[n].text), -n)):
+        for n in sorted((n for n in keep if facts[n].rank != ASSERTED), key=lambda n: (facts[n].rank, -len(facts[n].text), -n)):
             if time.monotonic() > deadline:
                 break
             try:
@@ -372,14 +372,19 @@ class Prover:
         return [eq(wire(w, i), const(w, initial[i])) for i, w in parts[0]["free"] if i in initial]
 
     def affordable(self, facts, step=False):
-        """Drop guesses that depend on too much logic, and stop at the total."""
-        out, total = [], 0
+        """Drop guesses that depend on too much logic, and stop at the total.
+        Assertions of the source come first and may cost more."""
+        out = []
         for f in facts:
-            parts = self.cone([(None if f.step else 0 if step else 1, f.term)], 2, WEIGHT)
-            if parts is not None:
+            cap = 4*WEIGHT if f.rank == ASSERTED else WEIGHT
+            if self.cone([(None if f.step else 0 if step else 1, f.term)], 2, cap) is not None:
                 out.append(f)
-        while out and self.cone([(None if f.step else 0 if step else 1, f.term) for f in out], 2, TOTAL) is None:
-            out = out[:len(out)*2//3]
+        asserted = sum(f.rank == ASSERTED for f in out)
+        while out:
+            total = 3*TOTAL if len(out) <= asserted else TOTAL if not asserted else 2*TOTAL
+            if self.cone([(None if f.step else 0 if step else 1, f.term) for f in out], 2, total) is not None:
+                break
+            out = out[:max(asserted, len(out)*2//3) if len(out) > asserted else len(out)*2//3]
         return out
 
 
@@ -429,6 +434,7 @@ class Result:
     def __init__(self, prover, start, initial, invariant, relations):
         self.prover, self.start, self.initial = prover, start, initial
         self.invariant, self.relations, self.groups = invariant, relations, []
+        self.witness = 0    # Length of a random run that meets the start and all assumptions.
 
     @property
     def first(self):
@@ -466,7 +472,8 @@ def discover(circuit, starts, seconds=60, seed=1):
         invariant = prover.distinct(invariant, [], deadline)
         relations = prover.distinct(relations, invariant, deadline)
         result = Result(prover, start, initial, invariant, relations)
-        score = 2*len(invariant) + len(relations)
+        score = 2*len(invariant) + len(relations) + 50*sum(f.rank == ASSERTED for f in invariant)
+        result.witness = max(map(len, runs))
         if best is None or score > best[0]:
             best = (score, result)
         if time.monotonic() > deadline:
@@ -692,7 +699,8 @@ def lean(result, done, name="behaviour"):
     else:
         premise = "none"
     if p.assumed:
-        premise += ", and the assumptions in the source hold at every sample"
+        premise += (f", and the assumptions in the source hold at every sample"
+                    f" (a random run of {result.witness} samples meets them)")
     begin = p.beginning(result.start, result.initial, result.invariant) if result.invariant else []
     out = [f"def {name} : Claim where", f"  always := {listed(map(term, p.assumed))}",
            f"  start := {listed(map(term, begin))}", f"  first := {result.first if result.invariant else 0}",

@@ -6,6 +6,7 @@ next. All of them are guesses for the prover in induct.py."""
 from collections import Counter
 import math
 
+ASSERTED = 9        # Rank of an assertion of the source, which always stays.
 STATES = 4          # Registers up to this width get a condition for each value.
 WIDE = 128          # Wider registers take no part in comparisons.
 
@@ -308,7 +309,7 @@ class Miner:
 
     def assertions(self):
         """The assertions of the source."""
-        return [Fact(self.w(i), self.name[i]) for i, _ in self.sim.outputs
+        return [Fact(self.w(i), self.name[i], rank=ASSERTED) for i, _ in self.sim.outputs
                 if self.checks.get(self.name[i]) == "assert"]
 
     # Behaviour
