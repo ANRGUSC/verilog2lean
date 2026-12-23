@@ -94,6 +94,30 @@ class Encoder(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout[:2000])
 
 
+    def test_clauses_match_for_each_operation(self):
+        """The two encoders give the same clause list, also where constants fold."""
+        rng, text = random.Random(9), ["import Verilog2Lean.Induct", "open Verilog2Lean Circuit Refute Induct",
+                                       "def flat (cs : List Clause) : List Nat := cs.flatMap fun c => match c with",
+                                       "  | .one a => [1, a] | .two a b => [2, a, b] | .tri a b c => [3, a, b, c] | .any as => as.length :: as"]
+        for w in (1, 2, 5):
+            a, b = ("input", w, 1), ("input", w, 2)
+            for second in (b, ("lit", w, rng.getrandbits(w))):
+                terms = [("bin", w, op, a, second) for op in BINARY]
+                terms += [("cmp", 1, op, a, second) for op in ("eq", "ult", "ule", "slt", "sle")]
+                terms += [("cat", 2*w, a, second), ("slice", w, 1, ("cat", 2*w, a, second)), ("inv", w, a),
+                          ("zext", w+2, a), ("sext", w+2, a), ("mux", w, ("input", 1, 3), a, second)]
+                for t in terms:
+                    free = [(w, 1), (w, 2), (1, 3), (t[1], 4)]
+                    goal = ("cmp", 1, "eq", t, ("input", t[1], 4))
+                    clauses, _ = emit(1, [("free", v, 0, i) for v, i in free] + [("goal", ("at", 0, goal))])
+                    numbers = [x for c in clauses for x in (len(c), *c)]
+                    jobs = ", ".join(f".free {v} 0 {i}" for v, i in free) + f", .goal (.at 0 {term(goal)})"
+                    text.append(f"example : emit 1 [{jobs}] 33 .empty [] [] (fun cs => flat cs == {numbers}) = true := by decide +kernel")
+        with tempfile.TemporaryDirectory(dir=".") as directory:
+            p = lean("\n".join(text) + "\n", directory)
+        self.assertEqual(p.returncode, 0, p.stdout[:2000])
+
+
 class Behaviour(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(dir=".")
