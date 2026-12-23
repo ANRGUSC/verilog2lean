@@ -609,7 +609,309 @@
    "inspected": false,
    "commit": "384e80b131653ab7d68058cdc1a01f4fa36bf7eb",
    "split": "development"
+  },
+  {
+   "repo": "dh73/A_Formal_Tale_Chapter_I_AMBA",
+   "family": "dh73",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "0ead3fba31c8ab108124064cb2a7d8e278adad3d"
+  },
+  {
+   "repo": "PrincetonUniversity/AutoSVA",
+   "family": "PrincetonUniversity",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "cfeb42d827fa80282db552aac2a9ee917ad04dcd"
+  },
+  {
+   "repo": "stnolting/neorv32-verilog",
+   "family": "stnolting",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "b3f154a4c569d236fad8b3364bdfb9cf6b95f052"
+  },
+  {
+   "repo": "AngeloJacobo/UberDDR3",
+   "family": "AngeloJacobo",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "8421f916c76f165d271704ad088f4a0ca7e4e3ca"
+  },
+  {
+   "repo": "AngeloJacobo/RISC-V",
+   "family": "AngeloJacobo",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "b0ab05501abcb2a1bc882702d196dcbd1385be03"
+  },
+  {
+   "repo": "janschiefer/verilog_spi",
+   "family": "janschiefer",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "b7ecd170f107e060fb57e267755bde7228b71fe9"
+  },
+  {
+   "repo": "nandland/spi-master",
+   "family": "nandland",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "1ab581969f8ea2f794072a144b55cd74e5a54f34"
+  },
+  {
+   "repo": "nandland/uart",
+   "family": "nandland",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "4ae04682b0e59f4b9d93a4f99b06990e5bcb5cc2"
+  },
+  {
+   "repo": "nandland/getting-started-with-fpgas",
+   "family": "nandland",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "69ba2cbda507b8499487a9119107016cc26b127f"
+  },
+  {
+   "repo": "MJoergen/HyperRAM",
+   "family": "MJoergen",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "adeb1b645e2d1800249d77170d72a5bb2bce2bed"
+  },
+  {
+   "repo": "adki/gen_amba_2021",
+   "family": "adki",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "4ba7903c569b25439f8d89362662c77b9f20a31e"
+  },
+  {
+   "repo": "adki/gen_amba",
+   "family": "adki",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "b7209afa307d44644dff2ee26ca3d99c7599bb6e"
+  },
+  {
+   "repo": "Verdvana/AXI4_Interconnect",
+   "family": "Verdvana",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "4b9b42d349fe7e4e36fed5283ab0f8895dea08bd"
+  },
+  {
+   "repo": "mongrelgem/Verilog-Adders",
+   "family": "mongrelgem",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "f2d061beee3e1666a27481eea6c06b26aa970449"
+  },
+  {
+   "repo": "suisuisi/FPGAandCNN",
+   "family": "suisuisi",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "08066675dfd9e7ba473f52d8c9a3a61545786d1c"
+  },
+  {
+   "repo": "sumanth-kalluri/cnn_hardware_acclerator_for_fpga",
+   "family": "sumanth-kalluri",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "0896bed3e8105d64101b4342e4e480579c973eb0"
+  },
+  {
+   "repo": "MiSTer-devel/Template_MiSTer",
+   "family": "MiSTer-devel",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "d6324f239f43d3b357ddcd82326e10533e32af6e"
+  },
+  {
+   "repo": "MiSTer-devel/SNES_MiSTer",
+   "family": "MiSTer-devel",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "03fd65267b8fade7436e4680778dc0ed846985cc"
+  },
+  {
+   "repo": "strigeus/fpganes",
+   "family": "strigeus",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "bb36b11b7ade5aa32f90a1fa55039cc6a37cb50a"
+  },
+  {
+   "repo": "gtjennings1/HyperBUS",
+   "family": "gtjennings1",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "37bf73d0f5f7884d007b5a20566508a292a3c11c"
+  },
+  {
+   "repo": "www-asics-ws/usb1_device",
+   "family": "www-asics-ws",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "66984bdf49b9ff44c61e678d260c5164525cda8d"
+  },
+  {
+   "repo": "risclite/SuperScalar-RISCV-CPU",
+   "family": "risclite",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "fbfb8bd033a5731f98c0b1d0412bf283f8b124af"
+  },
+  {
+   "repo": "risclite/ARM9-compatible-soft-CPU-core",
+   "family": "risclite",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "fc17416644f6021e99c41e81faad1135609a3036"
+  },
+  {
+   "repo": "OSCPU/NutShell",
+   "family": "OSCPU",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "aa012afae711e2a496c13a17f49eaba380715a37"
+  },
+  {
+   "repo": "johnwinans/2057-ICE40HX4K-TQ144-breakout",
+   "family": "johnwinans",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "96355a6653e398dd7f18c065f7e268b0035714e2"
+  },
+  {
+   "repo": "ispras/hdl-benchmarks",
+   "family": "ispras",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "10c3fb51d0810ce862659211862660dcc270a6af"
+  },
+  {
+   "repo": "cpc/openasip",
+   "family": "cpc",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "e2d97baef889abf708d6b84564391722ac32128b"
+  },
+  {
+   "repo": "Purdue-SoCET/RISCVBusiness",
+   "family": "Purdue-SoCET",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "b2cdc5620e748c5b4ff6eb52a4e92fdfb3ff41d4"
+  },
+  {
+   "repo": "SystemRDL/PeakRDL-regblock",
+   "family": "SystemRDL",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "ed074964b5e098031d83112af498129b8716e968"
+  },
+  {
+   "repo": "sifive/sifive-blocks",
+   "family": "sifive",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "545a396f3486132b01ceef3cbce2085608984478"
+  },
+  {
+   "repo": "sipeed/TangNano-9K-example",
+   "family": "sipeed",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "c3b795799f23de91982be52db4273a8eea100cdb"
+  },
+  {
+   "repo": "apfaudio/eurorack-pmod",
+   "family": "apfaudio",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "ddb9aa92fab7f74783f7ed3bf248eec56a6ceb00"
+  },
+  {
+   "repo": "damdoy/ice40_ultraplus_examples",
+   "family": "damdoy",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "c0a11f49bdddb760f9a508b1522fa0c270dcb52b"
+  },
+  {
+   "repo": "smunaut/ice40-playground",
+   "family": "smunaut",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "d2fa0050129c14a7fc42f64f115366f6f2a51669"
+  },
+  {
+   "repo": "no2fpga/no2usb",
+   "family": "smunaut",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "48e3f00ae3abf808285275402cb8fe486cfb76e4"
+  },
+  {
+   "repo": "no2fpga/no2misc",
+   "family": "smunaut",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "eb5448b60a2de550c01c6002be4531c2495af8da"
+  },
+  {
+   "repo": "no2fpga/no2qpimem",
+   "family": "smunaut",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "c8acabf2f9ef0f8677943ecd1292ccfe62ed02a5"
+  },
+  {
+   "repo": "esynr3z/corsair",
+   "family": "esynr3z",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "b6477b29f0dee65656c74f9c58beefa8e9e601be"
+  },
+  {
+   "repo": "circuitvalley/USB_C_Industrial_Camera_FPGA_USB3",
+   "family": "circuitvalley",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "b3de19eb65992bc3a31386c0b40679c49ce22b58"
+  },
+  {
+   "repo": "bobbl/rudolv",
+   "family": "bobbl",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "a0817dc11c2964279b28472a8e4344e6211c569a"
+  },
+  {
+   "repo": "regymm/quasiSoC",
+   "family": "regymm",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "a5d2abefe7654a6f2d022b20807ca0b4862f732d"
+  },
+  {
+   "repo": "sylefeb/Silice",
+   "family": "sylefeb",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "620487d6b83035dd98299734c8c8fccf8f636005"
+  },
+  {
+   "repo": "ombhilare999/riscv-core",
+   "family": "ombhilare999",
+   "inspected": false,
+   "split": "heldout-2",
+   "commit": "b255c567dd5f242a3edad7746a7c20c5820510c2"
   }
  ],
- "manifest_sha256": "e505fca0660bd40e181c1458cdab6cec522b3ac90731463fe3cf55880cad6cbd"
+ "manifest_sha256": "e505fca0660bd40e181c1458cdab6cec522b3ac90731463fe3cf55880cad6cbd",
+ "manifest_2_sha256": "3c110601294f6c68aa88de2e91c2c39557745a02b8a13ce60617c1c1c6f72b66"
 }

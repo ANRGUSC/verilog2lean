@@ -134,7 +134,7 @@ def grade(job):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--split", choices=["development", "heldout"], required=True)
+    parser.add_argument("--split", choices=["development", "heldout", "heldout-2"], required=True)
     parser.add_argument("--corpus", type=Path, default=Path("build/bench/corpus.json"))
     parser.add_argument("--every", type=int, default=1)
     parser.add_argument("--workers", type=int, default=2)
