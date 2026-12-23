@@ -208,45 +208,40 @@ inductive Job where
   | given (p : Fact)
   | goal (p : Fact)
 
-def lookup (k f : Nat) (t : Table) : Lookup := fun i => t.get (k*i + f)
+/-- Continue with a table whose root is computed. -/
+noncomputable def hold (t : Table) (k : Table → Bool) : Bool :=
+  @Trie.rec _ (fun _ => Bool) (k .empty) (fun v l r _ _ => k (.node v l r)) t
 
-def Fact.lookup (k : Nat) (t : Table) : Fact → Lookup
-  | .at f _ => Induct.lookup k f t
-  | .over _ => t.get
+theorem hold_eq (t : Table) (k : Table → Bool) : hold t k = k t := by cases t <;> rfl
+
+/-- Literals of the wires of sample f. -/
+noncomputable def lookup (k f : Nat) (t : Table) : Lookup := fun i => t.find (Nat.add (Nat.mul k i) f)
 
 def Fact.expr : Fact → Expr 1
   | .at _ e | .over e => e
 
-def Fact.ok (k : Nat) (t : Table) (p : Fact) : Bool :=
-  (match p with | .at f _ => decide (f < k) | .over _ => true) && ready (p.lookup k t) p.expr
+noncomputable def Fact.blast (k : Nat) (t : Table) (p : Fact) : Nat → List Nat → Result → Bool :=
+  @Fact.rec (fun _ => Nat → List Nat → Result → Bool)
+    (fun f e o acc r => test (Nat.ble (Nat.succ f) k) (Blast.blast (lookup k f t) e o acc r) false)
+    (fun e => Blast.blast (fun i => t.find i) e) p
 
-/-- Continue with a number that is already computed. -/
-def settled (n : Nat) (f : Nat → α) : α := Nat.rec (f 0) (fun m _ => f (m+1)) n
+abbrev State := Nat → Table → Nat → List Nat → (List Nat → Bool) → Bool
 
-theorem settled_eq (n : Nat) (f : Nat → α) : settled n f = f n := by cases n <;> rfl
-
-/-- Clauses of all jobs. The last clause says that some goal fails. The flag
-is false if an expression reads a wire that the table lacks. -/
-def emit (k : Nat) : List Job → Nat → Table → List Nat → Cnf × Bool
-  | [], _, _, goals => ([goals], true)
-  | .free w f i :: js, b, t, goals =>
-    let r := emit k js (b + w) (t.put (k*i + f) (w, (List.range w).map fun j => 2*(b+j))) goals
-    (r.1, decide (f < k) && r.2)
-  | .wire w f i src e :: js, b, t, goals =>
-    let a := blast (lookup k src t) e b
-    settled (b + size e) fun next =>
-      let r := emit k js next (t.put (k*i + f) (w, a.1)) goals
-      (a.2 ++ r.1, decide (f < k) && decide (src < k) && ready (lookup k src t) e && r.2)
-  | .given p :: js, b, t, goals =>
-    let a := blast (p.lookup k t) p.expr b
-    settled (b + size p.expr) fun next =>
-      let r := emit k js next t goals
-      ([at_ a.1 0] :: (a.2 ++ r.1), p.ok k t && r.2)
-  | .goal p :: js, b, t, goals =>
-    let a := blast (p.lookup k t) p.expr b
-    settled (b + size p.expr) fun next =>
-      let r := emit k js next t (flip (at_ a.1 0) :: goals)
-      (a.2 ++ r.1, p.ok k t && r.2)
+/-- Collect the clauses of all jobs. The last clause says that some goal fails. The
+result is false if an expression reads a wire that the table lacks. -/
+noncomputable def emit (k : Nat) (js : List Job) : State :=
+  @List.rec Job (fun _ => State) (fun _ _ goals acc done => done (goals :: acc))
+    (fun j _ ih => @Job.rec (fun _ => State)
+      (fun w f i o t goals acc done => test (Nat.ble (Nat.succ f) k)
+        (hold (t.store (Nat.add (Nat.mul k i) f) (w, fresh w o)) fun t =>
+          force (Nat.add o w) fun o => ih o t goals acc done) false)
+      (fun w f i src e o t goals acc done => test (Nat.ble (Nat.succ f) k) (test (Nat.ble (Nat.succ src) k)
+        (Blast.blast (lookup k src t) e o acc fun r o acc =>
+          hold (t.store (Nat.add (Nat.mul k i) f) (w, r)) fun t => ih o t goals acc done) false) false)
+      (fun p o t goals acc done => p.blast k t o acc fun r o acc =>
+        ih o t goals (Nat.shiftLeft 1 (last r) :: acc) done)
+      (fun p o t goals acc done => p.blast k t o acc fun r o acc =>
+        force (Nat.lor goals (Nat.shiftLeft 1 (Nat.xor (last r) 1))) fun goals => ih o t goals acc done) j) js
 
 /-- What a job says about the samples of the window. -/
 def Job.Truthful (k : Nat) (v : Nat → Env) : Job → Prop
@@ -263,7 +258,7 @@ theorem Fact.holds_iff (k : Nat) (v : Nat → Env) (p : Fact) :
     p.Holds k v ↔ p.expr.eval (p.env k v) = 1 := by cases p <;> rfl
 
 /-- Values of the internal variables, by position. -/
-def assign (k : Nat) (v : Nat → Env) : List Job → Nat → Nat → Bool
+noncomputable def assign (k : Nat) (v : Nat → Env) : List Job → Nat → Nat → Bool
   | [], _, _ => false
   | .free w f i :: js, b, x =>
     if x < b + w then (v f w i).getLsbD (x - b) else assign k v js (b + w) x
@@ -275,151 +270,191 @@ def assign (k : Nat) (v : Nat → Env) : List Job → Nat → Nat → Bool
 theorem lookup_fits {k f : Nat} (h : f < k) {val : Valuation} {t : Table} {v : Nat → Env}
     (fits : Fits val t.get (window k v)) : Fits val (lookup k f t) (v f) := by
   intro i w l found
+  rw [lookup, Trie.find_eq] at found
   have := fits _ _ _ found
+  change Rep val (window k v w (k*i + f)) l at this
   rwa [window_at h] at this
 
-theorem put_fits {k f : Nat} (h : f < k) {val : Valuation} {t : Table} {v : Nat → Env} {w i : Nat} {l : Bits}
+theorem store_fits {k f : Nat} (h : f < k) {val : Valuation} {t : Table} {v : Nat → Env} {w i : Nat} {l : Bits}
     (fits : Fits val t.get (window k v)) (r : Rep val (v f w i) l) :
-    Fits val (t.put (k*i + f) (w, l)).get (window k v) := by
+    Fits val (t.store (Nat.add (Nat.mul k i) f) (w, l)).get (window k v) := by
   intro j m l' found
-  rw [Trie.get_put] at found
+  rw [Trie.store_eq, Trie.get_put] at found
   split at found
-  · next e => cases found; rw [← e, window_at h]; exact r
+  · next e =>
+    cases found; rw [← e]
+    change Rep val (window k v w (k*i + f)) l
+    rw [window_at h]; exact r
   · exact fits j m l' found
 
-theorem fact_blast {k : Nat} {val : Valuation} (zero : val 0 = false) {t : Table} {v : Nat → Env}
-    (fits : Fits val t.get (window k v)) (p : Fact) (ok : p.ok k t = true) (b : Nat)
-    (own : ∀ i, i < size p.expr → val (b + i) = mean (p.env k v) p.expr i) :
-    lit val (at_ (blast (p.lookup k t) p.expr b).1 0) = decide (p.Holds k v) ∧
-      Sat val (blast (p.lookup k t) p.expr b).2 := by
-  unfold Fact.ok at ok
-  rw [Bool.and_eq_true] at ok
-  have f : Fits val (p.lookup k t) (p.env k v) := by
-    cases p with
-    | «at» f e => exact lookup_fits (of_decide_eq_true ok.1) fits
-    | over e => exact fits
-  obtain ⟨r, s⟩ := blast_sound zero f p.expr b ok.2 own
-  refine ⟨?_, s⟩
-  rw [r 0]
-  have : ∀ x : BitVec 1, x.getLsbD 0 = decide (x = 1) := by decide
-  rw [this]; exact decide_eq_decide.mpr (p.holds_iff k v).symm
+theorem fact_blast {k : Nat} {val : Valuation} (zero : val 32 = false) {t : Table} {v : Nat → Env}
+    (fits : Fits val t.get (window k v)) (p : Fact) {o : Nat} {acc : List Nat} {r : Result}
+    (h : p.blast k t o acc r = true) (big : 32 ≤ o)
+    (own : ∀ i, i < size p.expr → val (o + i) = mean (p.env k v) p.expr i) :
+    ∃ l acc', r l (o + size p.expr) acc' = true ∧ Is val (last l) (decide (p.Holds k v)) ∧ (Sat val acc → Sat val acc') := by
+  have one : ∀ x : BitVec 1, x.msb = decide (x = 1) := by decide
+  cases p with
+  | «at» f e =>
+    change test _ _ _ = true at h
+    rw [test_eq] at h
+    split at h
+    · next low =>
+      rw [ble_iff] at low
+      obtain ⟨l, acc', h, r, s⟩ := blast_sound zero (lookup_fits low fits) e o acc _ h big own
+      refine ⟨l, acc', h, ?_, s⟩
+      have := last_rep zero r
+      rw [one] at this; exact this
+    · cases h
+  | over e =>
+    have fits' : Fits val (fun i => t.find i) (window k v) := by
+      intro i w l found
+      dsimp only at found
+      rw [Trie.find_eq] at found; exact fits _ _ _ found
+    obtain ⟨l, acc', h, r, s⟩ := blast_sound zero fits' e o acc _ h big own
+    refine ⟨l, acc', h, ?_, s⟩
+    have := last_rep zero r
+    rw [one] at this; exact this
+
+theorem unit_holds {val : Valuation} {l : Nat} {b : Bool} (h : Is val l b) (yes : b = true) :
+    Holds val (Nat.shiftLeft 1 l) :=
+  ⟨l, h.1, by rw [shl_eq, one_shiftLeft_testBit]; simp, h.2.trans yes⟩
 
 /-- If all jobs tell the truth and some goal fails, all clauses hold. -/
-theorem emit_sound {k : Nat} {v : Nat → Env} {val : Valuation} (zero : val 0 = false) (js : List Job)
-    (b : Nat) (t : Table) (goals : List Nat) (ok : (emit k js b t goals).2 = true)
-    (agree : ∀ x, b ≤ x → val x = assign k v js b x) (fits : Fits val t.get (window k v))
-    (true_ : ∀ j ∈ js, j.Truthful k v)
-    (fails : (∃ l ∈ goals, lit val l = true) ∨ ∃ p, Job.goal p ∈ js ∧ ¬ p.Holds k v) :
-    Sat val (emit k js b t goals).1 := by
-  induction js generalizing b t goals with
+theorem emit_sound {k : Nat} {v : Nat → Env} {val : Valuation} (zero : val 32 = false) (js : List Job)
+    (o : Nat) (t : Table) (goals : Nat) (acc : List Nat) (done : List Nat → Bool)
+    (h : emit k js o t goals acc done = true) (big : 32 ≤ o)
+    (agree : ∀ x, o ≤ x → val x = assign k v js o x) (fits : Fits val t.get (window k v))
+    (true_ : ∀ j ∈ js, j.Truthful k v) :
+    ∃ cs, done cs = true ∧
+      ((Holds val goals ∨ ∃ p, Job.goal p ∈ js ∧ ¬ p.Holds k v) → Sat val acc → Sat val cs) := by
+  induction js generalizing o t goals acc with
   | nil =>
-    rcases fails with h | ⟨p, h, _⟩
-    · intro c hc
-      simp only [emit, List.mem_singleton] at hc
-      subst hc; exact h
-    · cases h
+    refine ⟨_, h, fun fails s => ?_⟩
+    rcases fails with f | ⟨p, m, _⟩
+    · exact s.cons f
+    · cases m
   | cons j js ih =>
     have tail : ∀ j ∈ js, j.Truthful k v := fun j h => true_ j (List.mem_cons_of_mem _ h)
     have head := true_ j (List.mem_cons_self ..)
+    have later : ∀ {j : Job} {G : Prop}, (∀ p, j ≠ Job.goal p) → (G ∨ ∃ p, Job.goal p ∈ j :: js ∧ ¬ p.Holds k v) →
+        (G ∨ ∃ p, Job.goal p ∈ js ∧ ¬ p.Holds k v) := by
+      intro j G no f
+      rcases f with f | ⟨p, m, bad⟩
+      · exact .inl f
+      · rcases List.mem_cons.mp m with e | e
+        · exact absurd e.symm (no p)
+        · exact .inr ⟨p, e, bad⟩
     cases j with
     | free w f i =>
-      simp only [emit, Bool.and_eq_true, decide_eq_true_eq] at ok ⊢
-      refine ih _ _ _ ok.2 ?_ (put_fits ok.1 fits ?_) tail ?_
-      · intro x hx; rw [agree x (by omega), assign, ite_eq_right (by omega)]
-      · refine Rep.map zero fun j hj => ?_
-        rw [lit_two_mul, agree _ (by omega), assign, ite_eq_left (by omega)]
-        congr 1; omega
-      · rcases fails with h | ⟨p, h, no⟩
-        · exact .inl h
-        · rcases List.mem_cons.mp h with e | e
-          · cases e
-          · exact .inr ⟨p, e, no⟩
+      change test _ (hold _ fun t => force _ fun o => emit k js o t goals acc done) _ = true at h
+      rw [test_eq] at h
+      split at h
+      · next low =>
+        rw [ble_iff] at low
+        rw [hold_eq, force_eq] at h
+        obtain ⟨n, l⟩ := fresh_lits (v := val) w o big
+        obtain ⟨cs, d, s⟩ := ih (o+w) _ _ _ h (by omega)
+          (fun x hx => by rw [agree x (by omega), assign, ite_eq_right (by omega)])
+          (store_fits low fits ⟨n, l.congr fun j hj => by
+            rw [agree _ (by omega), assign, ite_eq_left (by omega)]; congr 1; omega⟩) tail
+        exact ⟨cs, d, fun f => s (later (by intro p e; cases e) f)⟩
+      · cases h
     | wire w f i src e =>
-      simp only [emit, settled_eq, Bool.and_eq_true, decide_eq_true_eq] at ok ⊢
-      have own : ∀ i, i < size e → val (b + i) = mean (v src) e i := by
-        intro i hi
-        rw [agree _ (by omega), assign, ite_eq_left (by omega)]
-        congr 1; omega
-      obtain ⟨r, s⟩ := blast_sound zero (lookup_fits ok.1.1.2 fits) e b ok.1.2 own
-      refine s.append (ih _ _ _ ok.2 ?_ (put_fits ok.1.1.1 fits ?_) tail ?_)
-      · intro x hx; rw [agree x (by omega), assign, ite_eq_right (by omega)]
-      · have h : v f w i = e.eval (v src) := head
-        rw [h]; exact r
-      · rcases fails with h | ⟨p, h, no⟩
-        · exact .inl h
-        · rcases List.mem_cons.mp h with e | e
-          · cases e
-          · exact .inr ⟨p, e, no⟩
+      change test _ (test _ (Blast.blast _ e o acc fun r o acc => hold _ fun t => emit k js o t goals acc done) _) _ = true at h
+      simp only [test_eq] at h
+      split at h
+      · next low =>
+        split at h
+        · next low' =>
+          rw [ble_iff] at low low'
+          obtain ⟨l, acc', h, r, s₁⟩ := blast_sound zero (lookup_fits low' fits) e o acc _ h big (fun i hi => by
+            rw [agree _ (by omega), assign, ite_eq_left (by omega)]; congr 1; omega)
+          rw [hold_eq] at h
+          have same : v f w i = e.eval (v src) := head
+          obtain ⟨cs, d, s⟩ := ih _ _ _ _ h (by omega)
+            (fun x hx => by rw [agree x (by omega), assign, ite_eq_right (by omega)])
+            (store_fits low fits (by rw [same]; exact r)) tail
+          exact ⟨cs, d, fun f a => s (later (by intro p e; cases e) f) (s₁ a)⟩
+        · cases h
+      · cases h
     | given p =>
-      simp only [emit, settled_eq, Bool.and_eq_true] at ok ⊢
-      obtain ⟨r, s⟩ := fact_blast (v := v) zero fits p ok.1 b (by
-        intro i hi
-        rw [agree _ (by omega), assign, ite_eq_left (by omega)]
-        congr 1; omega)
-      have rest := ih _ _ _ ok.2 (fun x hx => by
-        rw [agree x (by omega), assign, ite_eq_right (by omega)]) fits tail (by
-        rcases fails with h | ⟨q, h, no⟩
-        · exact .inl h
-        · rcases List.mem_cons.mp h with e | e
-          · cases e
-          · exact .inr ⟨q, e, no⟩)
-      intro c hc
-      rcases List.mem_cons.mp hc with e | e
-      · subst e
-        exact ⟨_, List.mem_singleton.mpr rfl, by rw [r]; exact decide_eq_true head⟩
-      · exact s.append rest c e
+      change p.blast k t o acc (fun r o acc => emit k js o t goals (Nat.shiftLeft 1 (last r) :: acc) done) = true at h
+      obtain ⟨l, acc', h, i, s₁⟩ := fact_blast zero fits p h big (fun i hi => by
+        rw [agree _ (by omega), assign, ite_eq_left (by omega)]; congr 1; omega)
+      obtain ⟨cs, d, s⟩ := ih _ _ _ _ h (by omega)
+        (fun x hx => by rw [agree x (by omega), assign, ite_eq_right (by omega)]) fits tail
+      exact ⟨cs, d, fun f a => s (later (by intro p e; cases e) f) ((s₁ a).cons (unit_holds i (decide_eq_true head)))⟩
     | goal p =>
-      simp only [emit, settled_eq, Bool.and_eq_true] at ok ⊢
-      obtain ⟨r, s⟩ := fact_blast (v := v) zero fits p ok.1 b (by
-        intro i hi
-        rw [agree _ (by omega), assign, ite_eq_left (by omega)]
-        congr 1; omega)
-      refine s.append (ih _ _ _ ok.2 (fun x hx => by
-        rw [agree x (by omega), assign, ite_eq_right (by omega)]) fits tail ?_)
-      rcases fails with ⟨l, h, y⟩ | ⟨q, h, no⟩
-      · exact .inl ⟨l, List.mem_cons_of_mem _ h, y⟩
-      · rcases List.mem_cons.mp h with e | e
+      change p.blast k t o acc (fun r o acc => force _ fun goals => emit k js o t goals acc done) = true at h
+      obtain ⟨l, acc', h, i, s₁⟩ := fact_blast zero fits p h big (fun i hi => by
+        rw [agree _ (by omega), assign, ite_eq_left (by omega)]; congr 1; omega)
+      rw [force_eq] at h
+      obtain ⟨cs, d, s⟩ := ih _ _ _ _ h (by omega)
+        (fun x hx => by rw [agree x (by omega), assign, ite_eq_right (by omega)]) fits tail
+      have grow : ∀ {l : Nat}, 64 ≤ l → ∀ m, (goals.testBit l = true ∨ m.testBit l = true) → lit val l = true →
+          Holds val (Nat.lor goals m) := fun big m b y =>
+        ⟨_, big, by rw [lor_eq, Nat.testBit_or]; rcases b with b | b <;> simp [b], y⟩
+      refine ⟨cs, d, fun f a => s ?_ (s₁ a)⟩
+      rcases f with ⟨l, b, y, z⟩ | ⟨q, m, bad⟩
+      · exact .inl (grow b _ (.inl y) z)
+      · rcases List.mem_cons.mp m with e | e
         · cases e
-          exact .inl ⟨_, List.mem_cons_self .., by rw [lit_flip, r]; simp [no]⟩
-        · exact .inr ⟨q, e, no⟩
-
-theorem assign_zero (k : Nat) (v : Nat → Env) (js : List Job) :
-    ∃ val : Valuation, val 0 = false ∧ ∀ x, 1 ≤ x → val x = assign k v js 1 x :=
-  ⟨fun x => if x = 0 then false else assign k v js 1 x, rfl, fun x h => ite_eq_right (by omega)⟩
+          obtain ⟨l, b, y, z⟩ := unit_holds i.flip (by simp [bad])
+          exact .inl (grow b _ (.inr y) z)
+        · exact .inr ⟨q, e, bad⟩
 
 /-- A refuted job list proves its goals from its premises. -/
-theorem emit_refuted {k : Nat} {js : List Job} {depth : Nat} {steps : List Step}
-    (ok : (emit k js 1 .empty []).2 = true) (no : refutes (emit k js 1 .empty []).1 depth steps = true)
-    {v : Nat → Env} (true_ : ∀ j ∈ js, j.Truthful k v) : ∀ p, Job.goal p ∈ js → p.Holds k v := by
-  intro p hp
+theorem emit_refuted {k : Nat} {js : List Job} {p : Steps}
+    (ok : emit k js 33 .empty 0 [] (fun cs => refutes cs p) = true)
+    {v : Nat → Env} (true_ : ∀ j ∈ js, j.Truthful k v) : ∀ q, Job.goal q ∈ js → q.Holds k v := by
+  intro q hq
   apply Classical.byContradiction
   intro bad
-  obtain ⟨val, zero, agree⟩ := assign_zero k v js
-  exact refutes_sound no zero (emit_sound zero js 1 .empty [] ok agree
-    (by intro i w l h; simp at h) true_ (.inr ⟨p, hp, bad⟩))
+  have zero : (fun x => if x = 32 then false else assign k v js 33 x) 32 = false := rfl
+  obtain ⟨cs, d, s⟩ := emit_sound (val := fun x => if x = 32 then false else assign k v js 33 x) zero js 33 .empty 0 [] _ ok
+    (by omega) (fun x h => ite_eq_right (by omega)) (by intro i w l h; simp at h) true_
+  exact refutes_sound d zero (s (.inr ⟨q, hq, bad⟩) (by intro c h; cases h))
 
 /-! ## Claims about a circuit -/
 
 /-- The bindings with the listed numbers. Both lists are in increasing order. -/
-def chosen : List Binding → List Nat → List Binding
-  | _, [] => []
-  | [], _ => []
-  | b :: bs, i :: is => if b.id = i then b :: chosen bs is else chosen bs (i :: is)
+noncomputable def chosen (bs : List Binding) : List Nat → List Binding :=
+  @List.rec Binding (fun _ => List Nat → List Binding) (fun _ => [])
+    (fun b _ ih is => @List.rec Nat (fun _ => List Binding) []
+      (fun i rest _ => @Bool.rec (fun _ => List Binding) (ih is) (b :: ih rest) (Nat.beq b.id i)) is) bs
 
 theorem chosen_mem {bs : List Binding} {is : List Nat} : ∀ b ∈ chosen bs is, b ∈ bs := by
   induction bs generalizing is with
-  | nil => cases is <;> simp [chosen]
+  | nil => intro b h; cases h
   | cons x xs ih =>
     cases is with
-    | nil => simp [chosen]
+    | nil => intro b h; cases h
     | cons i is =>
       intro b hb
-      simp only [chosen] at hb
-      split at hb
+      change b ∈ @Bool.rec (fun _ => List Binding) (chosen xs (i :: is)) (x :: chosen xs is) (Nat.beq x.id i) at hb
+      cases h : Nat.beq x.id i <;> rw [h] at hb
+      · exact List.mem_cons_of_mem _ (ih b hb)
       · rcases List.mem_cons.mp hb with e | e
         · subst e; exact List.mem_cons_self ..
         · exact List.mem_cons_of_mem _ (ih b e)
-      · exact List.mem_cons_of_mem _ (ih b hb)
+
+/-- Put the images of a list before another list. -/
+noncomputable def onto (f : α → Job) (l : List α) (rest : List Job) : List Job :=
+  @List.rec α (fun _ => List Job) rest (fun x _ ih => f x :: ih) l
+
+theorem onto_mem {f : α → Job} {l : List α} {rest : List Job} {j : Job} :
+    j ∈ onto f l rest ↔ (∃ x ∈ l, f x = j) ∨ j ∈ rest := by
+  induction l with
+  | nil => simp [onto]
+  | cons x l ih =>
+    change j ∈ f x :: onto f l rest ↔ _
+    rw [List.mem_cons, ih]
+    simp only [List.mem_cons, exists_eq_or_imp, or_assoc]
+    constructor <;> rintro (h | h)
+    · exact .inl h.symm
+    · exact .inr h
+    · exact .inl h.symm
+    · exact .inr h
 
 /-- The parts of one sample that a proof uses. -/
 structure Use where
@@ -429,51 +464,59 @@ structure Use where
   /-- Registers whose next values define the following sample. -/
   next : List Nat
 
-def Use.jobs (n : Netlist) (f : Nat) (c : Use) (last : Bool) : List Job :=
-  c.free.map (fun p => .free p.1 f p.2) ++
-  ((chosen n.gates c.gates).map (fun g => .wire g.width f g.id f g.rhs) ++
-  ((chosen n.outputs c.outputs).map (fun g => .wire g.width f g.id f g.rhs) ++
-  (if last then [] else (chosen n.next c.next).map (fun g => .wire g.width (f+1) g.id f g.rhs))))
-
-def unroll (n : Netlist) : Nat → List Use → List Job
-  | _, [] => []
-  | f, c :: cs => c.jobs n f cs.isEmpty ++ unroll n (f+1) cs
+/-- Jobs of the samples from f on. The last sample defines no next values. -/
+noncomputable def unroll (n : Netlist) (cs : List Use) (rest : List Job) : Nat → List Job :=
+  @List.rec Use (fun _ => Nat → List Job) (fun _ => rest) (fun c cs ih f =>
+    onto (fun p : Nat × Nat => .free p.1 f p.2) c.free <|
+    onto (fun g : Binding => .wire g.width f g.id f g.rhs) (chosen n.gates c.gates) <|
+    onto (fun g : Binding => .wire g.width f g.id f g.rhs) (chosen n.outputs c.outputs) <|
+    @List.rec Use (fun _ => List Job) (ih (Nat.succ f)) (fun _ _ _ =>
+      onto (fun g : Binding => .wire g.width (Nat.succ f) g.id f g.rhs) (chosen n.next c.next) (ih (Nat.succ f))) cs) cs
 
 structure Proof where
   uses : List Use
-  depth : Nat
-  steps : List Step
+  steps : Steps
 
-def jobs (n : Netlist) (uses : List Use) (pre post : List Fact) : List Job :=
-  unroll n 0 uses ++ (pre.map .given ++ post.map .goal)
+noncomputable def jobs (n : Netlist) (uses : List Use) (pre post : List Fact) : List Job :=
+  unroll n uses (onto .given pre (onto .goal post [])) 0
 
 /-- The premises imply the goals in every window of consecutive samples. -/
-def check (n : Netlist) (p : Proof) (pre post : List Fact) : Bool :=
-  let r := emit p.uses.length (jobs n p.uses pre post) 1 .empty []
-  r.2 && refutes r.1 p.depth p.steps
+noncomputable def check (n : Netlist) (p : Proof) (pre post : List Fact) : Bool :=
+  emit p.uses.length (jobs n p.uses pre post) 33 .empty 0 [] fun cs => refutes cs p.steps
 
 theorem unroll_true {n : Netlist} {lo top : Nat} (sh : Shape n lo top) (k : Nat) {v : Nat → Env}
     (s : Nat → Env) (u : Nat → Env) (shows : ∀ f, v f = view n (s f) (u f))
-    (moves : ∀ f, s (f+1) = n.compiledStep (s f) (u f)) (cs : List Use) (f : Nat) :
-    ∀ j ∈ unroll n f cs, j.Truthful k v := by
+    (moves : ∀ f, s (f+1) = n.compiledStep (s f) (u f)) (cs : List Use) (rest : List Job) (f : Nat)
+    (h : ∀ j ∈ rest, j.Truthful k v) : ∀ j ∈ unroll n cs rest f, j.Truthful k v := by
   induction cs generalizing f with
-  | nil => intro j h; cases h
+  | nil => exact h
   | cons c cs ih =>
     intro j hj
-    rcases List.mem_append.mp hj with h | h
-    · rcases List.mem_append.mp h with h | h
-      · obtain ⟨p, _, e⟩ := List.mem_map.mp h; subst e; trivial
-      rcases List.mem_append.mp h with h | h
-      · obtain ⟨g, m, e⟩ := List.mem_map.mp h; subst e
-        simp only [Job.Truthful, shows]; exact view_gate sh _ _ (chosen_mem g m)
-      rcases List.mem_append.mp h with h | h
-      · obtain ⟨g, m, e⟩ := List.mem_map.mp h; subst e
-        simp only [Job.Truthful, shows]; exact view_output sh _ _ (chosen_mem g m)
-      · split at h
-        · cases h
-        · obtain ⟨g, m, e⟩ := List.mem_map.mp h; subst e
-          simp only [Job.Truthful, shows, moves]; exact view_next sh _ _ (chosen_mem g m) _
-    · exact ih (f+1) j h
+    rcases onto_mem.mp hj with ⟨p, _, e⟩ | hj
+    · subst e; trivial
+    rcases onto_mem.mp hj with ⟨g, m, e⟩ | hj
+    · subst e; simp only [Job.Truthful, shows]; exact view_gate sh _ _ (chosen_mem g m)
+    rcases onto_mem.mp hj with ⟨g, m, e⟩ | hj
+    · subst e; simp only [Job.Truthful, shows]; exact view_output sh _ _ (chosen_mem g m)
+    cases cs with
+    | nil => exact ih (f+1) j hj
+    | cons c' cs =>
+      rcases onto_mem.mp hj with ⟨g, m, e⟩ | hj
+      · subst e
+        simp only [Job.Truthful, shows]
+        change view n (s (f+1)) _ _ _ = _
+        rw [moves]; exact view_next sh _ _ (chosen_mem g m) _
+      · exact ih (f+1) j hj
+
+theorem unroll_mem {n : Netlist} {cs : List Use} {rest : List Job} {f : Nat} {j : Job} (h : j ∈ rest) :
+    j ∈ unroll n cs rest f := by
+  induction cs generalizing f with
+  | nil => exact h
+  | cons c cs ih =>
+    refine onto_mem.mpr (.inr (onto_mem.mpr (.inr (onto_mem.mpr (.inr ?_)))))
+    cases cs with
+    | nil => exact ih (f := f+1)
+    | cons c' cs => exact onto_mem.mpr (.inr ih)
 
 /-- The samples of a window that starts at cycle t. -/
 def from_ (n : Netlist) (s : Env) (u : Nat → Env) (t : Nat) : Nat → Env := fun f => trace n s u (t+f)
@@ -482,17 +525,16 @@ theorem check_sound {n : Netlist} {lo top : Nat} (sh : shaped n lo top = true) {
     {pre post : List Fact} (ok : check n p pre post = true) (s : Env) (u : Nat → Env) (t : Nat)
     (given_ : ∀ q ∈ pre, q.Holds p.uses.length (from_ n s u t)) :
     ∀ q ∈ post, q.Holds p.uses.length (from_ n s u t) := by
-  simp only [check, Bool.and_eq_true] at ok
   intro q hq
-  refine emit_refuted ok.1 ok.2 (v := from_ n s u t) ?_ q ?_
-  · intro j hj
-    rcases List.mem_append.mp hj with h | h
-    · exact unroll_true (shaped_sound sh) _ (fun f => n.compiledStateAt s u (t+f)) (fun f => u (t+f))
-        (fun _ => rfl) (fun _ => rfl) _ _ j h
-    · rcases List.mem_append.mp h with h | h
-      · obtain ⟨p, m, e⟩ := List.mem_map.mp h; subst e; exact given_ p m
-      · obtain ⟨p, _, e⟩ := List.mem_map.mp h; subst e; trivial
-  · exact List.mem_append_right _ (List.mem_append_right _ (List.mem_map_of_mem hq))
+  refine emit_refuted ok (v := from_ n s u t) ?_ q (unroll_mem (onto_mem.mpr (.inr (onto_mem.mpr (.inl ⟨q, hq, rfl⟩)))))
+  apply unroll_true (shaped_sound sh) _ (fun f => n.compiledStateAt s u (t+f)) (fun f => u (t+f))
+    (fun _ => rfl) (fun _ => rfl)
+  intro j hj
+  rcases onto_mem.mp hj with ⟨p, m, e⟩ | hj
+  · subst e; exact given_ p m
+  rcases onto_mem.mp hj with ⟨p, _, e⟩ | hj
+  · subst e; trivial
+  · cases hj
 
 /-! ## Induction over time -/
 
@@ -523,13 +565,13 @@ def Claim.Assumed (c : Claim) (n : Netlist) (s : Env) (u : Nat → Env) : Prop :
   (∀ e ∈ c.start, e.eval (trace n s u 0) = 1) ∧ ∀ t, ∀ e ∈ c.always, e.eval (trace n s u t) = 1
 
 /-- The invariant holds at the first d cycles that it is claimed for. -/
-def Claim.base (c : Claim) (n : Netlist) (d : Nat) (p : Proof) : Bool :=
+noncomputable def Claim.base (c : Claim) (n : Netlist) (d : Nat) (p : Proof) : Bool :=
   p.uses.length == c.first + d &&
   check n p (spread [0] c.start ++ spread (List.range (c.first + d)) c.always)
     (spread ((List.range d).map (c.first + ·)) c.invariant)
 
 /-- If it holds in d successive cycles, it holds in the next. -/
-def Claim.step (c : Claim) (n : Netlist) (d : Nat) (p : Proof) : Bool :=
+noncomputable def Claim.step (c : Claim) (n : Netlist) (d : Nat) (p : Proof) : Bool :=
   p.uses.length == d + 1 &&
   check n p (spread (List.range (d+1)) c.always ++ spread (List.range d) c.invariant)
     (spread [d] c.invariant)
@@ -578,7 +620,7 @@ theorem Claim.holds {c : Claim} {n : Netlist} {lo top d : Nat} {p q : Proof}
   rwa [eq] at this
 
 /-- Facts about a window that follow from the invariant at each of its samples. -/
-def Claim.gives (c : Claim) (n : Netlist) (p : Proof) (post : List Fact) : Bool :=
+noncomputable def Claim.gives (c : Claim) (n : Netlist) (p : Proof) (post : List Fact) : Bool :=
   check n p (spread (List.range p.uses.length) (c.always ++ c.invariant)) post
 
 theorem Claim.follows {c : Claim} {n : Netlist} {lo top d : Nat} {p q r : Proof} {post : List Fact}
