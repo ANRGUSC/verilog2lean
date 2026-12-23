@@ -355,13 +355,15 @@ class Prover:
         """Facts that hold in the next cycle if all hold in several cycles in a row, and that
         hold in as many cycles from the start. Returns the largest such set that it finds."""
         live, first = [*proved, *open_], 0 if initial is not None else 1
+        if self.cone([(depth, f.term) for f in live], depth+1, 4*TOTAL) is None:
+            return None
         index = {id(f): n for n, f in enumerate(live)}
         def system(k, begin=()):
             a = [((n, f), f, g.term) for n, g in enumerate(live) for f in range(k)]
             a += [(("begin", n), 0, t) for n, t in enumerate(begin)]
             a += [(("assume", f, n), f, t) for f in range(k) for n, t in enumerate(self.assumed)]
             return self.encode(a, k)
-        step, base = system(depth+1), system(first+depth, self.beginning(start, initial, live))
+        step, base = system(depth+1), system(first+depth, self.beginning(start, initial, live, depth))
         fixed = [[l for key, l in x[3].items() if type(key[0]) is str] for x in (step, base)]
         stable = 0
         while live and stable < 2:
@@ -454,11 +456,11 @@ class Prover:
                 keep.discard(n)
         return [f for n, f in enumerate(facts) if n in keep]
 
-    def beginning(self, start, initial, facts):
+    def beginning(self, start, initial, facts, depth=1):
         """Terms for the first sample. Of the initial values only those that the facts can see."""
         if initial is None:
             return [wire(1, i) if v else no(wire(1, i)) for i, v in start]
-        parts = self.cone([(0, t) for t in [*(f.term for f in facts), *self.assumed]], 1)
+        parts = self.cone([(k, t) for k in range(depth) for t in [*(f.term for f in facts), *self.assumed]], depth)
         return [eq(wire(w, i), const(w, initial[i])) for i, w in parts[0]["free"] if i in initial]
 
     def affordable(self, facts, step=False):
@@ -535,6 +537,7 @@ class Result:
     def __init__(self, prover, start, initial, invariant, relations):
         self.prover, self.start, self.initial = prover, start, initial
         self.invariant, self.relations, self.groups = invariant, relations, []
+        self.shallow = None # A smaller invariant for ordinary induction, if this one needs more.
         self.depth = 1      # Cycles in a row that the induction assumes.
         self.witness = 0    # Length of a random run that meets the start and all assumptions.
 
@@ -568,7 +571,7 @@ def discover(circuit, starts, seconds=60, seed=1):
             # No run meets the assumptions, so every claim would be empty.
             continue
         miner = Miner(circuit, sim, runs, first, start)
-        depth = 1
+        depth, shallow = 1, None
         invariant, stop = [], time.monotonic() + (deadline-time.monotonic())*(.6 if n+1 == len(options) else .4)
         if start or initial is not None:
             guesses = prover.affordable(screen(sim, miner.assertions() + miner.invariants(), runs, first))
@@ -592,6 +595,7 @@ def discover(circuit, starts, seconds=60, seed=1):
                                           time.monotonic() + (deadline-time.monotonic())*.5, rng)
             here = {id(f) for f in invariant}
             missing = [f for f in entered or [] if f.rank == ASSERTED and id(f) not in here]
+            shallow = invariant
             for deeper in (3, 8):
                 if not missing or deadline-time.monotonic() < 4:
                     break
@@ -610,6 +614,7 @@ def discover(circuit, starts, seconds=60, seed=1):
         result = Result(prover, start, initial, invariant, relations)
         score = 2*len(invariant) + len(relations) + 50*sum(f.rank == ASSERTED for f in invariant)
         result.witness, result.depth = max(map(len, runs)), depth
+        result.shallow = shallow if depth > 1 else None
         if best is None or score > best[0]:
             best = (score, result)
         if time.monotonic() > deadline:
@@ -626,23 +631,74 @@ def certify(p, k, given, goals, seconds):
     Work counts the hints, and twice the literals of derived clauses."""
     parts = p.cone([(f[1] if f[0] == "at" else None, f[-1]) for f in given + goals], k)
     clauses, _ = emit(k, p.jobs(parts) + [("given", f) for f in given] + [("goal", f) for f in goals])
-    _, steps = solve(clauses, seconds, proof=True)
+    model, steps = solve(clauses, seconds, proof=True)
+    if model is not None:
+        raise Unsupported("the facts do not follow from the premises")
     return parts, lean_steps(steps, clauses), len(clauses), sum(len(h) + 2*len(c) for c, h in steps)
+
+
+def essential(result, seconds):
+    """The assertions with only those facts that their proof uses, directly or not."""
+    p, depth, deadline = result.prover, result.depth, time.monotonic() + seconds
+    facts, keep = result.invariant, {n for n, f in enumerate(result.invariant) if f.rank == ASSERTED}
+    todo = set(keep)
+    while todo and time.monotonic() < deadline:
+        given = [("at", k, t) for k in range(depth+1) for t in p.assumed]
+        skip = len(given)
+        given += [("at", k, f.term) for k in range(depth) for f in facts]
+        goals = [("at", depth, facts[n].term) for n in sorted(todo)]
+        parts, marks = p.cone([(f[1], f[2]) for f in given + goals], depth+1), []
+        clauses, _ = emit(depth+1, p.jobs(parts) + [("given", f) for f in given] + [("goal", f) for f in goals], marks)
+        model, steps = solve(clauses, deadline-time.monotonic(), proof=True)
+        if model is not None:
+            return None
+        used = {h for _, hints in steps for h in hints}
+        todo = {(n-skip) % len(facts) for n, m in enumerate(marks) if n >= skip and m in used} - keep
+        keep |= todo
+    return None if todo else [facts[n] for n in sorted(keep)]
+
+
+def finish_invariant(result, seconds):
+    p, first, depth = result.prover, result.first, result.depth
+    always = lambda k: [("at", f, t) for f in range(k) for t in p.assumed]
+    begin = [("at", 0, t) for t in p.beginning(result.start, result.initial, result.invariant, result.depth)]
+    at = lambda frames: [("at", k, f.term) for k in frames for f in result.invariant]
+    base = certify(p, first+depth, begin + always(first+depth), at(range(first, first+depth)), seconds)
+    step = certify(p, depth+1, always(depth+1) + at(range(depth)), at([depth]), seconds)
+    if max(base[3], step[3]) > 4*WORK:
+        raise Unsupported("the proof of the invariant is too long")
+    return dict(base=base, step=step)
 
 
 def finish(result, seconds=60):
     """Proofs of the start, the step and the groups of relations. Facts whose proof
     would be too long for the kernel are dropped from the result."""
-    p, first, depth, deadline = result.prover, result.first, result.depth, time.monotonic() + seconds
-    always = lambda k: [("at", f, t) for f in range(k) for t in p.assumed]
-    begin = [("at", 0, t) for t in p.beginning(result.start, result.initial, result.invariant)]
-    done = {}
+    p, deadline, done, before = result.prover, time.monotonic() + seconds, {}, len(result.invariant)
+    def smaller():
+        """Ever smaller invariants for the case that the proof is too long."""
+        yield result.invariant, result.depth
+        yield attempt(essential, result, seconds), result.depth
+        if result.shallow:
+            yield result.shallow, 1
+            yield attempt(essential, result, seconds), 1
+        rest = p.light(result.invariant)
+        while rest:
+            yield attempt(p.reachable, rest, time.monotonic()+seconds/3, random.Random(1)), 1
+            rest = rest[:len(rest)//2]
     if result.invariant:
-        at = lambda frames: [("at", k, f.term) for k in frames for f in result.invariant]
-        done["base"] = certify(p, first+depth, begin + always(first+depth), at(range(first, first+depth)), seconds)
-        done["step"] = certify(p, depth+1, always(depth+1) + at(range(depth)), at([depth]), seconds)
-        if max(done["base"][3], done["step"][3]) > 4*WORK:
-            raise Unsupported("the proof of the invariant is too long")
+        for facts, depth in smaller():
+            if not facts:
+                continue
+            result.invariant, result.depth = facts, depth
+            try:
+                done = finish_invariant(result, seconds)
+                break
+            except (Limit, Unsupported):
+                pass
+        else:
+            raise Unsupported("no proof of the invariant is short enough")
+    if len(result.invariant) != before:
+        result.relations = p.consequences(result.relations, result.invariant, deadline, random.Random(1))
     both = [("at", k, t) for k in (0, 1) for t in [*p.assumed, *(f.term for f in result.invariant)]]
     groups = [result.relations[k:k+GROUP] for k in range(0, len(result.relations), GROUP)]
     result.groups = []
@@ -651,7 +707,7 @@ def finish(result, seconds=60):
         goals = [("over", f.term) if f.step else ("at", 0, f.term) for f in group]
         try:
             proof = certify(p, 2, both, goals, max(1, min(20, deadline-time.monotonic())))
-        except Limit:
+        except (Limit, Unsupported):
             proof = None
         if proof is None or proof[3] > WORK:
             if len(group) > 1 and time.monotonic() < deadline:
@@ -745,7 +801,7 @@ def broken(result, seconds=20):
     """Whether the solver finds a gap in the same proof on this circuit."""
     p, first, depth = result.prover, result.first, result.depth
     always = lambda k: [(("a", f, n), f, t) for f in range(k) for n, t in enumerate(p.assumed)]
-    begin = [(("b", n), 0, t) for n, t in enumerate(p.beginning(result.start, result.initial, result.invariant))]
+    begin = [(("b", n), 0, t) for n, t in enumerate(p.beginning(result.start, result.initial, result.invariant, result.depth))]
     j = lambda frames, tag: [((tag, k, n), k, f.term) for k in frames for n, f in enumerate(result.invariant)]
     parts = []
     if result.invariant:
@@ -839,7 +895,7 @@ def lean(result, done, name="behaviour"):
     if p.assumed:
         premise += (f", and the assumptions in the source hold at every sample"
                     f" (a random run of {result.witness} samples meets them)")
-    begin = p.beginning(result.start, result.initial, result.invariant) if result.invariant else []
+    begin = p.beginning(result.start, result.initial, result.invariant, result.depth) if result.invariant else []
     out = [f"def {name} : Claim where", f"  always := {listed(map(term, p.assumed))}",
            f"  start := {listed(map(term, begin))}", f"  first := {result.first if result.invariant else 0}",
            f"  invariant := {listed([term(f.term) for f in result.invariant])}",

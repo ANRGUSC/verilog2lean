@@ -181,8 +181,9 @@ def lookup(table, k, fact):
     return (lambda i: table[k*i + fact[1]]) if fact[0] == "at" else table.__getitem__
 
 
-def emit(k, jobs):
-    """Clauses of a job list and the next free variable, as Verilog2Lean.Induct.emit."""
+def emit(k, jobs, given=None):
+    """Clauses of a job list and the next free variable, as Verilog2Lean.Induct.emit.
+    A list passed as `given` receives the clause numbers of the given facts."""
     b, o, table, goals = Blaster(), 33, {}, []
     for job in jobs:
         kind = job[0]
@@ -196,9 +197,13 @@ def emit(k, jobs):
         else:
             word, o = b.blast(lookup(table, k, job[1]), job[1][-1], o)
             if kind == "given":
+                if given is not None:
+                    given.append(len(b.out))
                 b.out.append((word[-1],))
             else:
                 goals.append(word[-1] ^ 1)
     b.out.append(tuple(goals))
     b.out.reverse()
+    if given is not None:
+        given[:] = [len(b.out)-1-n for n in given]
     return b.out, o
