@@ -19,96 +19,60 @@ open Circuit Refute
 
 abbrev Bits := List Nat
 
-def Sat (v : Valuation) (cs : List Nat) : Prop := ∀ c ∈ cs, Holds v c
+def Sat (v : Valuation) (cs : List Clause) : Prop := ∀ c ∈ cs, c.Holds v
 
-theorem Sat.cons {v : Valuation} {c : Nat} {cs : List Nat} (h : Holds v c) (t : Sat v cs) : Sat v (c :: cs) := by
+theorem Sat.cons {v : Valuation} {c : Clause} {cs : List Clause} (h : c.Holds v) (t : Sat v cs) : Sat v (c :: cs) := by
   intro d m
   rcases List.mem_cons.mp m with e | e
   · subst e; exact h
   · exact t d e
 
-/-- Clauses of two and three literals. -/
-def two (a b : Nat) : Nat := Nat.lor (Nat.shiftLeft 1 a) (Nat.shiftLeft 1 b)
-def tri (a b c : Nat) : Nat := Nat.lor (Nat.shiftLeft 1 a) (Nat.lor (Nat.shiftLeft 1 b) (Nat.shiftLeft 1 c))
-
-section Clauses
-variable {v : Valuation} {a b c : Nat}
-
-theorem two_holds (h : (64 ≤ a ∧ lit v a = true) ∨ (64 ≤ b ∧ lit v b = true)) : Holds v (two a b) := by
-  have e : ∀ l, (two a b).testBit l = (decide (l = a) || decide (l = b)) := by
-    intro l; rw [two, lor_eq, shl_eq, shl_eq, Nat.testBit_or, one_shiftLeft_testBit, one_shiftLeft_testBit]
-  rcases h with h | h
-  · exact ⟨a, h.1, by simp [e], h.2⟩
-  · exact ⟨b, h.1, by simp [e], h.2⟩
-
-theorem tri_holds (h : (64 ≤ a ∧ lit v a = true) ∨ (64 ≤ b ∧ lit v b = true) ∨ (64 ≤ c ∧ lit v c = true)) :
-    Holds v (tri a b c) := by
-  have e : ∀ l, (tri a b c).testBit l = (decide (l = a) || (decide (l = b) || decide (l = c))) := by
-    intro l
-    rw [tri, lor_eq, lor_eq, shl_eq, shl_eq, shl_eq, Nat.testBit_or, Nat.testBit_or,
-      one_shiftLeft_testBit, one_shiftLeft_testBit, one_shiftLeft_testBit]
-  rcases h with h | h | h
-  · exact ⟨a, h.1, by simp [e], h.2⟩
-  · exact ⟨b, h.1, by simp [e], h.2⟩
-  · exact ⟨c, h.1, by simp [e], h.2⟩
-end Clauses
-
 theorem force_true {n : Nat} {k : Nat → Bool} (h : force n k = true) : k n = true := by rwa [force_eq] at h
-
-/-- A literal with a known value. -/
-def Is (v : Valuation) (l : Nat) (b : Bool) : Prop := 64 ≤ l ∧ lit v l = b
 
 /-! ## Gates
 
 Each gate takes a variable, its operands, the clauses so far, and a continuation
 for the result literal and the new clauses. -/
 
-abbrev Kont := Nat → List Nat → Bool
+abbrev Kont := Nat → List Clause → Bool
 
-noncomputable def gAnd (o a b : Nat) (acc : List Nat) (k : Kont) : Bool :=
+noncomputable def gAnd (o a b : Nat) (acc : List Clause) (k : Kont) : Bool :=
   test (Nat.ble a 65) (test (Nat.beq a 64) (k 64 acc) (k b acc)) <|
   test (Nat.ble b 65) (test (Nat.beq b 64) (k 64 acc) (k a acc)) <|
   test (Nat.beq a b) (k a acc) <|
-  force (Nat.mul 2 o) fun p => k p (two (Nat.succ p) a :: two (Nat.succ p) b :: tri p (Nat.xor a 1) (Nat.xor b 1) :: acc)
+  force (Nat.mul 2 o) fun p => k p (.two (Nat.succ p) a :: .two (Nat.succ p) b :: .tri p (Nat.xor a 1) (Nat.xor b 1) :: acc)
 
-noncomputable def gXor (o a b : Nat) (acc : List Nat) (k : Kont) : Bool :=
+noncomputable def gXor (o a b : Nat) (acc : List Clause) (k : Kont) : Bool :=
   test (Nat.ble a 65) (test (Nat.beq a 64) (k b acc) (k (Nat.xor b 1) acc)) <|
   test (Nat.ble b 65) (test (Nat.beq b 64) (k a acc) (k (Nat.xor a 1) acc)) <|
   test (Nat.beq a b) (k 64 acc) <|
-  force (Nat.mul 2 o) fun p => k p (tri (Nat.succ p) a b :: tri (Nat.succ p) (Nat.xor a 1) (Nat.xor b 1) ::
-    tri p (Nat.xor a 1) b :: tri p a (Nat.xor b 1) :: acc)
+  force (Nat.mul 2 o) fun p => k p (.tri (Nat.succ p) a b :: .tri (Nat.succ p) (Nat.xor a 1) (Nat.xor b 1) ::
+    .tri p (Nat.xor a 1) b :: .tri p a (Nat.xor b 1) :: acc)
 
-noncomputable def gOr (o a b : Nat) (acc : List Nat) (k : Kont) : Bool :=
+noncomputable def gOr (o a b : Nat) (acc : List Clause) (k : Kont) : Bool :=
   test (Nat.ble a 65) (test (Nat.beq a 64) (k b acc) (k 65 acc)) <|
   test (Nat.ble b 65) (test (Nat.beq b 64) (k a acc) (k 65 acc)) <|
   test (Nat.beq a b) (k a acc) <|
-  force (Nat.mul 2 o) fun p => k p (two p (Nat.xor a 1) :: two p (Nat.xor b 1) :: tri (Nat.succ p) a b :: acc)
+  force (Nat.mul 2 o) fun p => k p (.two p (Nat.xor a 1) :: .two p (Nat.xor b 1) :: .tri (Nat.succ p) a b :: acc)
 
 /-- `s ? a : b` -/
-noncomputable def gMux (s o a b : Nat) (acc : List Nat) (k : Kont) : Bool :=
+noncomputable def gMux (s o a b : Nat) (acc : List Clause) (k : Kont) : Bool :=
   test (Nat.ble s 65) (test (Nat.beq s 64) (k b acc) (k a acc)) <|
   test (Nat.beq a b) (k a acc) <|
-  force (Nat.mul 2 o) fun p => k p (tri p (Nat.xor s 1) (Nat.xor a 1) :: tri (Nat.succ p) (Nat.xor s 1) a ::
-    tri p s (Nat.xor b 1) :: tri (Nat.succ p) s b :: tri p (Nat.xor a 1) (Nat.xor b 1) :: tri (Nat.succ p) a b :: acc)
+  force (Nat.mul 2 o) fun p => k p (.tri p (Nat.xor s 1) (Nat.xor a 1) :: .tri (Nat.succ p) (Nat.xor s 1) a ::
+    .tri p s (Nat.xor b 1) :: .tri (Nat.succ p) s b :: .tri p (Nat.xor a 1) (Nat.xor b 1) :: .tri (Nat.succ p) a b :: acc)
 
-noncomputable def gMaj (o a b c : Nat) (acc : List Nat) (k : Kont) : Bool :=
+noncomputable def gMaj (o a b c : Nat) (acc : List Clause) (k : Kont) : Bool :=
   test (Nat.beq a b) (k a acc) <| test (Nat.beq a c) (k a acc) <| test (Nat.beq b c) (k b acc) <|
-  force (Nat.mul 2 o) fun p => k p (tri p (Nat.xor a 1) (Nat.xor b 1) :: tri p (Nat.xor a 1) (Nat.xor c 1) ::
-    tri p (Nat.xor b 1) (Nat.xor c 1) :: tri (Nat.succ p) a b :: tri (Nat.succ p) a c :: tri (Nat.succ p) b c :: acc)
+  force (Nat.mul 2 o) fun p => k p (.tri p (Nat.xor a 1) (Nat.xor b 1) :: .tri p (Nat.xor a 1) (Nat.xor c 1) ::
+    .tri p (Nat.xor b 1) (Nat.xor c 1) :: .tri (Nat.succ p) a b :: .tri (Nat.succ p) a c :: .tri (Nat.succ p) b c :: acc)
 
 /-- The continuation got a literal for the value, with true clauses. -/
-def Yields (v : Valuation) (acc : List Nat) (k : Kont) (b : Bool) : Prop :=
+def Yields (v : Valuation) (acc : List Clause) (k : Kont) (b : Bool) : Prop :=
   ∃ l acc', k l acc' = true ∧ Is v l b ∧ (Sat v acc → Sat v acc')
 
 section Gates
 variable {v : Valuation} (zero : v 32 = false)
-
-theorem flip_ge {a : Nat} (h : 64 ≤ a) : 64 ≤ Nat.xor a 1 := by
-  have : (a ^^^ 1) / 2 = a / 2 := by rw [Nat.xor_div_two]; simp
-  rw [xor_eq]; omega
-
-theorem Is.flip {a : Nat} {x : Bool} (h : Is v a x) : Is v (Nat.xor a 1) (!x) :=
-  ⟨flip_ge h.1, by rw [← h.2]; exact lit_flip v a⟩
 
 theorem fresh_pos {o : Nat} {x : Bool} (big : 32 ≤ o) (h : v o = x) : Is v (Nat.mul 2 o) x := by
   have a : Nat.mul 2 o = 2 * o := rfl
@@ -134,7 +98,7 @@ theorem low_const {a : Nat} {x : Bool} (h : Is v a x) (low : a ≤ 65) : (a = 64
   · subst e; exact .inl ⟨rfl, by rw [← h.2]; exact (is_false zero).2⟩
   · subst e; exact .inr ⟨by omega, by rw [← h.2]; exact (is_true zero).2⟩
 
-variable {o a b c : Nat} {x y z : Bool} {acc : List Nat} {k : Kont}
+variable {o a b c : Nat} {x y z : Bool} {acc : List Clause} {k : Kont}
 
 theorem gAnd_sound (h : gAnd o a b acc k = true) (big : 32 ≤ o) (ha : Is v a x) (hb : Is v b y)
     (ho : v o = (x && y)) : Yields v acc k (x && y) := by
@@ -153,8 +117,8 @@ theorem gAnd_sound (h : gAnd o a b acc k = true) (big : 32 ≤ o) (ha : Is v a x
   · next e => subst e; have := ha.2.symm.trans hb.2; subst this; exact ⟨_, _, h, by simpa using ha, id⟩
   have P := fresh_pos big ho
   have N := fresh_neg big ho
-  refine ⟨_, _, h, P, fun s => .cons (two_holds ?_) (.cons (two_holds ?_) (.cons (tri_holds ?_) s))⟩ <;>
-    simp only [P.1, N.1, ha.1, hb.1, ha.flip.1, hb.flip.1, P.2, N.2, ha.2, hb.2, ha.flip.2, hb.flip.2, true_and] <;>
+  refine ⟨_, _, h, P, fun s => .cons ?_ (.cons ?_ (.cons ?_ s))⟩ <;>
+    simp only [Clause.Holds, Is, P.1, N.1, ha.1, hb.1, (Is.flip ha).1, (Is.flip hb).1, P.2, N.2, ha.2, hb.2, (Is.flip ha).2, (Is.flip hb).2, true_and] <;>
     cases x <;> cases y <;> decide
 
 theorem gXor_sound (h : gXor o a b acc k = true) (big : 32 ≤ o) (ha : Is v a x) (hb : Is v b y)
@@ -174,8 +138,8 @@ theorem gXor_sound (h : gXor o a b acc k = true) (big : 32 ≤ o) (ha : Is v a x
   · next e => subst e; have := ha.2.symm.trans hb.2; subst this; exact ⟨_, _, h, by simpa using is_false zero, id⟩
   have P := fresh_pos big ho
   have N := fresh_neg big ho
-  refine ⟨_, _, h, P, fun s => .cons (tri_holds ?_) (.cons (tri_holds ?_) (.cons (tri_holds ?_) (.cons (tri_holds ?_) s)))⟩ <;>
-    simp only [P.1, N.1, ha.1, hb.1, ha.flip.1, hb.flip.1, P.2, N.2, ha.2, hb.2, ha.flip.2, hb.flip.2, true_and] <;>
+  refine ⟨_, _, h, P, fun s => .cons ?_ (.cons ?_ (.cons ?_ (.cons ?_ s)))⟩ <;>
+    simp only [Clause.Holds, Is, P.1, N.1, ha.1, hb.1, (Is.flip ha).1, (Is.flip hb).1, P.2, N.2, ha.2, hb.2, (Is.flip ha).2, (Is.flip hb).2, true_and] <;>
     cases x <;> cases y <;> decide
 
 theorem gOr_sound (h : gOr o a b acc k = true) (big : 32 ≤ o) (ha : Is v a x) (hb : Is v b y)
@@ -195,8 +159,8 @@ theorem gOr_sound (h : gOr o a b acc k = true) (big : 32 ≤ o) (ha : Is v a x) 
   · next e => subst e; have := ha.2.symm.trans hb.2; subst this; exact ⟨_, _, h, by simpa using ha, id⟩
   have P := fresh_pos big ho
   have N := fresh_neg big ho
-  refine ⟨_, _, h, P, fun s => .cons (two_holds ?_) (.cons (two_holds ?_) (.cons (tri_holds ?_) s))⟩ <;>
-    simp only [P.1, N.1, ha.1, hb.1, ha.flip.1, hb.flip.1, P.2, N.2, ha.2, hb.2, ha.flip.2, hb.flip.2, true_and] <;>
+  refine ⟨_, _, h, P, fun s => .cons ?_ (.cons ?_ (.cons ?_ s))⟩ <;>
+    simp only [Clause.Holds, Is, P.1, N.1, ha.1, hb.1, (Is.flip ha).1, (Is.flip hb).1, P.2, N.2, ha.2, hb.2, (Is.flip ha).2, (Is.flip hb).2, true_and] <;>
     cases x <;> cases y <;> decide
 
 theorem gMux_sound {s : Nat} (h : gMux s o a b acc k = true) (big : 32 ≤ o) (hs : Is v s z) (ha : Is v a x)
@@ -211,10 +175,10 @@ theorem gMux_sound {s : Nat} (h : gMux s o a b acc k = true) (big : 32 ≤ o) (h
   · next e => subst e; have := ha.2.symm.trans hb.2; subst this; exact ⟨_, _, h, by simpa using ha, id⟩
   have P := fresh_pos big ho
   have N := fresh_neg big ho
-  refine ⟨_, _, h, P, fun s => .cons (tri_holds ?_) (.cons (tri_holds ?_) (.cons (tri_holds ?_) (.cons (tri_holds ?_)
-      (.cons (tri_holds ?_) (.cons (tri_holds ?_) s)))))⟩ <;>
-    simp only [P.1, N.1, ha.1, hb.1, hs.1, ha.flip.1, hb.flip.1, hs.flip.1, P.2, N.2, ha.2, hb.2, hs.2,
-      ha.flip.2, hb.flip.2, hs.flip.2, true_and] <;>
+  refine ⟨_, _, h, P, fun s => .cons ?_ (.cons ?_ (.cons ?_ (.cons ?_
+      (.cons ?_ (.cons ?_ s)))))⟩ <;>
+    simp only [Clause.Holds, Is, P.1, N.1, ha.1, hb.1, hs.1, (Is.flip ha).1, (Is.flip hb).1, (Is.flip hs).1, P.2, N.2, ha.2, hb.2, hs.2,
+      (Is.flip ha).2, (Is.flip hb).2, (Is.flip hs).2, true_and] <;>
     cases z <;> cases x <;> cases y <;> decide
 
 omit zero in
@@ -235,10 +199,10 @@ theorem gMaj_sound (h : gMaj o a b c acc k = true) (big : 32 ≤ o) (ha : Is v a
     exact ⟨_, _, h, ⟨hb.1, by rw [hb.2]; cases x <;> cases y <;> rfl⟩, id⟩
   have P := fresh_pos big ho
   have N := fresh_neg big ho
-  refine ⟨_, _, h, P, fun s => .cons (tri_holds ?_) (.cons (tri_holds ?_) (.cons (tri_holds ?_) (.cons (tri_holds ?_)
-      (.cons (tri_holds ?_) (.cons (tri_holds ?_) s)))))⟩ <;>
-    simp only [P.1, N.1, ha.1, hb.1, hc.1, ha.flip.1, hb.flip.1, hc.flip.1, P.2, N.2, ha.2, hb.2, hc.2,
-      ha.flip.2, hb.flip.2, hc.flip.2, true_and] <;>
+  refine ⟨_, _, h, P, fun s => .cons ?_ (.cons ?_ (.cons ?_ (.cons ?_
+      (.cons ?_ (.cons ?_ s)))))⟩ <;>
+    simp only [Clause.Holds, Is, P.1, N.1, ha.1, hb.1, hc.1, (Is.flip ha).1, (Is.flip hb).1, (Is.flip hc).1, P.2, N.2, ha.2, hb.2, hc.2,
+      (Is.flip ha).2, (Is.flip hb).2, (Is.flip hc).2, true_and] <;>
     cases x <;> cases y <;> cases z <;> decide
 
 end Gates
@@ -262,12 +226,12 @@ theorem Lits.congr {v : Valuation} {l : Bits} {f g : Nat → Bool} (h : Lits v l
 /-- The literals give the word. -/
 def Rep (v : Valuation) (x : BitVec w) (l : Bits) : Prop := l.length = w ∧ Lits v l x.getLsbD
 
-abbrev Word := Bits → List Nat → Bool
+abbrev Word := Bits → List Clause → Bool
 
 /-- Apply a gate to each pair of bits. A missing second bit is `d`. -/
-noncomputable def zip (g : Nat → Nat → Nat → List Nat → Kont → Bool) (d : Nat) (a : Bits) :
-    Bits → Nat → List Nat → Word → Bool :=
-  @List.rec Nat (fun _ => Bits → Nat → List Nat → Word → Bool) (fun _ _ acc k => k [] acc)
+noncomputable def zip (g : Nat → Nat → Nat → List Clause → Kont → Bool) (d : Nat) (a : Bits) :
+    Bits → Nat → List Clause → Word → Bool :=
+  @List.rec Nat (fun _ => Bits → Nat → List Clause → Word → Bool) (fun _ _ acc k => k [] acc)
     (fun x _ ih b o acc k => @List.rec Nat (fun _ => Bool)
       (g o x d acc fun l acc => force (Nat.succ o) fun o => ih [] o acc fun r acc => k (l :: r) acc)
       (fun y b _ => g o x y acc fun l acc => force (Nat.succ o) fun o => ih b o acc fun r acc => k (l :: r) acc) b) a
@@ -290,9 +254,9 @@ theorem Pads.lits {v : Valuation} {d : Nat} {l : Bits} {f : Nat → Bool} (h : P
   | cons a l ih =>
     exact ⟨by simpa using h 0 (Nat.succ_pos _), ih fun i hi => by simpa using h (i+1) (Nat.succ_lt_succ hi)⟩
 
-theorem zip_sound {v : Valuation} {g : Nat → Nat → Nat → List Nat → Kont → Bool} {m : Bool → Bool → Bool}
+theorem zip_sound {v : Valuation} {g : Nat → Nat → Nat → List Clause → Kont → Bool} {m : Bool → Bool → Bool}
     (gs : ∀ o a b acc k x y, g o a b acc k = true → 32 ≤ o → Is v a x → Is v b y → v o = m x y → Yields v acc k (m x y))
-    {d : Nat} (a b : Bits) (o : Nat) (acc : List Nat) (k : Word) (h : zip g d a b o acc k = true) (big : 32 ≤ o)
+    {d : Nat} (a b : Bits) (o : Nat) (acc : List Clause) (k : Word) (h : zip g d a b o acc k = true) (big : 32 ≤ o)
     {x y : Nat → Bool} (ha : Lits v a x) (hb : Pads v d b a.length y)
     (own : ∀ i, i < a.length → v (o + i) = m (x i) (y i)) :
     ∃ r acc', k r acc' = true ∧ r.length = a.length ∧ Lits v r (fun i => m (x i) (y i)) ∧ (Sat v acc → Sat v acc') := by
@@ -432,8 +396,8 @@ theorem append_lits {v : Valuation} {a b : Bits} {f : Nat → Bool} (ha : Lits v
 /-! ## Arithmetic -/
 
 /-- Sum bits. Three variables for each bit: half sum, sum and carry. -/
-noncomputable def add (a : Bits) : Bits → Nat → Nat → List Nat → Word → Bool :=
-  @List.rec Nat (fun _ => Bits → Nat → Nat → List Nat → Word → Bool) (fun _ _ _ acc k => k [] acc)
+noncomputable def add (a : Bits) : Bits → Nat → Nat → List Clause → Word → Bool :=
+  @List.rec Nat (fun _ => Bits → Nat → Nat → List Clause → Word → Bool) (fun _ _ _ acc k => k [] acc)
     (fun x _ ih b c o acc k => @List.rec Nat (fun _ => Bool) false (fun y b _ =>
       gXor o x y acc fun h acc => gXor (Nat.add o 1) h c acc fun s acc => gMaj (Nat.add o 2) x y c acc fun c acc =>
       force (Nat.add o 3) fun o => ih b c o acc fun r acc => k (s :: r) acc) b) a
@@ -446,7 +410,7 @@ def sumMean (x y : BitVec w) (c : Bool) (i : Nat) : Bool :=
   else BitVec.carry (k+1) x y c
 
 theorem add_sound {v : Valuation} (zero : v 32 = false) {x y : BitVec w} {c : Bool} (a b : Bits) (j cl o : Nat)
-    (acc : List Nat) (k : Word) (h : add a b cl o acc k = true) (big : 32 ≤ o) (n : j + a.length = w)
+    (acc : List Clause) (k : Word) (h : add a b cl o acc k = true) (big : 32 ≤ o) (n : j + a.length = w)
     (ha : Lits v a (fun i => x.getLsbD (j+i))) (hb : Lits v b (fun i => y.getLsbD (j+i)))
     (hc : Is v cl (BitVec.carry j x y c))
     (own : ∀ i, i < 3 * a.length → v (o + i) = sumMean x y c (3*j + i)) :
@@ -494,13 +458,13 @@ theorem add_sound {v : Valuation} (zero : v 32 = false) {x y : BitVec w} {c : Bo
       exact ⟨l₂ :: r, acc₄, h, by simp [l], ⟨i₂, t.congr fun i _ => by rw [e]⟩, fun s => s₄ (s₃ (s₂ (s₁ s)))⟩
 
 /-- The carry out of a sum. One variable for each bit. -/
-noncomputable def carry (a : Bits) : Bits → Nat → Nat → List Nat → Kont → Bool :=
-  @List.rec Nat (fun _ => Bits → Nat → Nat → List Nat → Kont → Bool) (fun _ c _ acc k => k c acc)
+noncomputable def carry (a : Bits) : Bits → Nat → Nat → List Clause → Kont → Bool :=
+  @List.rec Nat (fun _ => Bits → Nat → Nat → List Clause → Kont → Bool) (fun _ c _ acc k => k c acc)
     (fun x _ ih b c o acc k => @List.rec Nat (fun _ => Bool) false (fun y b _ =>
       gMaj o x y c acc fun c acc => force (Nat.succ o) fun o => ih b c o acc k) b) a
 
 theorem carry_sound {v : Valuation} {x y : BitVec w} {c : Bool} (a b : Bits) (j cl o : Nat)
-    (acc : List Nat) (k : Kont) (h : carry a b cl o acc k = true) (big : 32 ≤ o) (n : j + a.length = w)
+    (acc : List Clause) (k : Kont) (h : carry a b cl o acc k = true) (big : 32 ≤ o) (n : j + a.length = w)
     (ha : Lits v a (fun i => x.getLsbD (j+i))) (hb : Lits v b (fun i => y.getLsbD (j+i)))
     (hc : Is v cl (BitVec.carry j x y c))
     (own : ∀ i, i < a.length → v (o + i) = BitVec.carry (j + i + 1) x y c) :
@@ -528,8 +492,8 @@ theorem carry_sound {v : Valuation} {x y : BitVec w} {c : Bool} (a b : Bits) (j 
       exact ⟨r, acc₄, h, t, fun s => s₄ (s₃ s)⟩
 
 /-- Equality. Two variables for each bit. -/
-noncomputable def same (a : Bits) : Bits → Nat → Nat → List Nat → Kont → Bool :=
-  @List.rec Nat (fun _ => Bits → Nat → Nat → List Nat → Kont → Bool) (fun _ c _ acc k => k c acc)
+noncomputable def same (a : Bits) : Bits → Nat → Nat → List Clause → Kont → Bool :=
+  @List.rec Nat (fun _ => Bits → Nat → Nat → List Clause → Kont → Bool) (fun _ c _ acc k => k c acc)
     (fun x _ ih b c o acc k => @List.rec Nat (fun _ => Bool) false (fun y b _ =>
       gXor o x y acc fun d acc => gAnd (Nat.succ o) c (Nat.xor d 1) acc fun c acc =>
       force (Nat.add o 2) fun o => ih b c o acc k) b) a
@@ -553,7 +517,7 @@ theorem alike_succ (x y : BitVec w) (n : Nat) :
     · subst g; exact h
 
 theorem same_sound {v : Valuation} (zero : v 32 = false) {x y : BitVec w} (a b : Bits) (j cl o : Nat)
-    (acc : List Nat) (k : Kont) (h : same a b cl o acc k = true) (big : 32 ≤ o) (n : j + a.length = w)
+    (acc : List Clause) (k : Kont) (h : same a b cl o acc k = true) (big : 32 ≤ o) (n : j + a.length = w)
     (ha : Lits v a (fun i => x.getLsbD (j+i))) (hb : Lits v b (fun i => y.getLsbD (j+i)))
     (hc : Is v cl (alike x y j)) (own : ∀ i, i < 2 * a.length → v (o + i) = sameMean x y (2*j + i)) :
     Yields v acc k (alike x y w) := by
@@ -628,8 +592,8 @@ theorem mod_two_pow_succ (a n : Nat) : a % 2 ^ (n+1) = a % 2 ^ n + 2 ^ n * (a.te
 
 /-- One multiplexer level for each bit of the count. A level whose bit is
 false adds nothing. -/
-noncomputable def shift (left : Bool) (w fill : Nat) (count : Bits) : Bits → Nat → Nat → List Nat → Word → Bool :=
-  @List.rec Nat (fun _ => Bits → Nat → Nat → List Nat → Word → Bool) (fun now _ _ acc k => k now acc)
+noncomputable def shift (left : Bool) (w fill : Nat) (count : Bits) : Bits → Nat → Nat → List Clause → Word → Bool :=
+  @List.rec Nat (fun _ => Bits → Nat → Nat → List Clause → Word → Bool) (fun now _ _ acc k => k now acc)
     (fun s _ ih now pow o acc k => test (Nat.beq s 64)
       (force (Nat.add o w) fun o => ih now (Nat.mul pow 2) o acc k)
       (zip (fun o a b => gMux s o b a) fill now
@@ -658,7 +622,7 @@ theorem moved_pads {v : Valuation} (zero : v 32 = false) {left : Bool} {w fill p
     · exact p _ (by omega)
 
 theorem shift_sound {v : Valuation} (zero : v 32 = false) {left : Bool} {w fill count : Nat} {x : Nat → Bool}
-    {f : Bool} (hf : Is v fill f) (c now : Bits) (n o : Nat) (acc : List Nat) (k : Word)
+    {f : Bool} (hf : Is v fill f) (c now : Bits) (n o : Nat) (acc : List Clause) (k : Word)
     (h : shift left w fill c now (2 ^ n) o acc k = true) (big : 32 ≤ o) (len : now.length = w)
     (hc : Lits v c (fun i => count.testBit (n+i))) (hn : Lits v now (moved left w x f (count % 2 ^ n)))
     (own : ∀ i, i < c.length * w → v (o + i) = stageMean left w x count f (n*w + i)) :
@@ -734,8 +698,8 @@ theorem partial_full (x y : BitVec w) : partial_ x y w = x * y := by
 
 /-- Add a shifted copy of the first operand for each bit of the second. Each step has w
 variables for the copy and 3*w for the sum. -/
-noncomputable def mul (w : Nat) (b : Bits) : Bits → Bits → Nat → List Nat → Word → Bool :=
-  @List.rec Nat (fun _ => Bits → Bits → Nat → List Nat → Word → Bool) (fun _ sum _ acc k => k sum acc)
+noncomputable def mul (w : Nat) (b : Bits) : Bits → Bits → Nat → List Clause → Word → Bool :=
+  @List.rec Nat (fun _ => Bits → Bits → Nat → List Clause → Word → Bool) (fun _ sum _ acc k => k sum acc)
     (fun s _ ih now sum o acc k => force (Nat.add o (Nat.mul 4 w)) fun next =>
       test (Nat.beq s 64) (ih (take 64 w (64 :: now)) sum next acc k)
         (zip (fun o a _ => gAnd o a s) 64 now [] o acc fun row acc =>
@@ -748,7 +712,7 @@ def mulMean (x y : BitVec w) (i : Nat) : Bool :=
   else sumMean (partial_ x y n) (if y.getLsbD n then x <<< n else 0) false (j - w)
 
 theorem mul_sound {v : Valuation} (zero : v 32 = false) {x y : BitVec w} (b now sum : Bits) (n o : Nat)
-    (acc : List Nat) (k : Word) (h : mul w b now sum o acc k = true) (big : 32 ≤ o) (len : n + b.length = w)
+    (acc : List Clause) (k : Word) (h : mul w b now sum o acc k = true) (big : 32 ≤ o) (len : n + b.length = w)
     (hb : Lits v b (fun i => y.getLsbD (n+i))) (hn : Rep v (x <<< n) now) (hs : Rep v (partial_ x y n) sum)
     (own : ∀ i, i < b.length * (4*w) → v (o + i) = mulMean x y (n*(4*w) + i)) :
     ∃ r acc', k r acc' = true ∧ Rep v (partial_ x y w) r ∧ (Sat v acc → Sat v acc') := by
@@ -840,7 +804,7 @@ noncomputable def ownBin (op : Binary) (w : Nat) : Nat :=
 noncomputable def ownCmp (op : Cmp) (w : Nat) : Nat :=
   @Cmp.rec (fun _ => Nat) (Nat.mul 2 w) (Nat.add w 2) (Nat.add w 2) (Nat.add w 2) (Nat.add w 2) op
 
-noncomputable def bin (op : Binary) (w : Nat) (a b : Bits) (o : Nat) (acc : List Nat) (k : Word) : Bool :=
+noncomputable def bin (op : Binary) (w : Nat) (a b : Bits) (o : Nat) (acc : List Clause) (k : Word) : Bool :=
   @Binary.rec (fun _ => Bool)
     (zip gAnd 64 a b o acc k) (zip gOr 64 a b o acc k) (zip gXor 64 a b o acc k)
     (add a b 64 o acc k) (add a (mapFlip b) 65 o acc k)
@@ -852,13 +816,13 @@ noncomputable def bin (op : Binary) (w : Nat) (a b : Bits) (o : Nat) (acc : List
 theorem test_true (t e : Bool) : test true t e = t := rfl
 
 /-- `a < b` when no carry leaves `a + ~b + 1`. A signed order also compares the signs. -/
-noncomputable def less (signed : Bool) (w : Nat) (a b : Bits) (o : Nat) (acc : List Nat) (k : Kont) : Bool :=
+noncomputable def less (signed : Bool) (w : Nat) (a b : Bits) (o : Nat) (acc : List Clause) (k : Kont) : Bool :=
   carry a (mapFlip b) 65 o acc fun c acc =>
     test signed
       (gXor (Nat.add o w) (last a) (last b) acc fun s acc => gXor (Nat.add (Nat.add o w) 1) s (Nat.xor c 1) acc k)
       (k (Nat.xor c 1) acc)
 
-noncomputable def cmp (op : Cmp) (w : Nat) (a b : Bits) (o : Nat) (acc : List Nat) (k : Word) : Bool :=
+noncomputable def cmp (op : Cmp) (w : Nat) (a b : Bits) (o : Nat) (acc : List Clause) (k : Word) : Bool :=
   @Cmp.rec (fun _ => Bool)
     (same a b 65 o acc fun l acc => k [l] acc)
     (less false w a b o acc fun l acc => k [l] acc) (less false w b a o acc fun l acc => k [Nat.xor l 1] acc)
@@ -905,11 +869,11 @@ theorem last_rep {v : Valuation} (zero : v 32 = false) {x : BitVec w} {l : Bits}
   · exact this
 
 /-- The continuation got literals for the word, with true clauses. -/
-def Gives (v : Valuation) (acc : List Nat) (k : Word) (x : BitVec w) : Prop :=
+def Gives (v : Valuation) (acc : List Clause) (k : Word) (x : BitVec w) : Prop :=
   ∃ r acc', k r acc' = true ∧ Rep v x r ∧ (Sat v acc → Sat v acc')
 
 theorem bin_sound {v : Valuation} (zero : v 32 = false) (op : Binary) {x y : BitVec w} {a b : Bits} {o : Nat}
-    {acc : List Nat} {k : Word} (h : bin op w a b o acc k = true) (big : 32 ≤ o) (ha : Rep v x a) (hb : Rep v y b)
+    {acc : List Clause} {k : Word} (h : bin op w a b o acc k = true) (big : 32 ≤ o) (ha : Rep v x a) (hb : Rep v y b)
     (own : ∀ i, i < ownBin op w → v (o + i) = meanBin op x y i) : Gives v acc k (op.apply x y) := by
   have la := ha.1
   have pb : Pads v 64 b a.length y.getLsbD := fun i hi => hb.pads 64 i (by omega)
@@ -1007,7 +971,7 @@ theorem bin_sound {v : Valuation} (zero : v 32 = false) (op : Binary) {x y : Bit
   all_goals exact free h own
 
 theorem less_sound {v : Valuation} (zero : v 32 = false) (signed : Bool) {x y : BitVec w} {a b : Bits} {o : Nat}
-    {acc : List Nat} {k : Kont} (h : less signed w a b o acc k = true) (big : 32 ≤ o) (ha : Rep v x a) (hb : Rep v y b)
+    {acc : List Clause} {k : Kont} (h : less signed w a b o acc k = true) (big : 32 ≤ o) (ha : Rep v x a) (hb : Rep v y b)
     (own : ∀ i, i < w + 2 → v (o + i) = meanLess x y i) :
     Yields v acc k (if signed then (x.msb ^^ y.msb) ^^ x.ult y else x.ult y) := by
   have at0 : ∀ {f : Nat → Bool}, (fun i => f (0+i)) = f := by intro f; funext i; rw [Nat.zero_add]
@@ -1028,7 +992,7 @@ theorem less_sound {v : Valuation} (zero : v 32 = false) (signed : Bool) {x y : 
     exact ⟨l₃, acc₃, h, i₃, fun s => s₃ (s₂ (s₁ s))⟩
 
 theorem cmp_sound {v : Valuation} (zero : v 32 = false) (op : Cmp) {x y : BitVec w} {a b : Bits} {o : Nat}
-    {acc : List Nat} {k : Word} (h : cmp op w a b o acc k = true) (big : 32 ≤ o) (ha : Rep v x a) (hb : Rep v y b)
+    {acc : List Clause} {k : Word} (h : cmp op w a b o acc k = true) (big : 32 ≤ o) (ha : Rep v x a) (hb : Rep v y b)
     (own : ∀ i, i < ownCmp op w → v (o + i) = meanCmp op x y i) : Gives v acc k (op.apply x y) := by
   have at0 : ∀ {f : Nat → Bool}, (fun i => f (0+i)) = f := by intro f; funext i; rw [Nat.zero_add]
   have lift : ∀ {l : Nat} {b : Bool}, Is v l b → Rep v (BitVec.ofBool b) [l] := by
@@ -1091,7 +1055,7 @@ noncomputable def mean (env : Env) : Expr w → Nat → Bool
 
 abbrev Lookup := Nat → Option (Nat × Bits)
 /-- Receives the literals, the next variable and the clauses. -/
-abbrev Result := Bits → Nat → List Nat → Bool
+abbrev Result := Bits → Nat → List Clause → Bool
 
 /-- Use the literals of a wire. Fails if it has none of this width. -/
 noncomputable def fetch (e : Option (Nat × Bits)) (w : Nat) (k : Bits → Bool) : Bool :=
@@ -1111,8 +1075,8 @@ theorem fetch_eq {e : Option (Nat × Bits)} {w : Nat} {k : Bits → Bool} (h : f
     · cases h
 
 /-- Pass on the clauses of an expression whose variables start at o. -/
-noncomputable def blast (get : Lookup) {w : Nat} (e : Expr w) : Nat → List Nat → Result → Bool :=
-  @Expr.rec (fun _ _ => Nat → List Nat → Result → Bool)
+noncomputable def blast (get : Lookup) {w : Nat} (e : Expr w) : Nat → List Clause → Result → Bool :=
+  @Expr.rec (fun _ _ => Nat → List Clause → Result → Bool)
     (fun {w} i o acc k => fetch (get i) w fun l => k l o acc)
     (fun {w} x o acc k => force x.toNat fun n => k (constant w n) o acc)
     (fun {_} _ hx o acc k => hx o acc fun a o acc => k (mapFlip a) o acc)
@@ -1127,10 +1091,10 @@ noncomputable def blast (get : Lookup) {w : Nat} (e : Expr w) : Nat → List Nat
     (fun {_ w} _ hx o acc k => hx o acc fun a o acc => k (take 64 w a) o acc)
     (fun {_ w} _ hx o acc k => hx o acc fun a o acc => k (take (last a) w a) o acc) w e
 
-theorem blast_input (get : Lookup) (w i o : Nat) (acc : List Nat) (k : Result) :
+theorem blast_input (get : Lookup) (w i o : Nat) (acc : List Clause) (k : Result) :
     blast get (.input i : Expr w) o acc k = fetch (get i) w fun l => k l o acc := rfl
 
-theorem blast_lit (get : Lookup) (x : BitVec w) (o : Nat) (acc : List Nat) (k : Result) :
+theorem blast_lit (get : Lookup) (x : BitVec w) (o : Nat) (acc : List Clause) (k : Result) :
     blast get (.lit x) o acc k = force x.toNat fun n => k (constant w n) o acc := rfl
 
 /-- Every table entry gives the literals of its wire. -/
@@ -1149,7 +1113,7 @@ theorem take_rep {v : Valuation} {w m d : Nat} {x : BitVec m} {y : BitVec w} {a 
   · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none (by rw [h.1]; omega)]; exact high i hi (by omega)
 
 theorem blast_sound {v : Valuation} (zero : v 32 = false) {get : Lookup} {env : Env} (fits : Fits v get env)
-    {w : Nat} (e : Expr w) (o : Nat) (acc : List Nat) (k : Result) (h : blast get e o acc k = true) (big : 32 ≤ o)
+    {w : Nat} (e : Expr w) (o : Nat) (acc : List Clause) (k : Result) (h : blast get e o acc k = true) (big : 32 ≤ o)
     (own : ∀ i, i < size e → v (o + i) = mean env e i) :
     ∃ r acc', k r (o + size e) acc' = true ∧ Rep v (e.eval env) r ∧ (Sat v acc → Sat v acc') := by
   induction e generalizing o acc k with

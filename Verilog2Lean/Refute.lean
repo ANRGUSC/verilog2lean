@@ -2,8 +2,10 @@
 Refutation of clause sets, checked by reverse unit propagation.
 
 A literal is a natural number: `2*v` for variable v and `2*v+1` for its
-negation. Variable 32 is always false, so 64 and 65 are the constants. A clause
-is a bit mask over literals, and so is the set of literals known to be false.
+negation. Variable 32 is always false, so 64 and 65 are the constants. For
+propagation, a clause is a bit mask over literals, and so is the set of
+literals known to be false. A proof lists the variables that it uses, and the
+masks number only those, which keeps them short.
 No literal is below 64. The low bits of the set of false literals hold a serial
 number: Lean hashes a natural number by its low 64 bits, and equal hashes for
 all sets would slow every lookup in the kernel's caches. One propagation step is a few operations on natural numbers. Lean's kernel
@@ -70,11 +72,6 @@ theorem mask_testBit (ls : List Nat) (k : Nat) : (mask ls).testBit k = decide (k
     rw [mask, Nat.testBit_or, ih, one_shiftLeft_testBit]
     simp [List.mem_cons]
 
-theorem holds_mask {v : Valuation} {ls : List Nat} (h : ∃ l ∈ ls, 64 ≤ l ∧ lit v l = true) :
-    Holds v (mask ls) := by
-  obtain ⟨l, m, g, t⟩ := h
-  exact ⟨l, g, by simp [mask_testBit, m], t⟩
-
 def flip (l : Nat) : Nat := l ^^^ 1
 
 theorem lit_flip (v : Valuation) (l : Nat) : lit v (flip l) = !(lit v l) := by
@@ -89,6 +86,191 @@ theorem lit_flip (v : Valuation) (l : Nat) : lit v (flip l) = !(lit v l) := by
     rw [this, h]; simp
   · have : (l + 1) % 2 = 0 := by omega
     rw [this, h]; simp
+
+/-- A clause as its literals. -/
+inductive Clause where
+  | one (a : Nat)
+  | two (a b : Nat)
+  | tri (a b c : Nat)
+  /-- Some literal in a mask. -/
+  | any (as : List Nat)
+
+/-- A literal with a known value. -/
+def Is (v : Valuation) (l : Nat) (b : Bool) : Prop := 64 ≤ l ∧ lit v l = b
+
+theorem flip_ge {a : Nat} (h : 64 ≤ a) : 64 ≤ Nat.xor a 1 := by
+  have : (a ^^^ 1) / 2 = a / 2 := by rw [Nat.xor_div_two]; simp
+  rw [xor_eq]; omega
+
+theorem Is.flip {v : Valuation} {a : Nat} {x : Bool} (h : Is v a x) : Is v (Nat.xor a 1) (!x) :=
+  ⟨flip_ge h.1, by rw [← h.2]; exact lit_flip v a⟩
+
+/-- Some literal of the clause is true. -/
+def Clause.Holds (v : Valuation) : Clause → Prop
+  | .one a => Is v a true
+  | .two a b => Is v a true ∨ Is v b true
+  | .tri a b c => Is v a true ∨ Is v b true ∨ Is v c true
+  | .any as => ∃ a ∈ as, Is v a true
+
+/-! ## Short numbers for the variables in use -/
+
+/-- Positions of numbers. Keys direct the search, but only the leaves count. -/
+inductive Index where
+  | leaf (x i : Nat)
+  | node (key : Nat) (l r : Index)
+
+/-- The position of x, or none by the value 0. Positions start from 1. -/
+noncomputable def Index.seek (t : Index) (x : Nat) : Nat :=
+  @Index.rec (fun _ => Nat) (fun y i => @Bool.rec (fun _ => Nat) 0 i (Nat.beq y x))
+    (fun key _ _ l r => @Bool.rec (fun _ => Nat) l r (Nat.ble key x)) t
+
+/-- Index a list of increasing numbers. Passes on the first number and the rest of the list. -/
+noncomputable def index : Nat → Nat → List Nat → (Index → Nat → List Nat → Bool) → Bool :=
+  @Nat.rec (fun _ => Nat → List Nat → (Index → Nat → List Nat → Bool) → Bool)
+    (fun i xs k => @List.rec Nat (fun _ => Bool) false (fun x xs _ => force x fun x => k (.leaf x i) x xs) xs)
+    (fun d ih i xs k => ih i xs fun l low xs =>
+      @List.rec Nat (fun _ => Bool) (k l low []) (fun _ _ _ =>
+        force (Nat.add i (Nat.pow 2 d)) fun j => ih j xs fun r high xs => k (.node high l r) low xs) xs)
+
+/-- Every leaf tells the position of its number. -/
+def Index.Right (xs : List Nat) : Index → Prop
+  | .leaf x i => 0 < i ∧ xs[i-1]? = some x
+  | .node _ l r => l.Right xs ∧ r.Right xs
+
+theorem Index.seek_right {xs : List Nat} {t : Index} (h : t.Right xs) (x : Nat) :
+    t.seek x = 0 ∨ (0 < t.seek x ∧ xs[t.seek x - 1]? = some x) := by
+  induction t with
+  | leaf y i =>
+    change @Bool.rec (fun _ => Nat) 0 i (Nat.beq y x) = 0 ∨ (0 < @Bool.rec (fun _ => Nat) 0 i (Nat.beq y x) ∧
+      xs[@Bool.rec (fun _ => Nat) 0 i (Nat.beq y x) - 1]? = some x)
+    cases e : Nat.beq y x with
+    | false => exact .inl rfl
+    | true => have := (beq_iff _ _).mp e; subst this; exact .inr h
+  | node key l r hl hr =>
+    change @Bool.rec (fun _ => Nat) (l.seek x) (r.seek x) (Nat.ble key x) = 0 ∨
+      (0 < @Bool.rec (fun _ => Nat) (l.seek x) (r.seek x) (Nat.ble key x) ∧
+      xs[@Bool.rec (fun _ => Nat) (l.seek x) (r.seek x) (Nat.ble key x) - 1]? = some x)
+    cases Nat.ble key x with
+    | false => exact hl h.1
+    | true => exact hr h.2
+
+/-- If no right index satisfies the continuation, the check fails. -/
+theorem index_any (all : List Nat) (d i : Nat) (xs : List Nat) (k : Index → Nat → List Nat → Bool)
+    (at_ : ∀ j, xs[j]? = all[i - 1 + j]?) (pos : 0 < i) (len : i - 1 + xs.length = all.length)
+    (h : ∀ t low rest, t.Right all → (∀ j, rest[j]? = all[i + 2 ^ d - 1 + j]? ∨ rest = []) →
+      (rest ≠ [] → i + 2 ^ d - 1 + rest.length = all.length) → k t low rest = false) :
+    index d i xs k = false := by
+  induction d generalizing i xs k with
+  | zero =>
+    cases xs with
+    | nil => rfl
+    | cons x xs =>
+      change force x (fun x => k (.leaf x i) x xs) = false
+      rw [force_eq]
+      apply h
+      · exact ⟨pos, by have := at_ 0; simpa using this.symm⟩
+      · intro j; left
+        have := at_ (j+1)
+        rw [List.getElem?_cons_succ] at this
+        rw [this]; congr 1; omega
+      · intro _; rw [List.length_cons] at len; omega
+  | succ d ih =>
+    have p : 2 ^ (d+1) = 2 ^ d + 2 ^ d := by omega
+    change index d i xs (fun l low xs => @List.rec Nat (fun _ => Bool) (k l low []) (fun _ _ _ =>
+      force (Nat.add i (Nat.pow 2 d)) fun j => index d j xs fun r high xs => k (.node high l r) low xs) xs) = false
+    apply ih i xs _ at_ pos len
+    intro l low rest hl hr hn
+    cases rest with
+    | nil => exact h _ _ _ hl (fun _ => .inr rfl) (fun e => absurd rfl e)
+    | cons y ys =>
+      change force (i + 2 ^ d) (fun j => index d j (y :: ys) fun r high xs => k (.node high l r) low xs) = false
+      rw [force_eq]
+      have at' : ∀ j, (y :: ys)[j]? = all[i + 2 ^ d - 1 + j]? := by
+        intro j
+        rcases hr j with e | e
+        · exact e
+        · cases e
+      have pos' : 0 < i + 2 ^ d := Nat.lt_of_lt_of_le pos (Nat.le_add_right _ _)
+      have len' := hn (by simp)
+      apply ih (i + 2 ^ d) (y :: ys) _ at' <;> try assumption
+      · intro r high rest hr' ha hb
+        have e : i + 2 ^ (d+1) = i + 2 ^ d + 2 ^ d := by omega
+        rw [e] at h
+        exact h _ _ _ ⟨hl, hr'⟩ ha hb
+
+/-- The short form of a literal. One without a number becomes true. -/
+noncomputable def short (t : Index) (l : Nat) : Nat :=
+  @Bool.rec (fun _ => Nat)
+    ((fun i => @Nat.rec (fun _ => Nat) 65 (fun _ _ => Nat.add (Nat.mul 2 (Nat.add i 32)) (Nat.land l 1)) i)
+      (t.seek (Nat.shiftRight l 1))) l (Nat.ble l 65)
+
+/-- The valuation of the short numbers. -/
+def behind (xs : List Nat) (v : Valuation) : Valuation := fun j =>
+  if j ≤ 32 then false else match xs[j - 33]? with | some x => v x | none => false
+
+theorem short_true {xs : List Nat} {t : Index} (h : t.Right xs) {v : Valuation} (zero : v 32 = false) {l : Nat}
+    (yes : Is v l true) : Is (behind xs v) (short t l) true := by
+  have one : lit (behind xs v) 65 = true := by simp [lit, behind]
+  unfold short
+  cases e : Nat.ble l 65 with
+  | true =>
+    have low := (ble_iff _ _).mp e
+    have := yes.1
+    rcases (by omega : l = 64 ∨ l = 65) with g | g
+    · subst g; have := yes.2; simp [lit, zero] at this
+    · subst g; exact ⟨by omega, one⟩
+  | false =>
+    dsimp only
+    rcases Index.seek_right h (Nat.shiftRight l 1) with g | ⟨pos, g⟩
+    · rw [g]; exact ⟨(by change 64 ≤ 65; omega), one⟩
+    · generalize t.seek (Nat.shiftRight l 1) = i at pos g
+      cases i with
+      | zero => omega
+      | succ i =>
+        change Is (behind xs v) (2 * (i + 1 + 32) + (l &&& 1)) true
+        have half : Nat.shiftRight l 1 = l / 2 := by rw [shr_eq, Nat.shiftRight_eq_div_pow]
+        rw [half, Nat.add_sub_cancel] at g
+        rw [Nat.and_one_is_mod]
+        have a : (2 * (i + 1 + 32) + l % 2) / 2 = i + 33 := by omega
+        have b : (2 * (i + 1 + 32) + l % 2) % 2 = l % 2 := by omega
+        refine ⟨by omega, ?_⟩
+        have c : behind xs v (i + 33) = v (l / 2) := by
+          rw [behind, ite_eq_right (by omega), Nat.add_sub_cancel, g]
+        rw [lit, a, b, c]; exact yes.2
+
+/-- The mask of a clause in short numbers. -/
+noncomputable def Clause.mask (t : Index) (c : Clause) : Nat :=
+  @Clause.rec (fun _ => Nat) (fun a => Nat.shiftLeft 1 (short t a))
+    (fun a b => Nat.lor (Nat.shiftLeft 1 (short t a)) (Nat.shiftLeft 1 (short t b)))
+    (fun a b c => Nat.lor (Nat.shiftLeft 1 (short t a)) (Nat.lor (Nat.shiftLeft 1 (short t b)) (Nat.shiftLeft 1 (short t c))))
+    (fun as => @List.rec Nat (fun _ => Nat) 0 (fun a _ ih => Nat.lor (Nat.shiftLeft 1 (short t a)) ih) as) c
+
+theorem bit_holds {v : Valuation} {l : Nat} (h : Is v l true) : Holds v (Nat.shiftLeft 1 l) :=
+  ⟨l, h.1, by rw [shl_eq, one_shiftLeft_testBit]; simp, h.2⟩
+theorem Holds.left {v : Valuation} {a b : Nat} (h : Holds v a) : Holds v (Nat.lor a b) := by
+  obtain ⟨l, g, m, t⟩ := h; exact ⟨l, g, by rw [lor_eq, Nat.testBit_or, m]; rfl, t⟩
+theorem Holds.right {v : Valuation} {a b : Nat} (h : Holds v b) : Holds v (Nat.lor a b) := by
+  obtain ⟨l, g, m, t⟩ := h; exact ⟨l, g, by rw [lor_eq, Nat.testBit_or, m, Bool.or_true], t⟩
+
+theorem Clause.mask_holds {xs : List Nat} {t : Index} (h : t.Right xs) {v : Valuation} (zero : v 32 = false)
+    {c : Clause} (yes : c.Holds v) : Refute.Holds (behind xs v) (c.mask t) := by
+  cases c with
+  | one a => exact bit_holds (short_true h zero yes)
+  | two a b => rcases yes with y | y
+               · exact (bit_holds (short_true h zero y)).left
+               · exact (bit_holds (short_true h zero y)).right
+  | tri a b c => rcases yes with y | y | y
+                 · exact (bit_holds (short_true h zero y)).left
+                 · exact (bit_holds (short_true h zero y)).left.right
+                 · exact (bit_holds (short_true h zero y)).right.right
+  | any as =>
+    obtain ⟨a, m, y⟩ := yes
+    induction as with
+    | nil => cases m
+    | cons b bs ih =>
+      rcases List.mem_cons.mp m with e | e
+      · subst e; exact (bit_holds (short_true h zero y)).left
+      · exact Refute.Holds.right (ih e)
 
 /-! ## Clause storage -/
 
@@ -344,6 +526,15 @@ theorem append_eq (a b : List Nat) : append a b = a ++ b := by
   | nil => rfl
   | cons x a ih => exact congrArg (x :: ·) ih
 
+/-- The masks of the clauses, then a list of masks. -/
+noncomputable def masks (t : Index) (cs : List Clause) (rest : List Nat) : List Nat :=
+  @List.rec Clause (fun _ => List Nat) rest (fun c _ ih => c.mask t :: ih) cs
+
+theorem masks_eq (t : Index) (cs : List Clause) (rest : List Nat) : masks t cs rest = cs.map (·.mask t) ++ rest := by
+  induction cs with
+  | nil => rfl
+  | cons x a ih => exact congrArg (_ :: ·) ih
+
 /-- Unfolding this name returns the kernel to its outer loop, so a long tail
 recursion does not use its stack. -/
 def pass (f : List Nat → List Nat) (acc : List Nat) : List Nat := f acc
@@ -351,31 +542,45 @@ def pass (f : List Nat → List Nat) (acc : List Nat) : List Nat := f acc
 noncomputable def reverse (a : List Nat) : List Nat → List Nat :=
   @List.rec Nat (fun _ => List Nat → List Nat) (fun acc => acc) (fun x _ ih acc => pass ih (x :: acc)) a
 
-noncomputable def count (a : List Nat) (k : Nat → Bool) : Nat → Bool :=
-  @List.rec Nat (fun _ => Nat → Bool) (fun n => k n) (fun _ _ ih n => force (Nat.succ n) ih) a
+noncomputable def count (a : List Clause) (k : Nat → Bool) : Nat → Bool :=
+  @List.rec Clause (fun _ => Nat → Bool) (fun n => k n) (fun _ _ ih n => force (Nat.succ n) ih) a
 
-theorem count_eq (a : List Nat) (k : Nat → Bool) (n : Nat) : count a k n = k (n + a.length) := by
+theorem count_eq (a : List Clause) (k : Nat → Bool) (n : Nat) : count a k n = k (n + a.length) := by
   induction a generalizing n with
   | nil => rfl
   | cons x a ih =>
     change force (Nat.succ n) (count a k) = _
     rw [force_eq, ih, List.length_cons]; congr 1; omega
 
+/-- All fields of a stream before a zero field. -/
+noncomputable def fields (w fuel : Nat) (rest : List Nat) : Nat → List Nat :=
+  @Nat.rec (fun _ => Nat → List Nat) (fun _ => rest) (fun _ ih n =>
+    @Nat.rec (fun _ => List Nat) rest (fun _ _ => Nat.land n (Nat.pred (Nat.shiftLeft 1 w)) :: ih (Nat.shiftRight n w)) n) fuel
+
+noncomputable def numbers (w : Nat) (streams : List Nat) : List Nat :=
+  @List.rec Nat (fun _ => List Nat) [] (fun n _ rest => fields w fuel rest n) streams
+
 /-- A refutation as streams of numbers. -/
 structure Steps where
   /-- Bits of one field. -/
   width : Nat
-  /-- The clause tree has room for `2 ^ depth` clauses. -/
+  /-- Bits of a variable number. -/
+  wide : Nat
+  /-- There are at most `2 ^ depth` clauses and variables. -/
   depth : Nat
+  /-- The variables in use, in increasing order. -/
+  used : List Nat
   clauses : List Nat
   hints : List Nat
 
-/-- The steps derive the empty clause from the clause masks. -/
-noncomputable def refutes (cnf : List Nat) (p : Steps) : Bool :=
-  test (Nat.ble p.depth 32) (readMasks p.width p.clauses [] fun back =>
-    build p.depth 0 (append cnf (reverse back [])) fun tree rest =>
-      @List.rec Nat (fun _ => Bool)
-        (count cnf (fun n => verify tree.get p.width (Nat.pred (Nat.shiftLeft 1 p.width)) p.hints n (reverse back [])) 0) (fun _ _ _ => false) rest) false
+/-- The steps derive the empty clause from the clauses. -/
+noncomputable def refutes (cnf : List Clause) (p : Steps) : Bool :=
+  test (Nat.ble p.depth 32) (index p.depth 1 (numbers p.wide p.used) fun short _ _ =>
+    readMasks p.width p.clauses [] fun back =>
+      build p.depth 0 (masks short cnf (reverse back [])) fun tree rest =>
+        @List.rec Nat (fun _ => Bool)
+          (count cnf (fun n => verify tree.get p.width (Nat.pred (Nat.shiftLeft 1 p.width)) p.hints n (reverse back [])) 0)
+          (fun _ _ _ => false) rest) false
 
 theorem readMasks_any (w : Nat) (s : List Nat) (acc : List Nat) (k : List Nat → Bool)
     (h : ∀ a, k a = false) : readMasks w s acc k = false := by
@@ -397,8 +602,8 @@ theorem readMasks_any (w : Nat) (s : List Nat) (acc : List Nat) (k : List Nat �
         rw [force_eq]; exact ih _ _
 
 /-- No valuation satisfies a refuted clause list. -/
-theorem refutes_sound {cnf : List Nat} {p : Steps} (ok : refutes cnf p = true) {v : Valuation}
-    (zero : v 32 = false) (sat : ∀ c ∈ cnf, Holds v c) : False := by
+theorem refutes_sound {cnf : List Clause} {p : Steps} (ok : refutes cnf p = true) {v : Valuation}
+    (zero : v 32 = false) (sat : ∀ c ∈ cnf, c.Holds v) : False := by
   have : refutes cnf p = false := by
     rw [refutes, test_eq]
     split
@@ -406,27 +611,31 @@ theorem refutes_sound {cnf : List Nat} {p : Steps} (ok : refutes cnf p = true) {
     · rfl
     next shallow =>
     have deep := Nat.pow_le_pow_right (n := 2) (by omega) ((ble_iff _ _).mp shallow)
+    generalize numbers p.wide p.used = xs
+    apply index_any xs p.depth 1 xs _ (fun j => by simp) (by omega) (by simp)
+    intro short _ _ right _ _
+    have zero' : behind xs v 32 = false := rfl
     apply readMasks_any
     intro back
     generalize reverse back [] = ds
-    obtain ⟨t, h, g⟩ := build_eq p.depth 0 (append cnf ds)
+    obtain ⟨t, h, g⟩ := build_eq p.depth 0 (masks short cnf ds)
     rw [h]
-    cases e : (append cnf ds).drop (2 ^ p.depth) with
+    rw [masks_eq] at g ⊢
+    cases e : (cnf.map (·.mask short) ++ ds).drop (2 ^ p.depth) with
     | cons x xs => rfl
     | nil =>
       dsimp only
       rw [count_eq, Nat.zero_add]
-      rw [append_eq] at e g
       have room := List.drop_eq_nil_iff.mp e
-      rw [List.length_append] at room
-      apply verify_sound zero _ _ _ (by omega)
+      rw [List.length_append, List.length_map] at room
+      apply verify_sound zero' _ _ _ (by omega)
       · intro j hj
         rw [g j (Nat.zero_le _) (by omega), List.getD_eq_getElem?_getD, Nat.sub_zero,
-          List.getElem?_append_left hj, List.getElem?_eq_getElem hj]
-        exact sat _ (List.getElem_mem hj)
+          List.getElem?_append_left (by simpa using hj), List.getElem?_map, List.getElem?_eq_getElem hj]
+        exact Clause.mask_holds right zero (sat _ (List.getElem_mem hj))
       · intro j hj
         rw [g _ (Nat.zero_le _) (by omega), List.getD_eq_getElem?_getD, Nat.sub_zero,
-          List.getElem?_append_right (by omega)]
+          List.getElem?_append_right (by simp)]
         simp [hj]
   rw [ok] at this; cases this
 

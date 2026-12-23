@@ -239,17 +239,17 @@ noncomputable def lookup (k f : Nat) (t : Table) : Lookup := fun i => t.find (Na
 def Fact.expr : Fact → Expr 1
   | .at _ e | .over e => e
 
-noncomputable def Fact.blast (k : Nat) (t : Table) (p : Fact) : Nat → List Nat → Result → Bool :=
-  @Fact.rec (fun _ => Nat → List Nat → Result → Bool)
+noncomputable def Fact.blast (k : Nat) (t : Table) (p : Fact) : Nat → List Clause → Result → Bool :=
+  @Fact.rec (fun _ => Nat → List Clause → Result → Bool)
     (fun f e o acc r => test (Nat.ble (Nat.succ f) k) (Blast.blast (lookup k f t) e o acc r) false)
     (fun e => Blast.blast (fun i => t.find i) e) p
 
-abbrev State := Nat → Table → Nat → List Nat → (List Nat → Bool) → Bool
+abbrev State := Nat → Table → List Nat → List Clause → (List Clause → Bool) → Bool
 
 /-- Collect the clauses of all jobs. The last clause says that some goal fails. The
 result is false if an expression reads a wire that the table lacks. -/
 noncomputable def emit (k : Nat) (js : List Job) : State :=
-  @List.rec Job (fun _ => State) (fun _ _ goals acc done => done (goals :: acc))
+  @List.rec Job (fun _ => State) (fun _ _ goals acc done => done (.any goals :: acc))
     (fun j _ ih => @Job.rec (fun _ => State)
       (fun w f i o t goals acc done => test (Nat.ble (Nat.succ f) k)
         (hold (t.store (Nat.add (Nat.mul k i) f) (w, fresh w o)) fun t =>
@@ -258,9 +258,9 @@ noncomputable def emit (k : Nat) (js : List Job) : State :=
         (Blast.blast (lookup k src t) e o acc fun r o acc =>
           hold (t.store (Nat.add (Nat.mul k i) f) (w, r)) fun t => ih o t goals acc done) false) false)
       (fun p o t goals acc done => p.blast k t o acc fun r o acc =>
-        ih o t goals (Nat.shiftLeft 1 (last r) :: acc) done)
+        ih o t goals (.one (last r) :: acc) done)
       (fun p o t goals acc done => p.blast k t o acc fun r o acc =>
-        force (Nat.lor goals (Nat.shiftLeft 1 (Nat.xor (last r) 1))) fun goals => ih o t goals acc done) j) js
+        ih o t (Nat.xor (last r) 1 :: goals) acc done) j) js
 
 /-- What a job says about the samples of the window. -/
 def Job.Truthful (k : Nat) (v : Nat → Env) : Job → Prop
@@ -307,7 +307,7 @@ theorem store_fits {k f : Nat} (h : f < k) {val : Valuation} {t : Table} {v : Na
   · exact fits j m l' found
 
 theorem fact_blast {k : Nat} {val : Valuation} (zero : val 32 = false) {t : Table} {v : Nat → Env}
-    (fits : Fits val t.get (window k v)) (p : Fact) {o : Nat} {acc : List Nat} {r : Result}
+    (fits : Fits val t.get (window k v)) (p : Fact) {o : Nat} {acc : List Clause} {r : Result}
     (h : p.blast k t o acc r = true) (big : 32 ≤ o)
     (own : ∀ i, i < size p.expr → val (o + i) = mean (p.env k v) p.expr i) :
     ∃ l acc', r l (o + size p.expr) acc' = true ∧ Is val (last l) (decide (p.Holds k v)) ∧ (Sat val acc → Sat val acc') := by
@@ -334,18 +334,14 @@ theorem fact_blast {k : Nat} {val : Valuation} (zero : val 32 = false) {t : Tabl
     have := last_rep zero r
     rw [one] at this; exact this
 
-theorem unit_holds {val : Valuation} {l : Nat} {b : Bool} (h : Is val l b) (yes : b = true) :
-    Holds val (Nat.shiftLeft 1 l) :=
-  ⟨l, h.1, by rw [shl_eq, one_shiftLeft_testBit]; simp, h.2.trans yes⟩
-
 /-- If all jobs tell the truth and some goal fails, all clauses hold. -/
 theorem emit_sound {k : Nat} {v : Nat → Env} {val : Valuation} (zero : val 32 = false) (js : List Job)
-    (o : Nat) (t : Table) (goals : Nat) (acc : List Nat) (done : List Nat → Bool)
+    (o : Nat) (t : Table) (goals : List Nat) (acc : List Clause) (done : List Clause → Bool)
     (h : emit k js o t goals acc done = true) (big : 32 ≤ o)
     (agree : ∀ x, o ≤ x → val x = assign k v js o x) (fits : Fits val t.get (window k v))
     (true_ : ∀ j ∈ js, j.Truthful k v) :
     ∃ cs, done cs = true ∧
-      ((Holds val goals ∨ ∃ p, Job.goal p ∈ js ∧ ¬ p.Holds k v) → Sat val acc → Sat val cs) := by
+      ((Clause.Holds val (.any goals) ∨ ∃ p, Job.goal p ∈ js ∧ ¬ p.Holds k v) → Sat val acc → Sat val cs) := by
   induction js generalizing o t goals acc with
   | nil =>
     refine ⟨_, h, fun fails s => ?_⟩
@@ -397,40 +393,39 @@ theorem emit_sound {k : Nat} {v : Nat → Env} {val : Valuation} (zero : val 32 
         · cases h
       · cases h
     | given p =>
-      change p.blast k t o acc (fun r o acc => emit k js o t goals (Nat.shiftLeft 1 (last r) :: acc) done) = true at h
+      change p.blast k t o acc (fun r o acc => emit k js o t goals (.one (last r) :: acc) done) = true at h
       obtain ⟨l, acc', h, i, s₁⟩ := fact_blast zero fits p h big (fun i hi => by
         rw [agree _ (by omega), assign, ite_eq_left (by omega)]; congr 1; omega)
       obtain ⟨cs, d, s⟩ := ih _ _ _ _ h (by omega)
         (fun x hx => by rw [agree x (by omega), assign, ite_eq_right (by omega)]) fits tail
-      exact ⟨cs, d, fun f a => s (later (by intro p e; cases e) f) ((s₁ a).cons (unit_holds i (decide_eq_true head)))⟩
+      exact ⟨cs, d, fun f a => s (later (by intro p e; cases e) f) ((s₁ a).cons (by
+        have yes : p.Holds k v := head
+        rw [decide_eq_true yes] at i; exact i))⟩
     | goal p =>
-      change p.blast k t o acc (fun r o acc => force _ fun goals => emit k js o t goals acc done) = true at h
+      change p.blast k t o acc (fun r o acc => emit k js o t (Nat.xor (last r) 1 :: goals) acc done) = true at h
       obtain ⟨l, acc', h, i, s₁⟩ := fact_blast zero fits p h big (fun i hi => by
         rw [agree _ (by omega), assign, ite_eq_left (by omega)]; congr 1; omega)
-      rw [force_eq] at h
       obtain ⟨cs, d, s⟩ := ih _ _ _ _ h (by omega)
         (fun x hx => by rw [agree x (by omega), assign, ite_eq_right (by omega)]) fits tail
-      have grow : ∀ {l : Nat}, 64 ≤ l → ∀ m, (goals.testBit l = true ∨ m.testBit l = true) → lit val l = true →
-          Holds val (Nat.lor goals m) := fun big m b y =>
-        ⟨_, big, by rw [lor_eq, Nat.testBit_or]; rcases b with b | b <;> simp [b], y⟩
       refine ⟨cs, d, fun f a => s ?_ (s₁ a)⟩
-      rcases f with ⟨l, b, y, z⟩ | ⟨q, m, bad⟩
-      · exact .inl (grow b _ (.inl y) z)
+      rcases f with ⟨l, m, y⟩ | ⟨q, m, bad⟩
+      · exact .inl ⟨l, List.mem_cons_of_mem _ m, y⟩
       · rcases List.mem_cons.mp m with e | e
         · cases e
-          obtain ⟨l, b, y, z⟩ := unit_holds i.flip (by simp [bad])
-          exact .inl (grow b _ (.inr y) z)
+          have i := i.flip
+          rw [decide_eq_false bad] at i
+          exact .inl ⟨_, List.mem_cons_self .., i⟩
         · exact .inr ⟨q, e, bad⟩
 
 /-- A refuted job list proves its goals from its premises. -/
 theorem emit_refuted {k : Nat} {js : List Job} {p : Steps}
-    (ok : emit k js 33 .empty 0 [] (fun cs => refutes cs p) = true)
+    (ok : emit k js 33 .empty [] [] (fun cs => refutes cs p) = true)
     {v : Nat → Env} (true_ : ∀ j ∈ js, j.Truthful k v) : ∀ q, Job.goal q ∈ js → q.Holds k v := by
   intro q hq
   apply Classical.byContradiction
   intro bad
   have zero : (fun x => if x = 32 then false else assign k v js 33 x) 32 = false := rfl
-  obtain ⟨cs, d, s⟩ := emit_sound (val := fun x => if x = 32 then false else assign k v js 33 x) zero js 33 .empty 0 [] _ ok
+  obtain ⟨cs, d, s⟩ := emit_sound (val := fun x => if x = 32 then false else assign k v js 33 x) zero js 33 .empty [] [] _ ok
     (by omega) (fun x h => ite_eq_right (by omega)) (by intro i w l h; simp at h) true_
   exact refutes_sound d zero (s (.inr ⟨q, hq, bad⟩) (by intro c h; cases h))
 
@@ -501,7 +496,7 @@ noncomputable def jobs (n : Netlist) (uses : List Use) (pre post : List Fact) : 
 
 /-- The premises imply the goals in every window of consecutive samples. -/
 noncomputable def check (n : Netlist) (p : Proof) (pre post : List Fact) : Bool :=
-  emit p.uses.length (jobs n p.uses pre post) 33 .empty 0 [] fun cs => refutes cs p.steps
+  emit p.uses.length (jobs n p.uses pre post) 33 .empty [] [] fun cs => refutes cs p.steps
 
 theorem unroll_true {n : Netlist} {lo top : Nat} (sh : Shape n lo top) (k : Nat) {v : Nat → Env}
     (s : Nat → Env) (u : Nat → Env) (shows : ∀ f, v f = view n (s f) (u f))

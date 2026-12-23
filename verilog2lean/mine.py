@@ -167,7 +167,9 @@ class Miner:
             return [Fact(eq(x, const(w, v)), f"{name} = {number(v)}")]
         if w == 1:
             return []
-        if w <= STATES + 1 and len(seen) <= 1 << w >> 1 or len(seen) <= 6 and self.n > 200 and \
+        if len(seen) == max(seen) + 1:
+            pass    # All values up to a bound.
+        elif w <= STATES + 1 and len(seen) <= 1 << w >> 1 or len(seen) <= 6 and self.n > 200 and \
                 all(v in self.sim.constants.get(w, ()) or v == 0 or v & (v-1) == 0 for v in seen):
             terms = [eq(x, const(w, v)) for v in sorted(seen)]
             t = terms[0]

@@ -170,7 +170,7 @@ class Prover:
 
     def ask(self, clauses, variables, units, goal, seconds=20):
         self.calls += 1
-        return solve(clauses + [(u,) for u in units] + [tuple(goal)], variables, seconds)[0]
+        return solve(clauses + [(u,) for u in units] + [tuple(goal)], seconds, variables=variables)[0]
 
     @staticmethod
     def true(model, l):
@@ -344,7 +344,7 @@ class Result:
     """Facts that the solver confirmed, with the way the circuit begins."""
     def __init__(self, prover, start, initial, invariant, relations):
         self.prover, self.start, self.initial = prover, start, initial
-        self.invariant, self.relations = invariant, relations
+        self.invariant, self.relations, self.groups = invariant, relations, []
 
     @property
     def first(self):
@@ -384,25 +384,48 @@ def discover(circuit, starts, seconds=60, seed=1):
     return best[1] if best and best[0] else None
 
 
+HINTS = 60000       # Longest proof that the kernel should replay in one theorem.
+GROUP = 48          # Facts about one or two samples in one theorem.
+
+
+def certify(p, k, given, goals, seconds):
+    """A proof that the given facts imply the goals, as (uses, Lean text, clauses, hints)."""
+    parts = p.cone([(f[1] if f[0] == "at" else None, f[-1]) for f in given + goals], k)
+    clauses, _ = emit(k, p.jobs(parts) + [("given", f) for f in given] + [("goal", f) for f in goals])
+    _, steps = solve(clauses, seconds, proof=True)
+    return parts, lean_steps(steps, clauses), len(clauses), sum(len(h) for _, h in steps)
+
+
 def finish(result, seconds=60):
-    """Refutations for the start, the step and the relations, as (uses, Lean text, clauses, hints)."""
-    p, k0 = result.prover, result.first+1
+    """Proofs of the start, the step and the groups of relations. Facts whose proof
+    would be too long for the kernel are dropped from the result."""
+    p, k0, deadline = result.prover, result.first+1, time.monotonic() + seconds
     always = [("at", f, t) for f in range(2) for t in p.assumed]
     begin = [("at", 0, t) for t in p.beginning(result.start, result.initial)]
-    fact = lambda f, k: ("over", f.term) if f.step else ("at", k, f.term)
-    out = {}
-    if result.invariant:
-        out["base"] = (k0, begin + always[:k0*len(p.assumed)], [fact(f, k0-1) for f in result.invariant])
-        out["step"] = (2, always + [fact(f, 0) for f in result.invariant], [fact(f, 1) for f in result.invariant])
-    if result.relations:
-        both = [("at", k, t) for k in (0, 1) for t in [*p.assumed, *(f.term for f in result.invariant)]]
-        out["relations"] = (2, both, [fact(f, 0) for f in result.relations])
     done = {}
-    for name, (k, given, goals) in out.items():
-        parts = p.cone([(f[1] if f[0] == "at" else None, f[-1]) for f in given + goals], k)
-        clauses, variables = emit(k, p.jobs(parts) + [("given", f) for f in given] + [("goal", f) for f in goals])
-        _, steps = solve(clauses, variables, seconds, proof=True)
-        done[name] = (parts, lean_steps(steps, variables, clauses), len(clauses), sum(len(h) for _, h in steps))
+    if result.invariant:
+        at = lambda k: [("at", k, f.term) for f in result.invariant]
+        done["base"] = certify(p, k0, begin + always[:k0*len(p.assumed)], at(k0-1), seconds)
+        done["step"] = certify(p, 2, always + at(0), at(1), seconds)
+        if max(done["base"][3], done["step"][3]) > 4*HINTS:
+            raise Unsupported("the proof of the invariant is too long")
+    both = [("at", k, t) for k in (0, 1) for t in [*p.assumed, *(f.term for f in result.invariant)]]
+    groups = [result.relations[k:k+GROUP] for k in range(0, len(result.relations), GROUP)]
+    result.groups = []
+    while groups:
+        group = groups.pop(0)
+        goals = [("over", f.term) if f.step else ("at", 0, f.term) for f in group]
+        try:
+            proof = certify(p, 2, both, goals, max(1, min(20, deadline-time.monotonic())))
+        except Limit:
+            proof = None
+        if proof is None or proof[3] > HINTS:
+            if len(group) > 1 and time.monotonic() < deadline:
+                groups[:0] = [group[:len(group)//2], group[len(group)//2:]]
+            continue
+        done[f"links_{len(result.groups)}"] = proof
+        result.groups.append(group)
+    result.relations = [f for g in result.groups for f in g]
     return done
 
 
@@ -573,18 +596,21 @@ def lean(result, done, name="behaviour"):
                     f"  Claim.fact {k} rfl {name}_shape {name}_base {name}_step s u h t late"]
             names.append(f"{name}_{k}")
             rows.append(dict(claim=names[-1], fact=f.text, premise=premise, kind="invariant"))
-    if result.relations:
-        facts = [f"(.over {term(f.term)})" if f.step else f"(.at 0 {term(f.term)})" for f in result.relations]
-        out += [f"def {name}_links : List Fact :=\n  {listed(facts)}",
-                f"theorem {name}_gives : {name}.gives design {name}_relations_proof {name}_links = true := by decide +kernel"]
-        names.append(f"{name}_gives")
-        for k, (f, text) in enumerate(zip(result.relations, facts)):
-            out += [comment(f.text), f"theorem {name}_link_{k} {context}{late} :",
+    count = 0
+    for n, group in enumerate(result.groups):
+        facts = [f"(.over {term(f.term)})" if f.step else f"(.at 0 {term(f.term)})" for f in group]
+        links = f"{name}_links_{n}"
+        out += [f"def {links} : List Fact :=\n  {listed(facts)}",
+                f"theorem {links}_given : {name}.gives design {links}_proof {links} = true := by decide +kernel"]
+        names.append(f"{links}_given")
+        for k, (f, text) in enumerate(zip(group, facts)):
+            out += [comment(f.text), f"theorem {name}_fact_{count} {context}{late} :",
                     f"    ({text} : Fact).Holds 2 (from_ design s u t) :="]
             if result.invariant:
-                out.append(f"  Claim.link {k} rfl {name}_shape {name}_base {name}_step {name}_gives s u h t late")
+                out.append(f"  Claim.link {k} rfl {name}_shape {name}_base {name}_step {links}_given s u h t late")
             else:
-                out.append(f"  Claim.free {k} rfl {name}_shape rfl {name}_gives s u h t")
-            names.append(f"{name}_link_{k}")
+                out.append(f"  Claim.free {k} rfl {name}_shape rfl {links}_given s u h t")
+            names.append(f"{name}_fact_{count}")
             rows.append(dict(claim=names[-1], fact=f.text, premise=premise, kind="step" if f.step else "sample"))
+            count += 1
     return "\n".join(out + [f"#print axioms {n}" for n in names]) + "\n", names, rows

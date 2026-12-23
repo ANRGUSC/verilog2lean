@@ -402,12 +402,14 @@ class Findings:
     def __init__(self, circuit, seconds=90, exact=GROUPS):
         started = time.monotonic()
         self.c, self.explorer, self.behaviour, self.proofs = circuit, Explorer(circuit), None, {}
+        self.trouble = None
         try:
             self.behaviour = discover(circuit, self.explorer.starts, seconds*.6)
             if self.behaviour:
                 self.proofs = finish(self.behaviour, seconds*.3)
-        except (Limit, Unsupported, RecursionError, MemoryError):
-            self.behaviour = None
+        except (Limit, Unsupported, RecursionError, MemoryError) as e:
+            # The exact method below still works without the solver.
+            self.behaviour, self.trouble = None, f"{type(e).__name__}: {e}"[:300]
         left = max(5, seconds - (time.monotonic()-started))
         self.reset = self.explorer.resets_all()
         self.exact = [r for r in self.explorer.discover(exact, left*.6) if not self.known(r)]
@@ -496,6 +498,7 @@ def check(model, dest, timeout=300):
     names, extra = audit_names(p.stdout)
     ok = p.returncode == 0 and sorted(names) == sorted(expected) and not extra
     result.update(status="checked" if ok else "unresolved", claims=rows, unproved_assertions=found.open,
+                  search_trouble=found.trouble,
                   unexpected_axioms=extra, model_sha256=meta["lean_sha256"], proof_sha256=digest(text.encode()),
                   search_seconds=round(searched, 3), lean_seconds=round(time.monotonic()-started-searched, 3),
                   peak_child_rss_kib=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)

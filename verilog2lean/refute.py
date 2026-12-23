@@ -50,10 +50,15 @@ class Limit(Exception):
     """The solver gave no answer in time."""
 
 
-def solve(clauses, variables, seconds=20, proof=False):
+def solve(clauses, seconds=20, proof=False, variables=None):
     """A model as a list of truth values, or None (with proof steps) if there is none."""
     global _solver
     _solver = _solver or solver()
+    for k, c in enumerate(clauses):
+        if all(l == 64 for l in c):
+            return None, [([], [k])] if proof else None
+    if variables is None:
+        variables = max((l >> 1 for c in clauses for l in c), default=SPARE)
     with tempfile.TemporaryDirectory() as tmp:
         cnf, lrat = Path(tmp)/"p.cnf", Path(tmp)/"p.lrat"
         cnf.write_text(dimacs(clauses, variables))
@@ -91,7 +96,6 @@ def trim(path, count):
                 last = int(x[0])
                 break
     if last is None:
-        # The empty clause can be part of the input.
         raise Unsupported("the solver's proof has no empty clause")
     need, todo = set(), [last]
     while todo:
@@ -134,12 +138,26 @@ def replay(steps, clauses):
     return out
 
 
-def lean_steps(steps, variables, cnf, chunk=4000):
-    """A Verilog2Lean.Refute.Steps term. Fields of about `chunk` bits share a numeral."""
-    total, hints = len(cnf) + len(steps), replay(steps, cnf)
+def lean_steps(steps, cnf, chunk=4000):
+    """A Verilog2Lean.Refute.Steps term. Fields of about `chunk` bits share a numeral.
+
+    The proof gets its own short numbers for the variables that it touches."""
+    base, used = len(cnf), set()
+    for clause, hints in steps:
+        for l in clause:
+            used.add(l >> 1)
+        for h in hints:
+            if h < base:
+                used.update(l >> 1 for l in cnf[h])
+    used = sorted(used - {SPARE}) or [SPARE+1]    # The index in Lean needs one entry.
+    place = {x: k+SPARE+1 for k, x in enumerate(used)}
+    short = lambda l: l if l <= 65 else 2*place[l >> 1] + (l & 1) if l >> 1 in place else 65
+    hints = replay([([short(l) for l in c], h) for c, h in steps], [[short(l) for l in c] for c in cnf])
+    total = base + len(steps)
     longest = max((max(len(c), len(h)) for c, h in steps), default=0)
-    width = max(2*variables+2, total+1, longest+2).bit_length()
-    def rows(parts):
+    width = max(2*(len(used)+SPARE)+2, total+1, longest+2).bit_length()
+    wide = max(used, default=1).bit_length()
+    def rows(parts, width):
         out, now = [], []
         for part in parts:
             now += part
@@ -149,6 +167,7 @@ def lean_steps(steps, variables, cnf, chunk=4000):
         if now:
             out.append(stream(now, width))
         return "[" + ",\n    ".join(out) + "]"
-    left = rows([len(c)+1, *c] for c, _ in steps)
-    right = rows([n, *fields] for n, fields in hints)
-    return f"⟨{width}, {total.bit_length()},\n   {left},\n   {right}⟩"
+    names = rows([[x] for x in used], wide)
+    left = rows(([len(c)+1, *map(short, c)] for c, _ in steps), width)
+    right = rows(([n, *fields] for n, fields in hints), width)
+    return f"⟨{width}, {wide}, {max(total, len(used)+1).bit_length()},\n   {names},\n   {left},\n   {right}⟩"
