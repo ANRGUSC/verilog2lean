@@ -4,6 +4,8 @@ Translate synthesizable Verilog and SystemVerilog into executable Lean 4 models 
 
 [Read the interactive guide · Where did the carry go?](https://anrgusc.github.io/verilog2lean/) — compare lint, SMT model checking and Lean proofs on a two-bit adder.
 
+[Read the PicoRV32 interface-contract case study](https://anrgusc.github.io/verilog2lean/case-studies/picorv32/) — how bounded model checking, RTL simulation, and Lean model evaluation complemented one another.
+
 ## Flagship demo · PicoRV32 runs a compiled C function
 
 For **every pair of 32-bit inputs**, Lean checks that the synthesized PicoRV32 execution circuit completes and stores the unsigned maximum within 48 sampled states. The proof connects all 32 bits of the first store to [RV2Lean](https://github.com/ANRGUSC/rv2lean)'s interpreter for the linked program.
