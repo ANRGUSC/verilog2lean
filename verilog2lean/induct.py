@@ -536,7 +536,7 @@ class Result:
     """Facts that the solver confirmed, with the way the circuit begins."""
     def __init__(self, prover, start, initial, invariant, relations):
         self.prover, self.start, self.initial = prover, start, initial
-        self.invariant, self.relations, self.groups = invariant, relations, []
+        self.invariant, self.relations, self.groups, self.parts = invariant, relations, [], []
         self.shallow = None # A smaller invariant for ordinary induction, if this one needs more.
         self.depth = 1      # Cycles in a row that the induction assumes.
         self.witness = 0    # Length of a random run that meets the start and all assumptions.
@@ -622,7 +622,9 @@ def discover(circuit, starts, seconds=60, seed=1):
     return best[1] if best and best[0] else None
 
 
-WORK = 90000        # Longest proof that the kernel should replay in one theorem.
+WORK = 90000        # Longest proof about samples that the kernel should replay in one theorem.
+PART = 240000       # The same for a part of the induction step.
+ALL = 1500000       # For all parts of the step together.
 GROUP = 48          # Facts about one or two samples in one theorem.
 
 
@@ -658,22 +660,56 @@ def essential(result, seconds):
     return None if todo else [facts[n] for n in sorted(keep)]
 
 
+class TooLong(Unsupported):
+    """A proof that the kernel should not replay. Names the facts that cause it, if known."""
+    def __init__(self, facts=()):
+        super().__init__("the proof of the invariant is too long")
+        self.facts = facts
+
+
 def finish_invariant(result, seconds):
-    p, first, depth = result.prover, result.first, result.depth
+    """Proofs of the start and of the step, the latter in parts of the invariant."""
+    p, first, depth, deadline = result.prover, result.first, result.depth, time.monotonic() + seconds
     always = lambda k: [("at", f, t) for f in range(k) for t in p.assumed]
-    begin = [("at", 0, t) for t in p.beginning(result.start, result.initial, result.invariant, result.depth)]
-    at = lambda frames: [("at", k, f.term) for k in frames for f in result.invariant]
-    base = certify(p, first+depth, begin + always(first+depth), at(range(first, first+depth)), seconds)
-    step = certify(p, depth+1, always(depth+1) + at(range(depth)), at([depth]), seconds)
-    if max(base[3], step[3]) > 4*WORK:
-        raise Unsupported("the proof of the invariant is too long")
-    return dict(base=base, step=step)
+    begin = [("at", 0, t) for t in p.beginning(result.start, result.initial, result.invariant, depth)]
+    def step(group):
+        given = always(depth+1) + [("at", k, f.term) for k in range(depth) for f in facts]
+        return certify(p, depth+1, given, [("at", depth, f.term) for f in group], max(1, deadline-time.monotonic()))
+    facts, parts, hard, total = result.invariant, [], [], 0
+    todo = [facts]
+    while todo:
+        group = todo.pop(0)
+        proof = step(group)
+        if proof[3] <= PART:
+            parts.append((group, proof))
+            total += proof[3]
+        elif len(group) > 1:
+            todo[:0] = [group[:len(group)//2], group[len(group)//2:]]
+        else:
+            hard += group
+        if total > ALL:
+            heavy = sorted(parts, key=lambda x: -x[1][3]/len(x[0]))[:max(1, len(parts)//4)]
+            hard += [f for g, _ in heavy for f in g]
+            break
+    if hard:
+        raise TooLong(hard)
+    # The invariant takes the order of its parts, and the proofs name their premises in that order.
+    facts = [f for group, _ in parts for f in group]
+    if len(parts) > 1:
+        parts = [(group, step(group)) for group, _ in parts]
+    at = [("at", k, f.term) for k in range(first, first+depth) for f in facts]
+    base = certify(p, first+depth, begin + always(first+depth), at, seconds)
+    if base[3] > 4*WORK:
+        raise TooLong()
+    result.invariant, result.parts = facts, [group for group, _ in parts]
+    return dict(base=base, **{f"step_{n}": proof for n, (_, proof) in enumerate(parts)})
 
 
 def finish(result, seconds=60):
     """Proofs of the start, the step and the groups of relations. Facts whose proof
     would be too long for the kernel are dropped from the result."""
     p, deadline, done, before = result.prover, time.monotonic() + seconds, {}, len(result.invariant)
+    hard = set()
     def smaller():
         """Ever smaller invariants for the case that the proof is too long."""
         yield result.invariant, result.depth
@@ -681,10 +717,12 @@ def finish(result, seconds=60):
         if result.shallow:
             yield result.shallow, 1
             yield attempt(essential, result, seconds), 1
-        rest = p.light(result.invariant)
-        while rest:
-            yield attempt(p.reachable, rest, time.monotonic()+seconds/3, random.Random(1)), 1
-            rest = rest[:len(rest)//2]
+        rest = result.invariant
+        for _ in range(8):
+            # Leave out the facts with the longest proofs, and all that depends on them.
+            rest = [f for f in rest if id(f) not in hard]
+            rest = attempt(p.reachable, rest, time.monotonic()+seconds/4, random.Random(1)) or p.light(rest)[:-1]
+            yield rest, 1
     if result.invariant:
         for facts, depth in smaller():
             if not facts:
@@ -693,8 +731,8 @@ def finish(result, seconds=60):
             try:
                 done = finish_invariant(result, seconds)
                 break
-            except (Limit, Unsupported):
-                pass
+            except (Limit, Unsupported) as e:
+                hard.update(id(f) for f in getattr(e, "facts", ()))
         else:
             raise Unsupported("no proof of the invariant is short enough")
     if len(result.invariant) != before:
@@ -896,9 +934,12 @@ def lean(result, done, name="behaviour"):
         premise += (f", and the assumptions in the source hold at every sample"
                     f" (a random run of {result.witness} samples meets them)")
     begin = p.beginning(result.start, result.initial, result.invariant, result.depth) if result.invariant else []
-    out = [f"def {name} : Claim where", f"  always := {listed(map(term, p.assumed))}",
+    parts = " ++ ".join(f"{name}_part_{n}" for n in range(len(result.parts))) if result.invariant else "[]"
+    out = [f"def {name}_part_{n} : List (Expr 1) := {listed([term(f.term) for f in group])}"
+           for n, group in enumerate(result.parts if result.invariant else [])]
+    out += [f"def {name} : Claim where", f"  always := {listed(map(term, p.assumed))}",
            f"  start := {listed(map(term, begin))}", f"  first := {result.first if result.invariant else 0}",
-           f"  invariant := {listed([term(f.term) for f in result.invariant])}",
+           f"  invariant := {parts}",
            f"theorem {name}_shape : shaped design {lo} {top} = true := by decide +kernel"]
     names, rows = [f"{name}_shape"], []
     for part, (parts, steps, _, _) in done.items():
@@ -907,8 +948,13 @@ def lean(result, done, name="behaviour"):
     late = f" (late : {name}.first ≤ t)" if result.invariant else ""
     if result.invariant:
         out += [f"theorem {name}_base : {name}.base design {result.depth} {name}_base_proof = true := by decide +kernel",
-                f"theorem {name}_step : {name}.step design {result.depth} {name}_step_proof = true := by decide +kernel"]
-        names += [f"{name}_base", f"{name}_step"]
+                *(f"theorem {name}_step_{n} : {name}.step design {result.depth} {name}_step_{n}_proof {name}_part_{n} = true := by decide +kernel"
+                  for n in range(len(result.parts)))]
+        kept = f"Claim.kept {name}_shape {name}_step_0"
+        for n in range(1, len(result.parts)):
+            kept = f"({kept}).append (Claim.kept {name}_shape {name}_step_{n})"
+        out.append(f"theorem {name}_step : {name}.Kept design {result.depth} {name}.invariant := {kept}")
+        names += [f"{name}_base", *(f"{name}_step_{n}" for n in range(len(result.parts))), f"{name}_step"]
         for k, f in enumerate(result.invariant):
             out += [comment(f.text), f"theorem {name}_{k} {context}{late} :",
                     f"    ({term(f.term)} : Expr 1).eval (trace design s u t) = 1 :=",

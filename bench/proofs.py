@@ -44,6 +44,7 @@ from verilog2lean.sweep import settled  # noqa: E402
 FAULTS = 12
 LIMIT = 600         # Seconds for one design with all its faults.
 MEMORY = 3500 << 10  # KiB for one design with its tools.
+LARGE = 6000 << 10  # The same for assertion suites, which need longer proofs.
 SWAP = {"$eq": "$ne", "$ne": "$eq", "$add": "$sub", "$sub": "$add", "$and": "$or", "$or": "$and",
         "$lt": "$le", "$le": "$lt", "$gt": "$ge", "$ge": "$gt", "$logic_and": "$logic_or", "$logic_or": "$logic_and"}
 
@@ -103,10 +104,11 @@ def supervise(jobs, workers):
             p = Process(target=work, args=(theirs, job))
             p.start()
             theirs.close()
-            running.append((p, ours, job[0], time.time()))
+            running.append((p, ours, job, time.time()))
         time.sleep(.2)
         for entry in list(running):
-            p, pipe, d, since = entry
+            p, pipe, job, since = entry
+            d = job[0]
             row = None
             try:
                 if pipe.poll():
@@ -114,9 +116,9 @@ def supervise(jobs, workers):
             except EOFError:
                 row = dict(id=d["id"], file=d["file"], grade="crashed")
             members = tree(p.pid)
-            if row is None and time.time()-since > LIMIT:
+            if row is None and time.time()-since > (LIMIT if job[1] else 2*LIMIT):
                 row = dict(id=d["id"], file=d["file"], grade="time limit")
-            if row is None and sum(members.values()) > MEMORY:
+            if row is None and sum(members.values()) > (MEMORY if job[1] else LARGE):
                 row = dict(id=d["id"], file=d["file"], grade="memory limit")
             if row is not None:
                 for pid in members:
@@ -169,7 +171,7 @@ def measure(job):
         env = dict(os.environ, LEAN_PATH=str(ROOT/".lake/build/lib/lean"), LEAN_NUM_THREADS="1")
         try:
             p = subprocess.run(["lean", "-DwarningAsError=true", "-s", "64000", str(path)], env=env,
-                               capture_output=True, text=True, timeout=200)
+                               capture_output=True, text=True, timeout=200 if mutate else 420)
         except subprocess.TimeoutExpired:
             return dict(row, grade="Lean timeout")
     names, extra = audit_names(p.stdout)

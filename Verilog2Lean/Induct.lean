@@ -584,17 +584,41 @@ noncomputable def Claim.base (c : Claim) (n : Netlist) (d : Nat) (p : Proof) : B
   check n p (spread [0] c.start ++ spread (List.range (c.first + d)) c.always)
     (spread ((List.range d).map (c.first + ·)) c.invariant)
 
-/-- If it holds in d successive cycles, it holds in the next. -/
-noncomputable def Claim.step (c : Claim) (n : Netlist) (d : Nat) (p : Proof) : Bool :=
+/-- If the invariant holds in d successive cycles, the listed conditions hold in the next. -/
+noncomputable def Claim.step (c : Claim) (n : Netlist) (d : Nat) (p : Proof) (post : List (Expr 1)) : Bool :=
   p.uses.length == d + 1 &&
-  check n p (spread (List.range (d+1)) c.always ++ spread (List.range d) c.invariant)
-    (spread [d] c.invariant)
+  check n p (spread (List.range (d+1)) c.always ++ spread (List.range d) c.invariant) (spread [d] post)
 
-theorem Claim.holds {c : Claim} {n : Netlist} {lo top d : Nat} {p q : Proof}
-    (sh : shaped n lo top = true) (base : c.base n d p = true) (step : c.step n d q = true)
+/-- The meaning of a checked step, for every execution and time. -/
+def Claim.Kept (c : Claim) (n : Netlist) (d : Nat) (post : List (Expr 1)) : Prop :=
+  ∀ (s : Env) (u : Nat → Env) (t : Nat), (∀ f, ∀ e ∈ c.always, e.eval (trace n s u f) = 1) →
+    (∀ f, f < d → ∀ e ∈ c.invariant, e.eval (trace n s u (t+f)) = 1) →
+    ∀ e ∈ post, e.eval (trace n s u (t+d)) = 1
+
+theorem Claim.kept {c : Claim} {n : Netlist} {lo top d : Nat} {p : Proof} {post : List (Expr 1)}
+    (sh : shaped n lo top = true) (step : c.step n d p post = true) : c.Kept n d post := by
+  intro s u t assumed before e he
+  simp only [Claim.step, Bool.and_eq_true] at step
+  have r := check_sound sh step.2 s u t (by
+    intro q hq
+    rcases List.mem_append.mp hq with m | m
+    · exact spread_holds.mpr (fun f _ e he => assumed _ e he) q m
+    · exact spread_holds.mpr (fun f hf e he => before f (List.mem_range.mp hf) e he) q m)
+  exact spread_holds.mp r d (List.mem_singleton.mpr rfl) e he
+
+/-- Steps for parts of the invariant give the step for all of it. -/
+theorem Claim.Kept.append {c : Claim} {n : Netlist} {d : Nat} {a b : List (Expr 1)} (ha : c.Kept n d a)
+    (hb : c.Kept n d b) : c.Kept n d (a ++ b) := by
+  intro s u t x y e he
+  rcases List.mem_append.mp he with m | m
+  · exact ha s u t x y e m
+  · exact hb s u t x y e m
+
+theorem Claim.holds {c : Claim} {n : Netlist} {lo top d : Nat} {p : Proof}
+    (sh : shaped n lo top = true) (base : c.base n d p = true) (step : c.Kept n d c.invariant)
     (s : Env) (u : Nat → Env) (h : c.Assumed n s u) (t : Nat) (late : c.first ≤ t) :
     ∀ e ∈ c.invariant, e.eval (trace n s u t) = 1 := by
-  simp only [Claim.base, Claim.step, Bool.and_eq_true] at base step
+  simp only [Claim.base, Bool.and_eq_true] at base
   have early : ∀ j, j < d → ∀ e ∈ c.invariant, e.eval (trace n s u (c.first + j)) = 1 := by
     intro j hj
     have r := check_sound sh base.2 s u 0 (by
@@ -615,20 +639,12 @@ theorem Claim.holds {c : Claim} {n : Netlist} {lo top d : Nat} {p q : Proof}
     | ind j ih =>
       by_cases small : j < d
       · exact early j small
-      · have r := check_sound sh step.2 s u (c.first + (j - d)) (by
-          intro q hq
-          rcases List.mem_append.mp hq with m | m
-          · refine spread_holds.mpr ?_ q m
-            intro f _ e he; exact h.2 _ e he
-          · refine spread_holds.mpr ?_ q m
-            intro f hf e he
-            have := ih (j - d + f) (by have := List.mem_range.mp hf; omega) e he
-            rwa [from_, Nat.add_assoc])
-        have r := spread_holds.mp r d (List.mem_singleton.mpr rfl)
-        intro e he
-        have := r e he
+      · intro e he
+        have := step s u (c.first + (j - d)) h.2 (fun f hf e he => by
+          have := ih (j - d + f) (by omega) e he
+          rwa [← Nat.add_assoc] at this) e he
         have eq : c.first + (j - d) + d = c.first + j := by omega
-        rwa [from_, eq] at this
+        rwa [eq] at this
   have := all (t - c.first)
   have eq : c.first + (t - c.first) = t := by omega
   rwa [eq] at this
@@ -637,8 +653,8 @@ theorem Claim.holds {c : Claim} {n : Netlist} {lo top d : Nat} {p q : Proof}
 noncomputable def Claim.gives (c : Claim) (n : Netlist) (p : Proof) (post : List Fact) : Bool :=
   check n p (spread (List.range p.uses.length) (c.always ++ c.invariant)) post
 
-theorem Claim.follows {c : Claim} {n : Netlist} {lo top d : Nat} {p q r : Proof} {post : List Fact}
-    (sh : shaped n lo top = true) (base : c.base n d p = true) (step : c.step n d q = true)
+theorem Claim.follows {c : Claim} {n : Netlist} {lo top d : Nat} {p r : Proof} {post : List Fact}
+    (sh : shaped n lo top = true) (base : c.base n d p = true) (step : c.Kept n d c.invariant)
     (gives : c.gives n r post = true) (s : Env) (u : Nat → Env) (h : c.Assumed n s u) (t : Nat)
     (late : c.first ≤ t) : ∀ f ∈ post, f.Holds r.uses.length (from_ n s u t) := by
   refine check_sound sh gives s u t (spread_holds.mpr ?_)
@@ -648,16 +664,16 @@ theorem Claim.follows {c : Claim} {n : Netlist} {lo top d : Nat} {p q r : Proof}
   · exact Claim.holds sh base step s u h (t+f) (by omega) e m
 
 /-- One listed condition at every cycle from the first on. -/
-theorem Claim.fact {c : Claim} {n : Netlist} {lo top d : Nat} {p q : Proof} (k : Nat) {e : Expr 1}
+theorem Claim.fact {c : Claim} {n : Netlist} {lo top d : Nat} {p : Proof} (k : Nat) {e : Expr 1}
     (at_ : c.invariant[k]? = some e) (sh : shaped n lo top = true) (base : c.base n d p = true)
-    (step : c.step n d q = true) (s : Env) (u : Nat → Env) (h : c.Assumed n s u) (t : Nat)
+    (step : c.Kept n d c.invariant) (s : Env) (u : Nat → Env) (h : c.Assumed n s u) (t : Nat)
     (late : c.first ≤ t) : e.eval (trace n s u t) = 1 :=
   Claim.holds sh base step s u h t late e (List.mem_of_getElem? at_)
 
 /-- One listed fact about every window from the first cycle on. -/
-theorem Claim.link {c : Claim} {n : Netlist} {lo top d : Nat} {p q r : Proof} {post : List Fact} (k : Nat)
+theorem Claim.link {c : Claim} {n : Netlist} {lo top d : Nat} {p r : Proof} {post : List Fact} (k : Nat)
     {f : Fact} (at_ : post[k]? = some f) (sh : shaped n lo top = true) (base : c.base n d p = true)
-    (step : c.step n d q = true) (gives : c.gives n r post = true) (s : Env) (u : Nat → Env)
+    (step : c.Kept n d c.invariant) (gives : c.gives n r post = true) (s : Env) (u : Nat → Env)
     (h : c.Assumed n s u) (t : Nat) (late : c.first ≤ t) : f.Holds r.uses.length (from_ n s u t) :=
   Claim.follows sh base step gives s u h t late f (List.mem_of_getElem? at_)
 
