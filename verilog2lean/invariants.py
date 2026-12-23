@@ -418,10 +418,14 @@ class Findings:
         self.reset, self.reset_text = self.explorer.resets_all(), None
         if self.reset:
             prover = self.behaviour.prover if self.behaviour else Prover(circuit)
+            small = dict(self.reset, values=prover.settling(self.reset))
             try:
-                self.reset_text = lean_reset(prover, self.reset, self.explorer.reset_said(self.reset))
+                if small["values"]:
+                    self.reset, self.reset_text = small, lean_reset(prover, small, self.explorer.reset_said(small))
             except (Limit, Unsupported, RecursionError, MemoryError):
                 pass
+        if max((r["width"] for r in circuit.info["registers"]), default=0) > 1 << 14:
+            exact = 0       # The exact method carries whole memories along.
         self.exact = [r for r in self.explorer.discover(exact, left*.6) if not self.known(r)]
         asserted = {f.text for f in self.behaviour.invariant} if self.behaviour else set()
         self.goals, self.open = self.explorer.goals(left*.4, asserted)

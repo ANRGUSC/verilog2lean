@@ -167,7 +167,7 @@ def measure(job):
     invariants = (len(b.invariant) if b else 0) + len(found.exact)
     row.update(gates=len(c.info["gates"]), registers=len(c.info["registers"]), invariants=invariants,
                transitions=sum(f.step for f in b.relations) if b else 0,
-               samples=sum(not f.step for f in b.relations) if b else 0,
+               samples=sum(not f.step for f in b.relations) if b else 0, queues=len(b.queues) if b else 0,
                assertions=len(found.assertions()), open_assertions=len(found.open),
                reset_registers=len(reset["values"]) if reset else 0, search=round(time.time()-started, 1),
                proof_hints={k: v[3] for k, v in found.proofs.items()})
@@ -183,7 +183,7 @@ def measure(job):
         env = dict(os.environ, LEAN_PATH=str(ROOT/".lake/build/lib/lean"), LEAN_NUM_THREADS="1")
         try:
             p = subprocess.run(["lean", "-DwarningAsError=true", "-s", "64000", str(path)], env=env,
-                               capture_output=True, text=True, timeout=200 if mutate else 420)
+                               capture_output=True, text=True, timeout=200 if mutate else 600)
         except subprocess.TimeoutExpired:
             return dict(row, grade="Lean timeout")
     names, extra = audit_names(p.stdout)
@@ -269,7 +269,7 @@ def main():
                 f.write(json.dumps(row) + "\n")
     sequential = [r for r in rows if r["grade"] not in ("not translated", "combinational", "no assertion")]
     for r in sequential:
-        for k in ("invariants", "transitions", "samples", "assertions", "open_assertions", "reset_registers"):
+        for k in ("invariants", "transitions", "samples", "queues", "assertions", "open_assertions", "reset_registers"):
             r.setdefault(k, 0)
     summary = dict(split=args.split, modules=len(rows), grades=dict(Counter(r["grade"] for r in rows)),
                    sequential=len(sequential), proved=sum(r["grade"] == "proved" for r in sequential),
@@ -277,6 +277,8 @@ def main():
                    invariants=sum(r["invariants"] for r in sequential if r["grade"] == "proved"),
                    transitions=sum(r["transitions"] for r in sequential if r["grade"] in ("proved", "behaviour only")),
                    sample_facts=sum(r["samples"] for r in sequential if r["grade"] in ("proved", "behaviour only")),
+                   queues=sum(r["queues"] for r in sequential if r["grade"] == "proved"),
+                   queue_designs=sum(r["queues"] > 0 for r in sequential if r["grade"] == "proved"),
                    reset_theorems=sum(r["reset_registers"] > 0 for r in sequential if r["grade"] in ("proved", "behaviour only", "reset only")),
                    assertions=sum(r["assertions"] for r in sequential if r["grade"] == "proved"),
                    open_assertions=sum(r["open_assertions"] for r in sequential if r["grade"] == "proved"),

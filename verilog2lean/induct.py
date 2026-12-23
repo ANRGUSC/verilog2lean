@@ -478,6 +478,14 @@ class Prover:
         parts = self.cone([(k, t) for k in range(depth) for t in [*(f.term for f in facts), *self.assumed]], depth)
         return [eq(wire(w, i), const(w, initial[i])) for i, w in parts[0]["free"] if i in initial]
 
+    def settling(self, reset):
+        """The values that a reset gives, without registers whose logic is too large for a proof."""
+        begin, values = reset_facts(self, reset)
+        keep = [(i, t) for i, t in zip(reset["values"], values) if self.cone([(0, t) for t in begin] + [(1, t)], 2, 2*WEIGHT) is not None]
+        while keep and self.cone([(0, t) for t in begin] + [(1, t) for _, t in keep], 2, 2*TOTAL) is None:
+            keep = keep[:len(keep)*2//3]
+        return {i: reset["values"][i] for i, _ in keep}
+
     def affordable(self, facts, step=False):
         """Drop guesses that depend on too much logic, and stop at the total.
         Assertions of the source come first and may cost more."""
