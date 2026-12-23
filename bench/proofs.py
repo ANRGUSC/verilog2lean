@@ -20,6 +20,7 @@ from multiprocessing import Pipe, Process
 import os
 from pathlib import Path
 import random
+import re
 import signal
 import subprocess
 import sys
@@ -128,13 +129,23 @@ def supervise(jobs, workers):
                 yield row
 
 
+def suite(d):
+    """Whether the module has a section with its authors' own assertions."""
+    text = Path(d["file"]).read_text(errors="ignore")
+    return re.search(r"`ifdef\s+FORMAL\b", text) is not None
+
+
 def measure(job):
     d, mutate = job
     started, row = time.time(), dict(id=d["id"], file=d["file"])
+    # By a common convention the module name selects assumptions on its inputs.
+    defines = [] if mutate else ["FORMAL", d["top"].upper()]
     try:
-        c, meta = automatic(d["files"], d["top"], {}, [], options=Options(incdirs=tuple(d["incdirs"])), timeout=TIMEOUT)
+        c, meta = automatic(d["files"], d["top"], {}, defines, options=Options(incdirs=tuple(d["incdirs"])), timeout=TIMEOUT)
     except (Unsupported, subprocess.TimeoutExpired, ValueError, KeyError, RecursionError):
         return dict(row, grade="not translated")
+    if not mutate and not any(x["flavor"] == "assert" for x in c.info["checks"]):
+        return dict(row, grade="no assertion")
     if not c.info["registers"]:
         return dict(row, grade="combinational")
     found = Findings(c, seconds=60, exact=12)
@@ -225,6 +236,8 @@ def main():
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--split", choices=["development", "heldout", "heldout-2"], required=True)
     parser.add_argument("--corpus", type=Path, default=Path("build/bench/corpus.json"))
+    parser.add_argument("--formal", action="store_true",
+                        help="only modules with a FORMAL section: prove the authors' assertions, without faults")
     parser.add_argument("--every", type=int, default=1)
     parser.add_argument("--offset", type=int, default=0, help="first module to take with --every")
     parser.add_argument("--workers", type=int, default=2)
@@ -232,13 +245,15 @@ def main():
     designs = [d for d in json.loads(args.corpus.read_text()) if d["split"] == args.split][args.offset::args.every]
     out = args.corpus.parent.resolve()
     os.chdir(args.root)
+    if args.formal:
+        designs = [d for d in designs if suite(d)]
     rows = []
-    for row in supervise([(d, True) for d in designs], args.workers):
+    for row in supervise([(d, not args.formal) for d in designs], args.workers):
         rows.append(row)
         if args.split == "development":
-            with (out/"proofs.jsonl").open("w" if len(rows) == 1 else "a") as f:
+            with (out/("formal.jsonl" if args.formal else "proofs.jsonl")).open("w" if len(rows) == 1 else "a") as f:
                 f.write(json.dumps(row) + "\n")
-    sequential = [r for r in rows if r["grade"] not in ("not translated", "combinational")]
+    sequential = [r for r in rows if r["grade"] not in ("not translated", "combinational", "no assertion")]
     for r in sequential:
         for k in ("invariants", "transitions", "samples", "assertions", "open_assertions", "reset_registers"):
             r.setdefault(k, 0)
@@ -251,8 +266,10 @@ def main():
                    reset_theorems=sum(r["reset_registers"] > 0 for r in sequential if r["grade"] in ("proved", "behaviour only", "reset only")),
                    assertions=sum(r["assertions"] for r in sequential if r["grade"] == "proved"),
                    open_assertions=sum(r["open_assertions"] for r in sequential if r["grade"] == "proved"),
+                   all_assertions=sum(r["assertions"] + r["open_assertions"] for r in sequential),
+                   complete=sum(r["grade"] == "proved" and r["assertions"] > 0 and not r["open_assertions"] for r in sequential),
                    **{k: sum(r.get(k, 0) for r in rows) for k in ("faults", "caught", "visible", "visible_caught")})
-    (out/f"{args.split}-proofs.json").write_text(json.dumps(summary, indent=1) + "\n")
+    (out/f"{args.split}-{'formal' if args.formal else 'proofs'}.json").write_text(json.dumps(summary, indent=1) + "\n")
     print(json.dumps(summary, indent=1))
 
 

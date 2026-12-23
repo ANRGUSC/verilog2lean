@@ -4,11 +4,12 @@ from pathlib import Path
 import random
 import subprocess
 import tempfile
+import time
 import unittest
 
 from verilog2lean.__main__ import translate_auto
 from verilog2lean.blast import emit
-from verilog2lean.induct import Coder, HELPERS, term
+from verilog2lean.induct import Coder, Fact, HELPERS, Prover, Result, finish, lean as lean_text, term
 from verilog2lean.invariants import Findings, document
 from verilog2lean.refute import lean_steps, solve
 from verilog2lean.replay import rebuild
@@ -166,6 +167,28 @@ class Behaviour(unittest.TestCase):
         self.assertEqual(lean(text, self.dir).returncode, 0)
         _, facts = self.facts(self.circuit(source.replace("assume (!go)", "assume (1)")))
         self.assertNotIn("n <= 5", facts)
+
+    def test_induction_over_several_cycles(self):
+        """The assertion only follows from three earlier cycles, because `a` may start anywhere."""
+        source = """module dut(input clk, input rst, input d, output [2:0] q);
+          reg [2:0] a; reg bad; assign q = a;
+          always @(posedge clk) if (rst) begin a <= 0; bad <= 0; end
+            else begin a <= (a == 6) ? 0 : (a == 2) ? 0 : a + 1; bad <= (a == 6); end
+          always @(*) assert (!bad);
+        endmodule"""
+        c = self.circuit(source)
+        explorer = Findings(c, seconds=30).explorer
+        prover = Prover(c)
+        asserted = [Fact(("input", 1, i), "never bad") for i, _ in prover.sim.outputs if i > min(prover.outputs)]
+        deadline, start = time.monotonic() + 30, explorer.starts[0]
+        self.assertFalse(prover.deepen([], asserted, start, None, 1, deadline))
+        found = prover.deepen([], asserted, start, None, 6, deadline)
+        self.assertEqual(found, asserted)
+        result = Result(prover, start, None, found, [])
+        result.depth = 6
+        text = "\n".join(["import Verilog2Lean.Induct", c.emit(), "namespace Generated",
+                          "open Verilog2Lean.Induct Verilog2Lean.Refute", lean_text(result, finish(result))[0], "end Generated", ""])
+        self.assertEqual(lean(text, self.dir).returncode, 0)
 
     def test_a_missing_reset_gives_no_invariant(self):
         source = "module dut(input clk, input d, output reg [3:0] n); always @(posedge clk) if (d) n <= n + 3; endmodule"
