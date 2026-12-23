@@ -20,7 +20,7 @@ main,nav{width:min(91%,754px);margin:auto}nav,aside,figure,small,footer,.tag,.ev
 <p>A PicoRV32 case study in combining model checking, simulation, and Lean.</p>
 <small>Bhaskar Krishnamachari · USC · December 22, 2026</small>
 </header>
-<aside><b>TL;DR:</b> While studying the PicoRV32 processor, we found behavior that conflicted with our reading of a documented timing guarantee on its memory interface. Bounded model checking flagged the mismatch, and both RTL simulation and an executable Lean model reproduced it. The intended scope of the guarantee and the root cause are still open. This case study shows how the three verification tools can work together.</aside>
+<aside><b>TL;DR:</b> While studying the PicoRV32 processor, we found behavior that conflicted with our reading of a documented timing guarantee on its memory interface. Bounded model checking flagged the mismatch, and both RTL simulation and an executable Lean model reproduced it. The intended scope of the guarantee and the root cause are still open.</aside>
 <h2>Why interface contracts matter</h2>
 <p>Hardware components talk to each other through interfaces. An interface specification defines the port list, along with what one component is allowed to assume about another's behavior. Those assumptions are especially important between a processor and a memory system.</p>
 <p><a href="https://github.com/YosysHQ/picorv32">PicoRV32</a> includes a look-ahead memory interface that provides transaction details before the standard memory request arrives, letting an integrator prepare early. A timing guarantee tells the designer how that early announcement relates to the standard request that follows.</p>
@@ -41,14 +41,14 @@ main,nav{width:min(91%,754px);margin:auto}nav,aside,figure,small,footer,.tag,.ev
 <figcaption>The role of each tool in the investigation.</figcaption>
 </figure>
 <p><b>Bounded model checking:</b> We used a property monitor in a standard Yosys-based formal workflow with Z3 as the SMT solver. The model checker found the mismatch. Verification results varied across processor configurations, so our finding applies to the tested setup.</p>
-<p><b>Original RTL simulation:</b> A separate Icarus Verilog run reproduced the mismatch under controlled inputs. This confirms the behavior in the original RTL. The intended scope of the guarantee remains open.</p>
+<p><b>Original RTL simulation:</b> A separate Icarus Verilog run reproduced the mismatch under controlled inputs. This confirms the behavior in the original RTL.</p>
 <p><b>Executable Lean model:</b> Verilog2Lean generates a function that computes the next register values and outputs from the current state and inputs. Stepping through that function acts as a simulation. Evaluating it matched the Icarus Verilog run. Lean's contribution here was the evaluation of the translated model on those inputs.</p>
 <h2>What we know, and what remains open</h2>
 <div class="status">
 <div><strong>Supported by our checks:</strong><ul><li>The tested configuration violated the timing property we wrote.</li><li>Original RTL simulation and Lean model evaluation produced the same behavior.</li></ul></div>
-<div><strong>Still open:</strong><ul><li>The intended scope of the interface guarantee.</li><li>The exact cause of the behavior, and whether the design or documentation needs to change.</li><li>Any downstream functional impact.</li></ul></div>
+<div><strong>Still open:</strong><ul><li>The intended scope of the interface guarantee.</li><li>The exact cause of the behavior, and whether the design or documentation needs to change.</li><li>Any downstream functional or security impact.</li></ul></div>
 </div>
-<p>We discussed the finding with PicoRV32's original author, who agreed we could make it public. Our conversation touched on processor configuration and possible exceptions to the timing guarantee. The intended contract and root cause remain open. Depending on the intended contract, clarifying the documentation may be the right fix. Any downstream functional or security impact remains unestablished.</p>
+<p>We discussed the finding with PicoRV32's original author, who agreed we could make it public. Our conversation touched on processor configuration and possible exceptions to the timing guarantee. Depending on the intended contract, clarifying the documentation may be the appropriate next step.</p>
 <h2>Where mathematical deduction fits</h2>
 <p>RTL model checking is already effective for finding counterexamples and checking interface properties. Verilog2Lean works alongside it: Lean lets you state mathematical properties over executable models and build machine-checked proofs that can be reused in larger system arguments.</p>
 <p>For instance, you could combine a proof that a memory adapter holds an address steady during an accepted transaction with a processor-side guarantee about when that address is stable. If the underlying modules change later while still meeting those contracts, the system-level proof still holds. Even then, the result depends on the model and its assumptions, so the translation boundary has to stay explicit.</p>
