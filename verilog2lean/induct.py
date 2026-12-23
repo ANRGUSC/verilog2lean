@@ -14,8 +14,8 @@ from .refute import Limit, SPARE, lean_steps, solve
 from .simulate import Coder, HELPERS, Simulator, named_wires
 from .sweep import settled
 
-WEIGHT = 24000      # Most variables behind one guess.
-TOTAL = 90000       # Most variables in one solver call.
+WEIGHT = 9000       # Most gates behind one guess.
+TOTAL = 40000       # Most gates in one solver call.
 
 
 def reads(t, out):
@@ -28,16 +28,35 @@ def reads(t, out):
     return out
 
 
+def reach(t):
+    """How many low bits of a term can vary."""
+    if t[0] == "lit":
+        return 0
+    if t[0] == "zext":
+        return reach(t[2])
+    if t[0] == "bin" and t[2] in ("shl", "mul") and t[4][0] == "lit":
+        more = t[4][2] if t[2] == "shl" else t[4][2].bit_length()
+        return min(t[1], reach(t[3]) + more)
+    return t[1]
+
+
 def weight(t):
-    """About the number of variables that a term needs."""
+    """About the number of gates that a term needs."""
     if t[0] in ("input", "lit"):
         return 0
     n = sum(weight(x) for x in t if type(x) is tuple)
     if t[0] == "mux":
         return n + t[1]
-    if t[0] == "bin":
-        return n + t[1]*(3 if t[2] in ("add", "sub") else 4 if t[2] in ("shl", "lshr", "ashr") and t[4][0] != "lit" else 1)
-    return n + 2*t[3][1] if t[0] == "cmp" else n
+    if t[0] == "cmp":
+        return n + 2*t[3][1]
+    if t[0] != "bin":
+        return n
+    op, w = t[2], t[1]
+    if op in ("shl", "lshr", "ashr"):
+        return n + w*reach(t[4])
+    if op == "mul":
+        return n + 3*w*(bin(t[4][2]).count("1") if t[4][0] == "lit" else w if w <= 10 else 1)
+    return n + w*(3 if op in ("add", "sub") else 1)
 
 
 class Judge:
@@ -198,22 +217,42 @@ class Prover:
             live = [f for f in live if id(f) not in bad]
         return live
 
-    def replay(self, live, table, model, k, rng, bad):
-        """Follow a counterexample in the simulator, which often refutes more guesses."""
+    def assumptions(self, view):
+        return all(view[self.sim.place[t[2]]] for t in self.assumed)
+
+    def variants(self, table, model, k, rng, count):
+        """A solver model as (state, inputs, later inputs), then variants with some bits changed."""
         state, u = self.sample(table, model, k, 0, rng)
-        view, after = self.sim.cycle(state, u)
-        judge = Judge(self.sim, live)
-        if not all(view[self.sim.place[t[2]]] for t in self.assumed) or judge.one(view):
-            return set()
-        out = set(bad)
-        _, u = self.sample(table, model, k, 1, rng)
-        view, after = self.sim.cycle(after, u)
-        if not all(view[self.sim.place[t[2]]] for t in self.assumed):
-            return out
-        out |= {id(f) for f in judge.one(view)}
-        for _ in range(3):
-            for view in self.sim.follow(after, rng, 12):
-                out |= {id(f) for f in judge.one(view)}
+        _, w = self.sample(table, model, k, 1, rng) if k > 1 else (None, tuple(rng.getrandbits(n) for _, n in self.sim.inputs))
+        yield state, u, w
+        def shake(values, wires, odds):
+            out = list(values)
+            for j, (_, n) in enumerate(wires):
+                if rng.random() < odds:
+                    out[j] = rng.getrandbits(n) if rng.random() < .5 else out[j] ^ 1 << rng.randrange(n)
+            return tuple(out)
+        for n in range(count):
+            odds = (.03, .1, .3)[n % 3]
+            yield shake(state, self.sim.registers, odds), shake(u, self.sim.inputs, odds*2), shake(w, self.sim.inputs, .5)
+
+    def replay(self, live, table, model, k, rng, bad):
+        """Follow a counterexample and its variants in the simulator, which often refutes more guesses."""
+        out, judge, tried = set(bad), Judge(self.sim, live), 0
+        for state, u, w in self.variants(table, model, k, rng, 150):
+            view, after = self.sim.cycle(state, u)
+            if not self.assumptions(view):
+                continue
+            # The premise is that all remaining guesses hold in the first sample.
+            if any(id(f) not in out for f in judge.one(view)):
+                continue
+            tried += 1
+            view, after = self.sim.cycle(after, w)
+            if not self.assumptions(view):
+                continue
+            out |= {id(f) for f in judge.one(view)}
+            if tried < 8:
+                for view in self.sim.follow(after, rng, 12):
+                    out |= {id(f) for f in judge.one(view)}
         return out
 
     def entered(self, facts, start, initial, deadline, rng):
@@ -224,23 +263,56 @@ class Prover:
         a += [(("assume", f, n), f, t) for f in range(k) for n, t in enumerate(self.assumed)]
         if not live:
             return []
-        clauses, variables, _, lits = self.encode(a, k)
+        clauses, variables, table, lits = self.encode(a, k)
         fixed = [l for key, l in lits.items() if type(key) is tuple]
         index = {id(f): n for n, f in enumerate(live)}
+        starts = Judge(self.sim, [Fact(t, "") for t in begin])
         while live:
             if time.monotonic() > deadline:
                 return None
             model = self.ask(clauses, variables, fixed, [lits[index[id(f)]] ^ 1 for f in live])
             if model is None:
                 return live
-            live = [f for f in live if self.true(model, lits[index[id(f)]])]
+            bad, judge = {id(f) for f in live if not self.true(model, lits[index[id(f)]])}, Judge(self.sim, live)
+            for state, u, w in self.variants(table, model, k, rng, 150):
+                if initial is None:
+                    u = tuple(dict(start).get(i, v) for (i, _), v in zip(self.sim.inputs, u))
+                else:
+                    state = tuple(initial.get(i, v) for (i, _), v in zip(self.sim.registers, state))
+                view, after = self.sim.cycle(state, u)
+                if not self.assumptions(view) or starts.one(view):
+                    continue
+                if k == 2:
+                    view, _ = self.sim.cycle(after, w)
+                    if not self.assumptions(view):
+                        continue
+                bad |= {id(f) for f in judge.one(view)}
+            live = [f for f in live if id(f) not in bad]
         return live
 
     def consequences(self, facts, invariant, deadline, rng):
-        """Drop guesses about one or two samples that do not follow from the invariant."""
+        """Drop guesses about one or two samples that do not follow from the invariant.
+
+        Works on groups of guesses, so that a hard one costs only its own group."""
+        done, todo = [], [facts[k:k+GROUP] for k in range(0, len(facts), GROUP)]
+        given = Judge(self.sim, invariant)
+        while todo:
+            group = todo.pop(0)
+            left = deadline - time.monotonic()
+            if left < .5:
+                break
+            try:
+                result = self.implied(group, invariant, given, time.monotonic() + left/(len(todo)+1)*(1.5 if todo else 1), rng)
+            except Limit:
+                result = None
+            if result is not None:
+                done += result
+            elif len(group) > 6:
+                todo += [group[:len(group)//2], group[len(group)//2:]]
+        return done
+
+    def implied(self, facts, invariant, given, deadline, rng):
         live = list(facts)
-        if not live:
-            return []
         a = [((n,), None if f.step else 0, f.term) for n, f in enumerate(live)]
         a += [(("given", f, n), f, g.term) for f in (0, 1) for n, g in enumerate(invariant)]
         a += [(("assume", f, n), f, t) for f in (0, 1) for n, t in enumerate(self.assumed)]
@@ -248,12 +320,22 @@ class Prover:
         fixed = [l for key, l in lits.items() if len(key) == 3]
         index = {id(f): n for n, f in enumerate(live)}
         while live:
-            if time.monotonic() > deadline:
+            left = deadline - time.monotonic()
+            if left < .2:
                 return None
-            model = self.ask(clauses, variables, fixed, [lits[index[id(f)],] ^ 1 for f in live])
+            model = self.ask(clauses, variables, fixed, [lits[index[id(f)],] ^ 1 for f in live], min(20, left+1))
             if model is None:
                 return live
-            live = [f for f in live if self.true(model, lits[index[id(f)],])]
+            bad, judge = {id(f) for f in live if not self.true(model, lits[index[id(f)],])}, Judge(self.sim, live)
+            for state, u, w in self.variants(table, model, 2, rng, 150):
+                before, after = self.sim.cycle(state, u)
+                if not self.assumptions(before) or given.one(before):
+                    continue
+                bad |= {id(f) for f in judge.one(before)}
+                later, _ = self.sim.cycle(after, w)
+                if self.assumptions(later) and not given.one(later):
+                    bad |= {id(f) for f in judge.two(before, later)}
+            live = [f for f in live if id(f) not in bad]
         return live
 
     def distinct(self, facts, given, deadline):
@@ -369,8 +451,14 @@ def discover(circuit, starts, seconds=60, seed=1):
         if start or initial is not None:
             guesses = prover.affordable(screen(sim, miner.assertions() + miner.invariants(), runs, first))
             entered = prover.entered(guesses, start, initial, stop, rng)
-            if entered:
-                invariant = prover.reachable(entered, stop, rng) or []
+            while entered:
+                invariant = prover.reachable(entered, stop, rng)
+                if invariant is not None:
+                    break
+                # Out of time. The simplest guesses may still go through.
+                entered = sorted(entered, key=lambda f: len(f.text))[:len(entered)//4]
+                stop = time.monotonic() + (deadline-time.monotonic())*.3
+            invariant = invariant or []
         relations = prover.affordable(screen(sim, miner.visible() + miner.transitions(), runs, first), step=True)
         relations = prover.consequences(relations, invariant, deadline, rng) or []
         invariant = prover.distinct(invariant, [], deadline)
