@@ -95,9 +95,10 @@ class Prover:
         self.outputs = {i: e.tree for i, e in circuit.bindings["outputs"]}
         self.next = {i: e.tree for i, e in circuit.bindings["next"]}
         self.order = {i: k for k, i in enumerate(self.next)}
-        self.known = {}
-        self.assumed = [wire(1, i) for i in sorted(self.sim.assumed)]
-        self.calls = 0
+        self.known, self.calls = {}, 0
+        # Leaving out an assumption is always sound, so very large ones do not take part.
+        self.assumed = [t for t in (wire(1, i) for i in sorted(self.sim.assumed))
+                        if self.cone([(1, t)], 2, WEIGHT) is not None]
 
     def info(self, t_id, bank):
         key = (bank, t_id)
@@ -258,7 +259,7 @@ class Prover:
     def entered(self, facts, start, initial, deadline, rng):
         """Drop guesses that fail at the first claimed sample."""
         live, k = list(facts), 1 if initial is not None else 2
-        begin = self.beginning(start, initial)
+        begin = self.beginning(start, initial, facts)
         a = [(n, k-1, f.term) for n, f in enumerate(live)] + [(("begin", n), 0, t) for n, t in enumerate(begin)]
         a += [(("assume", f, n), f, t) for f in range(k) for n, t in enumerate(self.assumed)]
         if not live:
@@ -363,11 +364,12 @@ class Prover:
                 keep.discard(n)
         return [f for n, f in enumerate(facts) if n in keep]
 
-    def beginning(self, start, initial):
+    def beginning(self, start, initial, facts):
+        """Terms for the first sample. Of the initial values only those that the facts can see."""
         if initial is None:
             return [wire(1, i) if v else no(wire(1, i)) for i, v in start]
-        widths = dict(self.sim.registers)
-        return [eq(wire(widths[i], i), const(widths[i], v)) for i, v in sorted(initial.items())]
+        parts = self.cone([(0, t) for t in [*(f.term for f in facts), *self.assumed]], 1)
+        return [eq(wire(w, i), const(w, initial[i])) for i, w in parts[0]["free"] if i in initial]
 
     def affordable(self, facts, step=False):
         """Drop guesses that depend on too much logic, and stop at the total."""
@@ -490,7 +492,7 @@ def finish(result, seconds=60):
     would be too long for the kernel are dropped from the result."""
     p, k0, deadline = result.prover, result.first+1, time.monotonic() + seconds
     always = [("at", f, t) for f in range(2) for t in p.assumed]
-    begin = [("at", 0, t) for t in p.beginning(result.start, result.initial)]
+    begin = [("at", 0, t) for t in p.beginning(result.start, result.initial, result.invariant)]
     done = {}
     if result.invariant:
         at = lambda k: [("at", k, f.term) for f in result.invariant]
@@ -598,7 +600,7 @@ def broken(result, seconds=20):
     """Whether the solver finds a gap in the same proof on this circuit."""
     p, k0 = result.prover, result.first+1
     always = [(("a", f, n), f, t) for f in (0, 1) for n, t in enumerate(p.assumed)]
-    begin = [(("b", n), 0, t) for n, t in enumerate(p.beginning(result.start, result.initial))]
+    begin = [(("b", n), 0, t) for n, t in enumerate(p.beginning(result.start, result.initial, result.invariant))]
     j = lambda k, tag: [((tag, k, n), k, f.term) for n, f in enumerate(result.invariant)]
     parts = []
     if result.invariant:
@@ -691,7 +693,7 @@ def lean(result, done, name="behaviour"):
         premise = "none"
     if p.assumed:
         premise += ", and the assumptions in the source hold at every sample"
-    begin = p.beginning(result.start, result.initial) if result.invariant else []
+    begin = p.beginning(result.start, result.initial, result.invariant) if result.invariant else []
     out = [f"def {name} : Claim where", f"  always := {listed(map(term, p.assumed))}",
            f"  start := {listed(map(term, begin))}", f"  first := {result.first if result.invariant else 0}",
            f"  invariant := {listed([term(f.term) for f in result.invariant])}",

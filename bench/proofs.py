@@ -16,7 +16,7 @@ import argparse
 from collections import Counter
 import copy
 import json
-from multiprocessing import Pool
+from multiprocessing import Pipe, Process
 import os
 from pathlib import Path
 import random
@@ -42,6 +42,7 @@ from verilog2lean.sweep import settled  # noqa: E402
 
 FAULTS = 12
 LIMIT = 600         # Seconds for one design with all its faults.
+MEMORY = 3500 << 10  # KiB for one design with its tools.
 SWAP = {"$eq": "$ne", "$ne": "$eq", "$add": "$sub", "$sub": "$add", "$and": "$or", "$or": "$and",
         "$lt": "$le", "$le": "$lt", "$gt": "$ge", "$ge": "$gt", "$logic_and": "$logic_or", "$logic_or": "$logic_and"}
 
@@ -71,20 +72,60 @@ def fault(module, rng):
     return m
 
 
-def late(signum, frame):
-    raise TimeoutError
+def tree(pid):
+    """A process and its descendants, with their resident memory in KiB."""
+    out, todo = {}, [pid]
+    while todo:
+        p = todo.pop()
+        try:
+            status = Path(f"/proc/{p}/status").read_text()
+            out[p] = int(next((l.split()[1] for l in status.splitlines() if l.startswith("VmRSS")), 0))
+            todo += map(int, Path(f"/proc/{p}/task/{p}/children").read_text().split())
+        except (OSError, ValueError):
+            continue
+    return out
 
 
-def grade(job):
-    """One design, with a limit on the total time."""
-    signal.signal(signal.SIGALRM, late)
-    signal.alarm(LIMIT)
-    try:
-        return measure(job)
-    except (TimeoutError, MemoryError) as e:
-        return dict(id=job[0]["id"], file=job[0]["file"], grade="time limit" if isinstance(e, TimeoutError) else "memory limit")
-    finally:
-        signal.alarm(0)
+def work(pipe, job):
+    os.setpgid(0, 0)
+    pipe.send(measure(job))
+
+
+def supervise(jobs, workers):
+    """Results of all jobs. Each has its own process group, a time limit and a memory limit,
+    so one large design cannot take the others down."""
+    todo, running = list(jobs)[::-1], []
+    while todo or running:
+        while todo and len(running) < workers:
+            job = todo.pop()
+            ours, theirs = Pipe(duplex=False)
+            p = Process(target=work, args=(theirs, job))
+            p.start()
+            theirs.close()
+            running.append((p, ours, job[0], time.time()))
+        time.sleep(.2)
+        for entry in list(running):
+            p, pipe, d, since = entry
+            row = None
+            try:
+                if pipe.poll():
+                    row = pipe.recv()
+            except EOFError:
+                row = dict(id=d["id"], file=d["file"], grade="crashed")
+            members = tree(p.pid)
+            if row is None and time.time()-since > LIMIT:
+                row = dict(id=d["id"], file=d["file"], grade="time limit")
+            if row is None and sum(members.values()) > MEMORY:
+                row = dict(id=d["id"], file=d["file"], grade="memory limit")
+            if row is not None:
+                for pid in members:
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+                p.join()
+                running.remove(entry)
+                yield row
 
 
 def measure(job):
@@ -192,12 +233,11 @@ def main():
     out = args.corpus.parent.resolve()
     os.chdir(args.root)
     rows = []
-    with Pool(args.workers, maxtasksperchild=20) as pool:
-        for row in pool.imap_unordered(grade, [(d, True) for d in designs]):
-            rows.append(row)
-            if args.split == "development":
-                with (out/"proofs.jsonl").open("w" if len(rows) == 1 else "a") as f:
-                    f.write(json.dumps(row) + "\n")
+    for row in supervise([(d, True) for d in designs], args.workers):
+        rows.append(row)
+        if args.split == "development":
+            with (out/"proofs.jsonl").open("w" if len(rows) == 1 else "a") as f:
+                f.write(json.dumps(row) + "\n")
     sequential = [r for r in rows if r["grade"] not in ("not translated", "combinational")]
     for r in sequential:
         for k in ("invariants", "transitions", "samples", "assertions", "open_assertions", "reset_registers"):
