@@ -11,7 +11,7 @@ from .blast import Blaster, emit, lookup
 from .expr import Unsupported, numeral
 from .mine import Fact, Miner, const, eq, no, shifted, wire
 from .refute import Limit, SPARE, lean_steps, solve
-from .simulate import Coder, HELPERS, Simulator
+from .simulate import Coder, HELPERS, Simulator, named_wires
 from .sweep import settled
 
 WEIGHT = 24000      # Most variables behind one guess.
@@ -421,6 +421,9 @@ def wires(circuit):
     for bank in ("inputs", "registers", "choices", "events", "outputs"):
         for r in circuit.info[bank]:
             out.setdefault((bank, r["name"], r["width"]), r["id"])
+    widths = {i: e.w for i, e in circuit.bindings["gates"]}
+    for i, name in named_wires(circuit).items():
+        out[("named", name, widths[i])] = i
     return out
 
 

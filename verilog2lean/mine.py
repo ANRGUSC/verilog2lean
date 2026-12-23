@@ -4,6 +4,7 @@ Three kinds: invariants of the registers, facts that link the outputs of a
 sample to its registers and inputs, and transitions from one sample to the
 next. All of them are guesses for the prover in induct.py."""
 from collections import Counter
+import math
 
 STATES = 4          # Registers up to this width get a condition for each value.
 WIDE = 128          # Wider registers take no part in comparisons.
@@ -75,13 +76,16 @@ class Miner:
         """`first` is the first sample of each run that facts may talk about.
         `start` has the reset inputs, which are inactive in most behaviour of interest."""
         self.c, self.sim, info = circuit, sim, circuit.info
-        self.name = {r["id"]: r["name"] for k in ("inputs", "registers", "choices", "events", "outputs") for r in info[k]}
+        self.name = {r["id"]: self.readable(r["name"], r.get("cell")) for k in
+                     ("inputs", "registers", "choices", "events", "outputs") for r in info[k]}
+        self.name.update(sim.named)
         self.kind = {r["id"]: r["kind"] for r in info["registers"]}
         self.checks = {x["output"]: x["flavor"] for x in info["checks"]}
         rows = [v for r in runs for v in r[first:]]
         self.rows, self.n = rows, len(rows)
         self.columns = dict(zip((i for i, _ in sim.wires), zip(*rows))) if rows else {}
         self.width = dict(sim.wires)
+        self.named = [i for i in sim.named if rows and len(set(self.columns[i])) > 1]
         # Pairs of consecutive samples by the position of the first.
         ends, at = [], 0
         for r in runs:
@@ -97,6 +101,18 @@ class Miner:
         shows = {i: e.tree for i, e in circuit.bindings["outputs"]}
         self.outputs = [i for i, w in sim.outputs if self.name[i] not in self.checks and w <= WIDE
                         and not (shows[i][0] == "input" and shows[i][2] in self.kind)]
+
+    def readable(self, name, cell):
+        """A slice of a source name for a register that has no whole name."""
+        if name[0] != "$" or cell is None or cell not in self.c.module["cells"]:
+            return name
+        q = self.c.module["cells"][cell]["connections"].get("Q")
+        for net, w in self.c.module["netnames"].items():
+            if q and not w["hide_name"] and q[0] in w["bits"]:
+                k = w["bits"].index(q[0])
+                if w["bits"][k:k+len(q)] == q:
+                    return f"{net}[{k}]" if len(q) == 1 else f"{net}[{k+len(q)-1}:{k}]"
+        return name
 
     def w(self, i):
         return wire(self.width[i], i)
@@ -293,38 +309,164 @@ class Miner:
 
     # Behaviour
 
-    def guards(self, goal, literals, room):
-        """Few conditions, each of at most two literals, that together cover the goal set."""
+    @staticmethod
+    def guards(goal, literals, room, most=4, size=4):
+        """Conjunctions of few conditions that hold only inside the goal set and cover much of it."""
         if goal == room:
             return [()]
-        out, left = [], goal
-        good = [(g & room, a, v) for g, a, v in literals if g & room]
-        single = [x for x in good if x[0] & ~goal == 0]
-        rest = [x for x in good if x[0] & ~goal and x[0] & goal]
-        double = None
-        while len(out) < 4 and left.bit_count() * 25 > goal.bit_count():
-            best = max(single, key=lambda x: (x[0] & left).bit_count(), default=None)
-            gain = (best[0] & left).bit_count() if best else 0
-            if gain * 3 < left.bit_count():
-                if double is None:
-                    double = []
-                    for k, (g, a, v) in enumerate(rest):
-                        for h, b, u in rest[k+1:]:
-                            m = g & h
-                            if m & ~goal == 0 and m.bit_count() > 5 and a.about[0] != b.about[0]:
-                                double.append((m, (a, v), (b, u)))
-                more = max(double, key=lambda x: (x[0] & left).bit_count(), default=None)
-                if more and (more[0] & left).bit_count() > gain:
-                    out.append(more[1:])
-                    left &= ~more[0]
+        out, left, bad = [], goal, room & ~goal
+        while len(out) < most and left.bit_count() * 40 > goal.bit_count() and left.bit_count() > 3:
+            best = None
+            k = left.bit_length()
+            for start in (left.bit_length()-1, (left & (1 << k*2//3)-1).bit_length()-1, (left & (1 << k//3)-1).bit_length()-1):
+                if start < 0:
                     continue
-            if gain < 3:
+                true = [x for x in literals if x[0] >> start & 1]
+                m, rule = room, []
+                while m & bad and len(rule) < size:
+                    now, wrong = (m & left).bit_count(), (m & bad).bit_count()
+                    top, choice = 0, None
+                    before = math.log2(now/(now+wrong))
+                    for x in true:
+                        p = m & x[0]
+                        g = (p & left).bit_count()
+                        h = (p & bad).bit_count()
+                        gain = g*(math.log2(g/(g+h)) - before)
+                        if gain > top:
+                            top, choice = gain, x
+                    if choice is None:
+                        break
+                    rule.append(choice)
+                    m &= choice[0]
+                if m & bad:
+                    continue
+                for x in list(rule):
+                    rest = [y for y in rule if y is not x]
+                    n = room
+                    for y in rest:
+                        n &= y[0]
+                    if n & bad == 0:
+                        rule, m = rest, n
+                gain = (m & left).bit_count()
+                if best is None or gain > best[0]:
+                    best = (gain, m, rule)
+            if best is None or best[0] < 3:
                 break
-            out.append(((best[1], best[2]),))
-            left &= ~best[0]
+            out.append(tuple((a, v) for _, a, v in best[2]))
+            left &= ~best[1]
         return out
 
-    def transitions(self, each=6, limit=220):
+    def forms(self, w, target, sources, at, said):
+        """Ways to compute a word from others: (term, text, samples). `at` gives the samples
+        and `said` the name of the target. Sources are (term, text, values)."""
+        out, mask, n = [], (1 << w)-1, len(target)
+        for t, name, col in sources:
+            out.append((t, name, bits([a == b for a, b in zip(col, target)])))
+            if w == 1:
+                continue
+            for term, text, f in (
+                    (("bin", w, "add", t, const(w, 1)), f"{name} + 1", lambda a: a+1 & mask),
+                    (("bin", w, "sub", t, const(w, 1)), f"{name} - 1", lambda a: a-1 & mask),
+                    (("inv", w, t), f"~{name}", lambda a: a ^ mask)):
+                out.append((term, text, bits([f(a) == b for a, b in zip(col, target)])))
+        if w == 1:
+            return [f for f in out if f[2]]
+        spots = [n*k//12 for k in range(12)] if n > 12 else range(n)
+        some = [target[k] for k in spots]
+        for i, (t, name, a) in enumerate(sources):
+            x = [a[k] for k in spots]
+            for j, (u, other, b) in enumerate(sources):
+                y = [b[k] for k in spots]
+                for op, sign, f in (("add", "+", lambda p, q: p+q & mask), ("sub", "-", lambda p, q: p-q & mask),
+                                    ("and", "&", lambda p, q: p & q), ("or", "|", lambda p, q: p | q),
+                                    ("xor", "^", lambda p, q: p ^ q)):
+                    if i == j or op != "sub" and i > j:
+                        continue
+                    hits = sum(f(p, q) == r and r != p and r != q for p, q, r in zip(x, y, some))
+                    if hits >= 2:
+                        out.append((("bin", w, op, t, u), f"{name} {sign} {other}",
+                                    bits([f(p, q) == r for p, q, r in zip(a, b, target)])))
+        return out
+
+    def literals(self, atoms, pick, room):
+        out, seen = [], set()
+        for a in atoms:
+            m = pick(a.mask) & room
+            for v, g in ((1, m), (0, room ^ m)):
+                if g and g != room and g not in seen:
+                    seen.add(g)
+                    out.append((g, a, v))
+        return out
+
+    @staticmethod
+    def say(guard):
+        return " and ".join(a.text if v else f"not {a.text}" if " " in a.text else f"{a.text} = 0" for a, v in guard)
+
+    def explain(self, forms, literals, room, target, each, quiet=(), step=False):
+        """Guarded facts "conditions -> target = form" that together cover most samples."""
+        n, mine, covered = room.bit_count(), [], 0
+        forms = [f for f in forms if (f[2] & room).bit_count() > 4]
+        # Plain values first, then the forms that fit most samples.
+        forms.sort(key=lambda f: ("{" in f[1], -(f[2] & room).bit_count(), len(f[1])))
+        for term, text, goal in forms:
+            goal &= room
+            if len(mine) >= each or (room & ~covered).bit_count() * 50 < n:
+                break
+            if (goal & ~covered).bit_count() * 50 < n:
+                continue
+            for guard in self.guards(goal, literals, room):
+                m = room
+                for a, v in guard:
+                    m &= next(g for g, b, u in literals if b is a and u == v)
+                if m & ~covered == 0:
+                    continue
+                covered |= m
+                terms = [a.term if v else no(a.term) for a, v in guard]
+                if step:
+                    terms = [shifted(t, 2, 0) for t in terms]
+                said = self.say(guard)
+                mine.append(Fact(implies([*quiet, *terms], eq(target[0], term)),
+                                 (said + " -> " if said else "") + f"{target[1]} = {text}", step))
+        return mine[:each]
+
+    def conditions(self):
+        """Conditions on inputs, registers, named wires and outputs."""
+        skip = {i for i, _ in self.resets}
+        wires = [i for i in [*self.inputs, *self.named, *self.registers, *self.outputs] if i not in skip]
+        ones = [i for i in wires if self.width[i] == 1]
+        wide = [i for i in self.registers if self.width[i] > 1]
+        some = [i for i in wires if 1 < self.width[i] <= STATES and i not in self.kind]
+        return self.atoms(ones[:70]) + self.atoms(wide[:40]) + self.atoms(some[:12]) + \
+            self.equalities([*self.registers, *self.inputs], 16)
+
+    def memories(self):
+        """Memories as (wire, words, word width) that are small enough to compare."""
+        return [(r["id"], r["words"], r["word_width"]) for r in self.c.info["registers"]
+                if r["kind"] == "$mem_v2" and r["width"] <= 1024 and r["words"] & (r["words"]-1) == 0]
+
+    def word_at(self, i, words, w, address):
+        """One word of a memory, as a term."""
+        total, n = self.width[i], self.width[address]
+        a = self.w(address)
+        index = ("zext", total, a) if n < total else a
+        return ("slice", w, 0, ("bin", total, "lshr", self.w(i), ("bin", total, "mul", index, const(total, w))
+                                if w & (w-1) else ("bin", total, "shl", index, const(total, w.bit_length()-1))))
+
+    def reading(self, w, now):
+        """Sources that read a memory at an address."""
+        out = []
+        for i, words, width in self.memories():
+            if width != w or width & (width-1):
+                continue
+            col = self.columns[i]
+            for j in [*self.registers, *self.inputs, *self.named]:
+                if 1 << self.width[j] == words:
+                    b = self.columns[j]
+                    out.append((self.word_at(i, words, w, j), f"{self.name[i]}[{self.name[j]}]",
+                                [col[k] >> b[k]*w & (1 << w)-1 for k in now]))
+        return out
+
+    def transitions(self, each=8, limit=260):
         """What the registers and outputs do from one sample to the next."""
         if len(self.pairs) < 20:
             return []
@@ -337,108 +479,95 @@ class Miner:
         n = len(now)
         room = (1 << n)-1
         def pick(mask):
-            return bits([mask >> k & 1 for k in now])
-        state = [i for i in self.registers if self.width[i] <= STATES or len(set(self.columns[i])) > 1]
-        skip = {i for i, _ in self.resets}
-        ones = [i for i in [*self.inputs, *self.outputs, *self.registers] if self.width[i] == 1 and i not in skip]
-        atoms = self.atoms(ones[:48]) + self.atoms([i for i in state if self.width[i] > 1][:24])
-        literals, seen = [], set()
-        for a in atoms[:80]:
-            m = pick(a.mask)
-            for v, g in ((1, m), (0, room ^ m)):
-                if g and g not in seen:
-                    seen.add(g)
-                    literals.append((g, a, v))
-        groups = {}
-        for i in [*self.inputs, *self.registers, *self.outputs]:
-            groups.setdefault(self.width[i], []).append(i)
+            data = bin(mask)[:1:-1].ljust(self.n, "0")
+            return int("".join(data[k] for k in reversed(now)), 2)
+        literals = self.literals(self.conditions(), pick, room)
         out = []
-        for i in [*self.registers, *self.outputs]:
+        for i in [*self.registers, *(m[0] for m in self.memories() if m[0] not in self.registers), *self.outputs]:
             if len(out) >= limit:
                 break
             w, col, name = self.width[i], self.columns[i], self.name[i]
-            old, new = [col[k] for k in now], [col[k+1] for k in now]
             if len(set(col)) < 2:
                 continue
             mask, x, y = (1 << w)-1, shifted(self.w(i), 2, 0), shifted(self.w(i), 2, 1)
-            register = i in self.kind
-            forms = [(eq(y, x), f"{name}' = {name}", bits([a == b for a, b in zip(old, new)]))]
-            if register:
-                if w > 1:
-                    forms.append((eq(y, ("bin", w, "add", x, const(w, 1))), f"{name}' = {name} + 1",
-                                  bits([a+1 & mask == b for a, b in zip(old, new)])))
-                    forms.append((eq(y, ("bin", w, "sub", x, const(w, 1))), f"{name}' = {name} - 1",
-                                  bits([a-1 & mask == b for a, b in zip(old, new)])))
-                values = Counter(new)
-                for v, _ in values.most_common(8 if w <= STATES else 2):
-                    if w <= STATES or v in (0, mask) or v in self.sim.constants.get(w, ()):
-                        forms.append((eq(y, const(w, v)), f"{name}' = {number(v)}", bits([b == v for b in new])))
-                for j in groups[w][:24]:
-                    if j == i or len(set(self.columns[j])) < 2:
-                        continue
-                    other = [self.columns[j][k] for k in now]
-                    z = shifted(self.w(j), 2, 0)
-                    forms.append((eq(y, z), f"{name}' = {self.name[j]}", bits([a == b for a, b in zip(other, new)])))
-                    if w > 1:
-                        forms.append((eq(y, ("bin", w, "add", x, z)), f"{name}' = {name} + {self.name[j]}",
-                                      bits([a+c & mask == b for a, b, c in zip(old, new, other)])))
-                if w > 1:
-                    for j in [None, *groups.get(1, ())[:10]]:
-                        b = [self.columns[j][k] for k in now] if j is not None else [0]*n
-                        z = shifted(self.w(j), 2, 0) if j is not None else const(1, 0)
-                        said = self.name[j] if j is not None else "0"
-                        forms.append((eq(y, ("cat", w, ("slice", w-1, 0, x), z)), f"{name}' = {{{name}[{w-2}:0], {said}}}",
-                                      bits([a << 1 & mask | c == d for a, c, d in zip(old, b, new)])))
-                        forms.append((eq(y, ("cat", w, z, ("slice", w-1, 1, x))), f"{name}' = {{{said}, {name}[{w-1}:1]}}",
-                                      bits([a >> 1 | c << w-1 == d for a, c, d in zip(old, b, new)])))
-            mine, covered = [], 0
-            # A form that no other form explains comes first.
-            forms = [f for f in forms if f[2].bit_count() > 5]
-            forms.sort(key=lambda f: ("{" in f[1], -f[2].bit_count()))
-            for term, text, goal in forms:
-                if len(mine) >= each or covered == room:
-                    break
-                if (goal & ~covered).bit_count() * 50 < n:
-                    continue
-                for guard in self.guards(goal, literals, room):
-                    m = room
-                    said, terms = [], []
-                    for a, v in guard:
-                        part = pick(a.mask)
-                        m &= part if v else room ^ part
-                        said.append(a.text if v else f"{a.text} = 0" if self.width[a.about[0]] == 1 else f"not {a.text}")
-                        terms.append(shifted(a.term if v else no(a.term), 2, 0))
-                    if m & ~covered == 0:
-                        continue
-                    covered |= m
-                    mine.append(Fact(implies(quiet + terms, term), (" and ".join(said) + " -> " if said else "") + text, True))
-            out += mine[:each]
+            old, new = [col[k] for k in now], [col[k+1] for k in now]
+            if i not in self.kind:
+                forms = [(x, name, bits([a == b for a, b in zip(old, new)]))]
+                out += self.explain(forms, literals, room, (y, name+"'"), 3, quiet, True)
+                continue
+            if self.kind[i] == "$mem_v2":
+                forms = [(x, name, bits([a == b for a, b in zip(old, new)]))]
+                out += self.explain(forms, literals, room, (y, name+"'"), 3, quiet, True)
+                out += self.writing(i, now, literals, room, quiet)
+                continue
+            sources = [(x, name, old)]
+            for j in [*self.inputs, *self.named, *self.registers, *self.outputs]:
+                if j != i and self.width[j] == w and len(set(self.columns[j])) > 1 and len(sources) < 22:
+                    sources.append((shifted(self.w(j), 2, 0), self.name[j], [self.columns[j][k] for k in now]))
+            forms = self.forms(w, new, sources, now, name)
+            forms += [(shifted(t, 2, 0), text, bits([a == b for a, b in zip(v, new)])) for t, text, v in self.reading(w, now)]
+            for v, _ in Counter(new).most_common(10 if w <= STATES else 3):
+                if w <= STATES or v in (0, mask) or v in self.sim.constants.get(w, ()):
+                    forms.append((const(w, v), number(v), bits([b == v for b in new])))
+            if w > 1:
+                ones = [j for j in [*self.inputs, *self.registers, *self.named] if self.width[j] == 1][:12]
+                for j in [None, *ones]:
+                    b = [self.columns[j][k] for k in now] if j is not None else [0]*n
+                    z = shifted(self.w(j), 2, 0) if j is not None else const(1, 0)
+                    said = self.name[j] if j is not None else "0"
+                    forms.append((("cat", w, ("slice", w-1, 0, x), z), f"{{{name}[{w-2}:0], {said}}}",
+                                  bits([a << 1 & mask | c == d for a, c, d in zip(old, b, new)])))
+                    forms.append((("cat", w, z, ("slice", w-1, 1, x)), f"{{{said}, {name}[{w-1}:1]}}",
+                                  bits([a >> 1 | c << w-1 == d for a, c, d in zip(old, b, new)])))
+            out += self.explain(forms, literals, room, (y, name+"'"), each, quiet, True)
         return out[:limit]
 
-    def visible(self, limit=120):
-        """How the outputs of a sample depend on registers and inputs."""
+    def writing(self, i, now, literals, room, quiet):
+        """Which word of a memory changes, and to what."""
+        words, w = next((a, b) for k, a, b in self.memories() if k == i)
+        if w & (w-1):
+            return []
+        col, out = self.columns[i], []
+        for j in [*self.registers, *self.inputs, *self.named]:
+            if 1 << self.width[j] != words:
+                continue
+            address = self.columns[j]
+            new = [col[k+1] >> address[k]*w & (1 << w)-1 for k in now]
+            target = self.word_at(i, words, w, j)
+            # The memory is read in the next sample at the address of this one.
+            target = self.mixed(target, i)
+            forms = []
+            for d in [*self.inputs, *self.named, *self.registers]:
+                if self.width[d] == w and d != j:
+                    forms.append((shifted(self.w(d), 2, 0), self.name[d],
+                                  bits([self.columns[d][k] == b for k, b in zip(now, new)])))
+            out += self.explain(forms, literals, room, (target, f"{self.name[i]}'[{self.name[j]}]"), 3, quiet, True)
+        return out[:6]
+
+    @staticmethod
+    def mixed(t, memory):
+        if t[0] == "input":
+            return ("input", t[1], 2*t[2] + (t[2] == memory))
+        if t[0] == "lit":
+            return t
+        return tuple(Miner.mixed(x, memory) if type(x) is tuple else x for x in t)
+
+    def visible(self, limit=160):
+        """How the outputs and named wires of a sample depend on registers and inputs."""
         if not self.rows:
             return []
-        out = []
+        out, full = [], (1 << self.n)-1
         for i in self.outputs:
             if len(set(self.columns[i])) == 1 or self.width[i] > 1:
                 out += self.ranges(i)[:3]
         sources = [*self.registers, *self.inputs]
-        full = (1 << self.n)-1
-        atoms = self.atoms([i for i in sources if self.width[i] == 1][:60]) + \
-            self.atoms([i for i in self.registers if self.width[i] > 1][:40]) + self.equalities(self.registers)
-        literals, seen = [], set()
-        for a in atoms:
-            for v, g in ((1, a.mask), (0, full ^ a.mask)):
-                if g not in seen:
-                    seen.add(g)
-                    literals.append((g, a, v))
+        atoms = [a for a in self.conditions() if a.about[0] in self.kind or a.about[0] in self.inputs]
+        atoms += self.atoms([i for i, _ in self.resets]) + self.orders(sources)
+        literals = self.literals(atoms, lambda m: m, full)
         by_mask = {}
         for g, a, v in literals:
             by_mask.setdefault(g, (a, v))
-        def say(a, v):
-            return a.text if v else f"not {a.text}"
-        for i in self.outputs:
+        for i in [*self.outputs, *self.named]:
             w, col = self.width[i], self.columns[i]
             if len(set(col)) < 2 or len(out) >= limit:
                 continue
@@ -447,41 +576,59 @@ class Miner:
                 hit = by_mask.get(m)
                 if hit:
                     a, v = hit
-                    out.append(Fact(eq(self.w(i), a.term if v else no(a.term)), f"{self.name[i]} <-> {say(a, v)}"))
+                    out.append(Fact(eq(self.w(i), a.term if v else no(a.term)), f"{self.name[i]} <-> {self.say([hit])}"))
                     continue
-                done = False
-                for goal, flip in ((m, 0), (full ^ m, 1)):
-                    above = [(g, a, v) for g, a, v in literals if goal & ~g == 0 and a.about[0] != i][:60]
-                    for k, (g, a, v) in enumerate(above):
-                        for h, b, u in above[k+1:]:
-                            if g & h == goal and not done:
-                                both = ("bin", 1, "and", a.term if v else no(a.term), b.term if u else no(b.term))
-                                out.append(Fact(eq(self.w(i), no(both) if flip else both),
-                                                f"{self.name[i]} <-> {'not (' if flip else ''}{say(a, v)} and {say(b, u)}{')' if flip else ''}"))
-                                done = True
-                if not done:
-                    for guard in self.guards(m, literals, full)[:2]:
-                        out.append(Fact(implies([a.term if v else no(a.term) for a, v in guard], self.w(i)),
-                                        " and ".join(say(a, v) for a, v in guard) + f" -> {self.name[i]}"))
-                    for guard in self.guards(full ^ m, literals, full)[:2]:
-                        out.append(Fact(implies([a.term if v else no(a.term) for a, v in guard], no(self.w(i))),
-                                        " and ".join(say(a, v) for a, v in guard) + f" -> not {self.name[i]}"))
+                for goal, value in ((m, 1), (full ^ m, 0)):
+                    rules = self.guards(goal, literals, full)
+                    cover = 0
+                    for guard in rules:
+                        part = full
+                        for a, v in guard:
+                            part &= a.mask if v else full ^ a.mask
+                        cover |= part
+                    terms = [[a.term if v else no(a.term) for a, v in guard] for guard in rules]
+                    if rules and cover == goal and len(rules) <= 2:
+                        t = None
+                        for parts in terms:
+                            p = parts[0]
+                            for q in parts[1:]:
+                                p = ("bin", 1, "and", p, q)
+                            t = p if t is None else ("bin", 1, "or", t, p)
+                        said = " or ".join(self.say(guard) if len(rules) == 1 else f"({self.say(guard)})" for guard in rules)
+                        out.append(Fact(eq(self.w(i), t if value else no(t)),
+                                        f"{self.name[i]} <-> {said if value else 'not (' + said + ')'}"))
+                        break
+                    for guard, parts in zip(rules, terms):
+                        out.append(Fact(implies(parts, self.w(i) if value else no(self.w(i))),
+                                        f"{self.say(guard)} -> {self.name[i]} = {value}"))
                 continue
-            covered = 0
-            for j in sources:
-                if self.width[j] != w or covered.bit_count() * 20 > 19*self.n:
-                    continue
-                goal = bits([a == b for a, b in zip(col, self.columns[j])])
-                if (goal & ~covered).bit_count() * 20 < self.n:
-                    continue
-                for guard in self.guards(goal, literals, full)[:3]:
-                    said = " and ".join(say(a, v) for a, v in guard)
-                    m = full
-                    for a, v in guard:
-                        m &= a.mask if v else full ^ a.mask
-                    if m & ~covered == 0:
-                        continue
-                    covered |= m
-                    out.append(Fact(implies([a.term if v else no(a.term) for a, v in guard], eq(self.w(i), self.w(j))),
-                                    (said + " -> " if said else "") + f"{self.name[i]} = {self.name[j]}"))
+            these = [(self.w(j), self.name[j], self.columns[j]) for j in sources
+                     if self.width[j] == w and len(set(self.columns[j])) > 1][:20]
+            forms = self.forms(w, col, these, None, self.name[i])
+            forms += [(t, text, bits([a == b for a, b in zip(v, col)])) for t, text, v in self.reading(w, range(self.n))]
+            for v, _ in Counter(col).most_common(6):
+                if w <= STATES or v == 0 or v in self.sim.constants.get(w, ()):
+                    forms.append((const(w, v), number(v), bits([b == v for b in col])))
+            out += self.explain(forms, literals, full, (self.w(i), self.name[i]), 6)
+        return out[:limit]
+
+    def orders(self, wires, limit=24):
+        """Comparisons between words, and with constants of the source."""
+        groups, out = {}, []
+        for i in wires:
+            if self.width[i] > 2 and len(set(self.columns[i])) > 2:
+                groups.setdefault(self.width[i], []).append(i)
+        for w, group in groups.items():
+            for k, i in enumerate(group[:8]):
+                a = self.columns[i]
+                for j in group[k+1:8]:
+                    b = self.columns[j]
+                    for p, q, x, y in ((i, j, a, b), (j, i, b, a)):
+                        m = bits([u < v for u, v in zip(x, y)])
+                        if self.n*.05 < m.bit_count() < self.n*.95:
+                            out.append(Atom(("cmp", 1, "ult", self.w(p), self.w(q)), f"{self.name[p]} < {self.name[q]}", m, (p, q)))
+                for c in sorted(self.sim.constants.get(w, ()))[:6]:
+                    m = bits([u < c for u in a])
+                    if self.n*.05 < m.bit_count() < self.n*.95:
+                        out.append(Atom(("cmp", 1, "ult", self.w(i), const(w, c)), f"{self.name[i]} < {number(c)}", m, (i, c)))
         return out[:limit]

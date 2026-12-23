@@ -12,6 +12,8 @@ def own(op, w):
     """Variables of an operation, besides those of its operands."""
     if op in ("add", "sub"):
         return 3*w
+    if op == "mul":
+        return 4*w*w + w
     return w*w if op in ("shl", "lshr", "ashr") else w
 
 
@@ -95,6 +97,16 @@ class Blaster:
             o += w
         return now
 
+    def mul(self, o, w, a, b):
+        total = [FALSE]*w
+        for s in b:
+            if s != FALSE:
+                row = [self.gand(o+k, x, s) for k, x in enumerate(a)]
+                total = self.add(o+w, total, row, FALSE)
+            a = ([FALSE] + a)[:w]
+            o += 4*w
+        return total
+
     def less(self, signed, w, o, a, b):
         carry = TRUE
         for k in range(w):
@@ -157,6 +169,10 @@ class Blaster:
         if op in ("shl", "lshr", "ashr"):
             fill = a[-1] if op == "ashr" and a else FALSE
             return self.shift(o, op == "shl", w, fill, b, a), end
+        if op == "mul":
+            if w <= 10 or all(x <= TRUE for x in b):
+                return self.mul(o, w, a, b), end
+            o += 4*w*w
         return [2*(o+k) for k in range(w)], end
 
 

@@ -9,8 +9,8 @@ Clauses for circuit expressions.
 adds the clauses that define them to a list and passes one literal for each
 result bit to its continuation. `mean` says which value each variable has in a
 real evaluation. `blast_sound` shows that these values satisfy the clauses and
-that the literals equal the result. Division, remainder and multiplication get
-free result variables, so nothing is claimed about them.
+that the literals equal the result. Division, remainder and a wide product of
+two variables get free result variables, so nothing is claimed about them.
 
 Like `Refute`, this is written for reduction in the kernel.
 -/
@@ -715,11 +715,127 @@ theorem shift_sound {v : Valuation} (zero : v 32 = false) {left : Bool} {w fill 
         (hr.congr fun i _ => (step i).symm) own'
       exact ⟨r', acc₂, h, l', hr', fun s => s₂ (s₁ s)⟩
 
+/-! ## Products -/
+
+/-- Product with the first n bits of y. -/
+def partial_ (x y : BitVec w) : Nat → BitVec w
+  | 0 => 0
+  | n+1 => partial_ x y n + if y.getLsbD n then x <<< n else 0
+
+theorem partial_full (x y : BitVec w) : partial_ x y w = x * y := by
+  have key : ∀ n, partial_ x y (n+1) = BitVec.mulRec x y n := by
+    intro n
+    induction n with
+    | zero => rw [partial_, partial_, BitVec.mulRec_zero_eq]; simp
+    | succ n ih => rw [partial_, ih, BitVec.mulRec_succ_eq]
+  cases w with
+  | zero => exact BitVec.eq_of_getLsbD_eq fun i h => by omega
+  | succ w => rw [key, BitVec.mulRec_eq_mul_signExtend_setWidth, BitVec.setWidth_setWidth_of_le _ (Nat.le_refl _)]; simp
+
+/-- Add a shifted copy of the first operand for each bit of the second. Each step has w
+variables for the copy and 3*w for the sum. -/
+noncomputable def mul (w : Nat) (b : Bits) : Bits → Bits → Nat → List Nat → Word → Bool :=
+  @List.rec Nat (fun _ => Bits → Bits → Nat → List Nat → Word → Bool) (fun _ sum _ acc k => k sum acc)
+    (fun s _ ih now sum o acc k => force (Nat.add o (Nat.mul 4 w)) fun next =>
+      test (Nat.beq s 64) (ih (take 64 w (64 :: now)) sum next acc k)
+        (zip (fun o a _ => gAnd o a s) 64 now [] o acc fun row acc =>
+          add sum row 64 (Nat.add o w) acc fun sum acc => ih (take 64 w (64 :: now)) sum next acc k)) b
+
+def mulMean (x y : BitVec w) (i : Nat) : Bool :=
+  let n := i / (4*w)
+  let j := i % (4*w)
+  if j < w then (x <<< n).getLsbD j && y.getLsbD n
+  else sumMean (partial_ x y n) (if y.getLsbD n then x <<< n else 0) false (j - w)
+
+theorem mul_sound {v : Valuation} (zero : v 32 = false) {x y : BitVec w} (b now sum : Bits) (n o : Nat)
+    (acc : List Nat) (k : Word) (h : mul w b now sum o acc k = true) (big : 32 ≤ o) (len : n + b.length = w)
+    (hb : Lits v b (fun i => y.getLsbD (n+i))) (hn : Rep v (x <<< n) now) (hs : Rep v (partial_ x y n) sum)
+    (own : ∀ i, i < b.length * (4*w) → v (o + i) = mulMean x y (n*(4*w) + i)) :
+    ∃ r acc', k r acc' = true ∧ Rep v (partial_ x y w) r ∧ (Sat v acc → Sat v acc') := by
+  induction b generalizing now sum n o acc with
+  | nil => simp only [List.length_nil, Nat.add_zero] at len; subst len; exact ⟨sum, acc, h, hs, id⟩
+  | cons s b ih =>
+    have e : mul w (s :: b) now sum o acc k = force (Nat.add o (Nat.mul 4 w)) fun next =>
+      test (Nat.beq s 64) (mul w b (take 64 w (64 :: now)) sum next acc k)
+        (zip (fun o a _ => gAnd o a s) 64 now [] o acc fun row acc =>
+          add sum row 64 (Nat.add o w) acc fun sum acc => mul w b (take 64 w (64 :: now)) sum next acc k) := rfl
+    rw [e, force_eq, test_eq] at h
+    rw [List.length_cons] at len
+    have grow : (s :: b).length * (4*w) = 4*w + b.length * (4*w) := by rw [List.length_cons, Nat.add_mul]; omega
+    have next : Nat.add o (Nat.mul 4 w) = o + 4*w := rfl
+    rw [next] at h
+    have small : 0 < 4*w := by omega
+    have spot : ∀ j, j < 4*w → v (o + j) = (if j < w then (x <<< n).getLsbD j && y.getLsbD n
+        else sumMean (partial_ x y n) (if y.getLsbD n then x <<< n else 0) false (j - w)) := by
+      intro j hj
+      rw [own j (by omega), mulMean]
+      have p : (n*(4*w) + j)/(4*w) = n := by
+        rw [Nat.mul_comm, Nat.mul_add_div small, Nat.div_eq_of_lt hj, Nat.add_zero]
+      have q : (n*(4*w) + j)%(4*w) = j := by rw [Nat.mul_comm, Nat.mul_add_mod, Nat.mod_eq_of_lt hj]
+      simp only [p, q]
+    have bit : Is v s (y.getLsbD n) := hb.1
+    have tail : Lits v b (fun i => y.getLsbD (n+1+i)) := hb.2.congr fun i _ => by
+      change y.getLsbD _ = y.getLsbD _; congr 1; omega
+    have own' : ∀ i, i < b.length * (4*w) → v (o + 4*w + i) = mulMean x y ((n+1)*(4*w) + i) := by
+      intro i hi
+      have := own (4*w + i) (by omega)
+      have e₁ : o + 4*w + i = o + (4*w + i) := by omega
+      have e₂ : (n+1)*(4*w) + i = n*(4*w) + (4*w + i) := by rw [Nat.add_mul]; omega
+      rw [e₁, e₂, this]
+    have moved : Rep v (x <<< (n+1)) (take 64 w (64 :: now)) := by
+      obtain ⟨l, t⟩ := take_spec 64 w (64 :: now)
+      refine ⟨l, Pads.lits (d := 64) fun i hi => ?_⟩
+      rw [l] at hi
+      rw [t i hi]
+      cases i with
+      | zero =>
+        have : (x <<< (n+1)).getLsbD 0 = false := by rw [BitVec.getLsbD_shiftLeft]; simp
+        rw [this]; exact is_false zero
+      | succ i =>
+        have : (x <<< (n+1)).getLsbD (i+1) = (x <<< n).getLsbD i := by
+          rw [BitVec.getLsbD_shiftLeft, BitVec.getLsbD_shiftLeft]
+          have a : decide (i+1 < w) = true := decide_eq_true hi
+          have b : decide (i < w) = true := decide_eq_true (by omega)
+          have c : decide (i+1 < n+1) = decide (i < n) := by simp
+          rw [a, b, c, Nat.add_sub_add_right]
+        rw [this]
+        have := hn.2.pads 64 i (by rw [hn.1]; omega)
+        simpa using this
+    split at h
+    · next e =>
+      rw [beq_iff] at e; subst e
+      have off : y.getLsbD n = false := by rw [← bit.2]; exact (is_false zero).2
+      exact ih _ _ (n+1) (o+4*w) acc h (by omega) (by omega) tail moved
+        (by rw [partial_, off]; simpa using hs) own'
+    · obtain ⟨row, acc₁, h, l, hr, s₁⟩ := zip_sound (m := fun a _ => a && y.getLsbD n)
+        (fun o a b acc k p q h big ha _ ho => gAnd_sound zero h big ha bit ho) now [] o acc _ h big hn.2
+        (y := fun _ => false) (fun i _ => by simpa using is_false zero) (fun i hi => by
+          rw [hn.1] at hi; rw [spot i (by omega), ite_eq_left hi])
+      have hrow : Rep v (if y.getLsbD n then x <<< n else 0) row :=
+        ⟨l.trans hn.1, hr.congr fun i _ => by cases y.getLsbD n <;> simp⟩
+      have at0 : ∀ {f : Nat → Bool}, (fun i => f (0+i)) = f := by intro f; funext i; rw [Nat.zero_add]
+      obtain ⟨r, acc₂, h, l₂, t, s₂⟩ := add_sound (x := partial_ x y n) (y := if y.getLsbD n then x <<< n else 0)
+        (c := false) zero sum row 0 64 (Nat.add o w) acc₁ _ h (Nat.le_trans big (Nat.le_add_right _ _)) (by rw [hs.1]; omega)
+        (by rw [at0]; exact hs.2) (by rw [at0]; exact hrow.2) (by rw [BitVec.carry_zero]; exact is_false zero)
+        (fun i hi => by
+          rw [hs.1] at hi
+          have e : Nat.add o w + i = o + (w + i) := Nat.add_assoc ..
+          rw [e, spot (w+i) (by omega), ite_eq_right (by omega), Nat.mul_zero, Nat.zero_add]
+          congr 1; omega)
+      have hsum : Rep v (partial_ x y (n+1)) r := ⟨l₂.trans hs.1, t.congr fun i hi => by
+        rw [l₂, hs.1] at hi
+        rw [partial_, BitVec.getLsbD_add hi, ← Bool.xor_assoc, Nat.zero_add]⟩
+      obtain ⟨r', acc₃, h, hr', s₃⟩ := ih _ _ (n+1) (o+4*w) acc₂ h (by omega) (by omega) tail moved hsum own'
+      exact ⟨r', acc₃, h, hr', fun s => s₃ (s₂ (s₁ s))⟩
+
+/-- Every literal is a constant. -/
+noncomputable def fixed (a : Bits) : Bool := @List.rec Nat (fun _ => Bool) true (fun x _ ih => test (Nat.ble x 65) ih false) a
+
 /-! ## Operations -/
 
 /-- Variables of an operation, after those of its operands. -/
 noncomputable def ownBin (op : Binary) (w : Nat) : Nat :=
-  @Binary.rec (fun _ => Nat) w w w (Nat.mul 3 w) (Nat.mul 3 w) w (Nat.mul w w) (Nat.mul w w) (Nat.mul w w) w w w w op
+  @Binary.rec (fun _ => Nat) w w w (Nat.mul 3 w) (Nat.mul 3 w) (Nat.add (Nat.mul w (Nat.mul 4 w)) w) (Nat.mul w w) (Nat.mul w w) (Nat.mul w w) w w w w op
 
 noncomputable def ownCmp (op : Cmp) (w : Nat) : Nat :=
   @Cmp.rec (fun _ => Nat) (Nat.mul 2 w) (Nat.add w 2) (Nat.add w 2) (Nat.add w 2) (Nat.add w 2) op
@@ -727,7 +843,9 @@ noncomputable def ownCmp (op : Cmp) (w : Nat) : Nat :=
 noncomputable def bin (op : Binary) (w : Nat) (a b : Bits) (o : Nat) (acc : List Nat) (k : Word) : Bool :=
   @Binary.rec (fun _ => Bool)
     (zip gAnd 64 a b o acc k) (zip gOr 64 a b o acc k) (zip gXor 64 a b o acc k)
-    (add a b 64 o acc k) (add a (mapFlip b) 65 o acc k) (k (fresh w o) acc)
+    (add a b 64 o acc k) (add a (mapFlip b) 65 o acc k)
+    (test (test (fixed b) true (Nat.ble w 10)) (mul w b a (constant w 0) o acc k)
+      (k (fresh w (Nat.add o (Nat.mul w (Nat.mul 4 w)))) acc))
     (shift true w 64 b a 1 o acc k) (shift false w 64 b a 1 o acc k) (shift false w (last a) b a 1 o acc k)
     (k (fresh w o) acc) (k (fresh w o) acc) (k (fresh w o) acc) (k (fresh w o) acc) op
 
@@ -753,6 +871,7 @@ def meanBin (op : Binary) (x y : BitVec w) (i : Nat) : Bool :=
   | .xor => x.getLsbD i ^^ y.getLsbD i
   | .add => sumMean x y false i
   | .sub => sumMean x (~~~y) true i
+  | .mul => if i < w*(4*w) then mulMean x y i else (x * y).getLsbD (i - w*(4*w))
   | .shl => stageMean true w x.getLsbD y.toNat false i
   | .lshr => stageMean false w x.getLsbD y.toNat false i
   | .ashr => stageMean false w x.getLsbD y.toNat x.msb i
@@ -866,6 +985,25 @@ theorem bin_sound {v : Valuation} (zero : v 32 = false) (op : Binary) {x y : Bit
     rw [full, Binary.apply, BitVec.getLsbD_sshiftRight]
     have : ¬ w ≤ i := by omega
     simp [moved, this]
+  case mul =>
+    change test _ (mul w b a (constant w 0) o acc k) (k (fresh w (o + w*(4*w))) acc) = true at h
+    have own : ∀ i, i < w*(4*w) + w → v (o+i) = if i < w*(4*w) then mulMean x y i else (x * y).getLsbD (i - w*(4*w)) := own
+    rw [test_eq] at h
+    split at h
+    · have start : Rep v (x <<< 0) a := ⟨la, ha.2.congr fun i _ => by simp⟩
+      have none_ : Rep v (partial_ x y 0) (constant w 0) := by
+        obtain ⟨l, t⟩ := constant_lits (v := v) zero w 0
+        exact ⟨l, t.congr fun i _ => by simp [partial_]⟩
+      obtain ⟨r, acc', h, hr, s⟩ := mul_sound zero b a (constant w 0) 0 o acc k h big (by rw [Nat.zero_add]; exact hb.1)
+        (by rw [at0]; exact hb.2) start none_ (fun i hi => by
+          rw [hb.1] at hi
+          have : i < w*(4*w) := hi
+          rw [own i (by omega), ite_eq_left this, Nat.zero_mul, Nat.zero_add])
+      rw [partial_full] at hr
+      exact ⟨r, acc', h, hr, s⟩
+    · obtain ⟨l, f⟩ := fresh_lits (v := v) w (o + w*(4*w)) (by omega)
+      refine ⟨_, _, h, ⟨l, f.congr fun i hi => ?_⟩, id⟩
+      rw [Nat.add_assoc, own _ (by omega), ite_eq_right (by omega), Nat.add_sub_cancel_left]; rfl
   all_goals exact free h own
 
 theorem less_sound {v : Valuation} (zero : v 32 = false) (signed : Bool) {x y : BitVec w} {a b : Bits} {o : Nat}

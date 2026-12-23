@@ -119,15 +119,32 @@ def literals(t, out):
             literals(x, out)
 
 
+def named_wires(circuit, limit=60):
+    """Gates that carry a whole named wire of the source, as {number: name}."""
+    gates = {i: e.w for i, e in circuit.bindings["gates"]}
+    out, taken = {}, {r["name"] for k in ("inputs", "registers", "outputs") for r in circuit.info[k]}
+    for name, w in circuit.module["netnames"].items():
+        if w["hide_name"] or name[0] == "$" or name in taken or len(w["bits"]) > 64:
+            continue
+        first = circuit.drivers.get(w["bits"][0])
+        if first and first[0] in gates and first[1] == len(w["bits"]) and first[2] == 0 and \
+                all(circuit.drivers.get(b) == (first[0], first[1], k) for k, b in enumerate(w["bits"])):
+            if first[0] not in out or len(name) < len(out[first[0]]):
+                out[first[0]] = name
+    return dict(sorted(out.items(), key=lambda x: (x[1].count("."), x[0]))[:limit])
+
+
 class Simulator:
     def __init__(self, circuit):
         self.c, info = circuit, circuit.info
+        self.named = named_wires(circuit)
+        widths = {i: e.w for i, e in circuit.bindings["gates"]}
         self.registers = [(i, e.w) for i, e in circuit.bindings["next"]]
         self.inputs = [(r["id"], r["width"]) for k in ("inputs", "choices", "events") for r in info[k]]
         self.outputs = [(i, e.w) for i, e in circuit.bindings["outputs"]]
         self.assumed = {r["id"] for r in info["outputs"] if r["name"] in
                         {x["output"] for x in info["checks"] if x["flavor"] == "assume"}}
-        self.wires = [*self.registers, *self.inputs, *self.outputs]
+        self.wires = [*self.registers, *self.inputs, *self.outputs, *((i, widths[i]) for i in self.named)]
         self.place = {i: k for k, (i, _) in enumerate(self.wires)}
         coder = Coder()
         tup = lambda names: "(" + "".join(n + ", " for n in names) + ")"
