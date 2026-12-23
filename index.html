@@ -9,6 +9,7 @@
 <h1>Where did the carry go?</h1>
 <p>How Verilog2Lean proves properties of RTL, and what we learn from lint and SMT model checking</p>
 <small>Bhaskar Krishnamachari · USC · December 22, 2026</small></header>
+<p style="border-top:1px solid #c6d4d2;border-bottom:1px solid #c6d4d2;padding:14px 0;margin:24px 0;font:16px/1.5 system-ui,sans-serif"><b>New real-world case study:</b> <a href="case-studies/picorv32/">When a hardware interface does not match its contract</a> — a PicoRV32 investigation using model checking, RTL simulation, and an executable Lean model.</p>
 <aside><b>TL;DR &nbsp; You can prove an adder correct for every possible input and still get zero when you add three and one.</b> The proof only establishes whatever you define "addition" to mean. Lint can flag suspicious widths, an SMT solver can find a counterexample to your intended arithmetic, and Verilog2Lean turns the circuit into an executable Lean model so you can build a checked theorem for use in a larger proof. All three depend on someone asking the right question.</aside>
 <p>Suppose I hand you a piece of hardware with two 2-bit input ports and tell you it adds them. You drive one port with <code>11</code> and the other with <code>01</code>. Both output lights stay dark.</p>
 <p>Did I give you a broken adder?</p>
