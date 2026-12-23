@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 from verilog2lean.__main__ import translate_auto
@@ -53,7 +54,8 @@ class Invariants(unittest.TestCase):
         found = explorer.discover()
         target = next(r for r in found if "age" in explorer.describe(r["group"], r["values"]))
         target["values"] = {v for v in target["values"] if v != 9}
-        text, _, _ = invariants.document(c, [target], explorer)
+        text, _, _ = invariants.document(SimpleNamespace(
+            c=c, explorer=explorer, behaviour=None, reset=None, reset_text=None, exact=[target], goals=[], assertions=list))
         proof = self.dir/"False.lean"
         proof.write_text(text)
         env = dict(os.environ, LEAN_PATH=str(Path(".lake/build/lib/lean").absolute()))

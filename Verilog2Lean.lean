@@ -9,3 +9,5 @@ import Verilog2Lean.Progress
 import Verilog2Lean.Gray
 import Verilog2Lean.Certificate
 import Verilog2Lean.Sweep
+import Verilog2Lean.Induct
+import Verilog2Lean.Queue

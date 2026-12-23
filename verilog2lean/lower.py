@@ -433,7 +433,8 @@ class Circuit:
                     raise Unsupported(f"unsupported cell {kind} at {name}", need="tristate")
                 comb[name] = c
                 produce(name, wires["Y"])
-            elif kind == "$anyconst":
+            elif kind in ("$anyconst", "$initstate", "$ff"):
+                # Registers without a clock: constant, one only in the first sample, or new in each sample.
                 storage_free[name] = c
             elif kind == "$anyseq":
                 comb[name] = c
@@ -460,7 +461,7 @@ class Circuit:
         m = self.module
         ports = m["ports"]
         producers, comb, storage, latches, memories, checks = self.classify()
-        self.driven = set(producers) | {b for c in self.constants.values() for b in c["connections"]["Y"]} | {b for c in storage.values() for b in c["connections"]["Q"]}
+        self.driven = set(producers) | {b for c in self.constants.values() for b in c["connections"].get("Y") or c["connections"]["Q"]} | {b for c in storage.values() for b in c["connections"]["Q"]}
         inouts = {}
         for name, port in ports.items():
             bits = port["bits"]
@@ -485,7 +486,7 @@ class Circuit:
         def initial(bits):
             known = "".join(self.initial.get(b, "x") for b in reversed(bits))
             return {} if set(known) <= {"x"} else dict(init=known)
-        reg_ids, latch_ids, self.memories = {}, {}, {}
+        reg_ids, latch_ids, free, self.memories = {}, {}, {}, {}
         for name, c in storage.items():
             q, clk = c["connections"]["Q"], c["connections"]["CLK"]
             rising = bool(param(c, "CLK_POLARITY"))
@@ -503,10 +504,11 @@ class Circuit:
                 self.edge_for[idx] = self.domains[key]
                 self.info["registers"][-1]["event"] = self.domains[key]
         for name, c in self.constants.items():
-            y = c["connections"]["Y"]
-            idx = self.allocate("registers", wire_names.get(tuple(y), name), len(y), cell=name, kind=c["type"])
+            y = c["connections"].get("Y") or c["connections"]["Q"]
+            known = dict(init="1") if c["type"] == "$initstate" else initial(y)
+            idx = self.allocate("registers", wire_names.get(tuple(y), name), len(y), cell=name, kind=c["type"], **known)
             self.drive(y, idx)
-            self.bindings["next"].append((idx, inp(len(y), idx)))
+            free[name] = idx
         for name, c in latches.items():
             q = c["connections"]["Q"]
             latch_ids[name] = self.allocate("registers", wire_names.get(tuple(q), name), len(q),
@@ -567,6 +569,11 @@ class Circuit:
         for name, idx in reg_ids.items():
             self.label = name
             self.bindings["next"].append((idx, self.reg(storage[name], idx)))
+        for name, idx in free.items():
+            c = self.constants[name]
+            w = param(c, "WIDTH", "1")
+            self.bindings["next"].append((idx, self.read(c["connections"]["D"]) if c["type"] == "$ff" else
+                                          lit(1, 0) if c["type"] == "$initstate" else inp(w, idx)))
         for name, idx in latch_ids.items():
             self.bindings["next"].append((idx, self.read(latches[name]["connections"]["Q"])))
         for name, idx in self.memories.items():

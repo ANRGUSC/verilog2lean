@@ -113,14 +113,16 @@ def scan(root, repo, seen):
 def index(root, projects):
     seen, rows = set(), []
     # Development first: a file copied between families never tests generality.
-    for p in sorted(projects, key=lambda p: (p.get("split") == "heldout", p["repo"])):
+    order = ["development", "heldout", "heldout-2"]
+    for p in sorted(projects, key=lambda p: (order.index(p.get("split") or "development"), p["repo"])):
         _, found = scan(root, p["repo"], seen)
         rows += [dict(r, split=p.get("split"), family=p["family"]) for r in found]
     return rows
 
 
-def manifest(rows):
-    return sha(json.dumps([(r["id"], r["file"], r["split"]) for r in rows]))
+def manifest(rows, later=False):
+    """Hash of the module list. Each milestone keeps its own, so old ones stay fixed."""
+    return sha(json.dumps([(r["id"], r["file"], r["split"]) for r in rows if (r["split"] == "heldout-2") == later]))
 
 
 def assign(root, data):
@@ -129,6 +131,9 @@ def assign(root, data):
     seen = set()
     for p in projects:
         counts[p["repo"]] = len(scan(root, p["repo"], seen)[1])
+    projects = [p for p in projects if "split" not in p]
+    if not projects:
+        return
     fresh = sorted({p["family"] for p in projects if not p["inspected"]}
                    - {p["family"] for p in projects if p["inspected"]}, key=lambda f: sha(SALT + f))
     total, held, chosen = sum(counts.values()), 0, set()
@@ -160,17 +165,22 @@ def main():
         return
     if args.command == "pin":
         for p in data["projects"]:
+            if "commit" in p:
+                continue
             p["commit"] = subprocess.check_output(["git", "-C", args.root / folder(p["repo"]), "rev-parse", "HEAD"], text=True).strip()
         assign(args.root, data)
     rows = index(args.root, data["projects"])
     if args.command == "pin":
+        if data.get("manifest_sha256", manifest(rows)) != manifest(rows):
+            raise SystemExit("new projects must not change the first milestone")
         data["manifest_sha256"] = manifest(rows)
+        data["manifest_2_sha256"] = manifest(rows, True)
         PROJECTS.write_text(json.dumps(data, indent=1) + "\n")
-    elif data["manifest_sha256"] != manifest(rows):
+    elif (data["manifest_sha256"], data["manifest_2_sha256"]) != (manifest(rows), manifest(rows, True)):
         raise SystemExit("the indexed modules differ from the frozen manifest")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(rows, indent=1) + "\n")
-    for split in ("development", "heldout"):
+    for split in ("development", "heldout", "heldout-2"):
         part = [r for r in rows if r["split"] == split]
         print(split, len(part), "modules", len({r["repo"] for r in part}), "projects", len({r["family"] for r in part}), "families")
 

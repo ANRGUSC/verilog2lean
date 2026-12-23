@@ -1,0 +1,248 @@
+"""The inductive prover: both encoders agree, facts are real, and Lean rejects wrong proofs."""
+import os
+from pathlib import Path
+import random
+import subprocess
+import tempfile
+import time
+import unittest
+
+from verilog2lean.__main__ import translate_auto
+from verilog2lean.blast import emit
+from verilog2lean.induct import Coder, Fact, HELPERS, Prover, Result, finish, lean as lean_text, term
+from verilog2lean.invariants import Findings, document
+from verilog2lean.refute import lean_steps, solve
+from verilog2lean.replay import rebuild
+
+FIFO = """module dut(input clk, input rst, input push, input pop, input [3:0] din,
+  output [3:0] dout, output full, output empty);
+  reg [3:0] mem [0:3]; reg [1:0] wptr, rptr; reg [2:0] count;
+  assign full = count == 4; assign empty = count == 0; assign dout = mem[rptr];
+  wire put = push & ~full, take = pop & ~empty;
+  always @(posedge clk) begin
+    if (put) mem[wptr] <= din;
+    if (rst) begin wptr <= 0; rptr <= 0; count <= 0; end
+    else begin
+      if (put) wptr <= wptr + 1;
+      if (take) rptr <= rptr + 1;
+      count <= count + put - take;
+    end
+  end
+endmodule
+"""
+BINARY = ["and", "or", "xor", "add", "sub", "mul", "shl", "lshr", "ashr"]
+
+
+def lean(text, directory):
+    path = Path(directory)/"Check.lean"
+    path.write_text(text)
+    env = dict(os.environ, LEAN_PATH=str(Path(".lake/build/lib/lean").absolute()))
+    return subprocess.run(["lean", "-DwarningAsError=true", "-s", "64000", str(path)], env=env,
+                          capture_output=True, text=True, timeout=300)
+
+
+def random_term(rng, w, depth):
+    if depth == 0 or rng.random() < .15:
+        return ("lit", w, rng.getrandbits(w)) if rng.random() < .3 else ("input", w, w*4 + rng.randrange(3))
+    sub = lambda v: random_term(rng, v, depth-1)
+    kind = rng.choice(["bin"]*5 + ["inv", "mux", "slice", "zext", "sext"] + ["cat"]*(w > 1) + ["cmp"]*(4 if w == 1 else 0))
+    if kind == "bin":
+        return ("bin", w, rng.choice(BINARY), sub(w), sub(w))
+    if kind == "inv":
+        return ("inv", w, sub(w))
+    if kind == "mux":
+        return ("mux", w, sub(1), sub(w), sub(w))
+    if kind == "slice":
+        low = rng.randrange(4)
+        return ("slice", w, low, sub(w+low+rng.randrange(2)))
+    if kind in ("zext", "sext"):
+        return (kind, w, sub(rng.randint(1, w)))
+    if kind == "cat":
+        low = rng.randint(1, w-1)
+        return ("cat", w, sub(w-low), sub(low))
+    v = rng.randint(1, 8)
+    return ("cmp", 1, rng.choice(["eq", "ult", "ule", "slt", "sle"]), sub(v), sub(v))
+
+
+class Encoder(unittest.TestCase):
+    def test_both_encoders_and_the_simulator_agree(self):
+        """Python solves with its own clauses, and Lean replays the proof on the clauses that it derives.
+
+        The inputs have fixed values and the goal is the value that the simulator computes."""
+        rng, text = random.Random(5), ["import Verilog2Lean.Induct",
+                                       "open Verilog2Lean Circuit Refute Induct"]
+        for n in range(60):
+            t = random_term(rng, rng.randint(1, 9), 3)
+            inputs = [(w, w*4+k) for w in range(1, 16) for k in range(3)]
+            values = {i: rng.getrandbits(w) for w, i in inputs}
+            coder = Coder()
+            result = coder.code(t)
+            space = dict(HELPERS, **{f"w{i}": v for i, v in values.items()})
+            for line in coder.lines:
+                exec(line, space)
+            value = eval(result, space) + 0
+            facts = [("at", 0, ("cmp", 1, "eq", ("input", w, i), ("lit", w, values[i]))) for w, i in inputs]
+            goal = ("at", 0, ("cmp", 1, "eq", t, ("lit", t[1], value)))
+            clauses, _ = emit(1, [("free", w, 0, i) for w, i in inputs] + [("given", f) for f in facts] + [("goal", goal)])
+            model, steps = solve(clauses, proof=True)
+            self.assertIsNone(model, t)
+            jobs = [f".free {w} 0 {i}" for w, i in inputs] + [f".given (.at 0 {term(f[2])})" for f in facts]
+            text += [f"noncomputable def jobs_{n} : List Job := [{', '.join(jobs)}, .goal (.at 0 {term(goal[2])})]",
+                     f"def steps_{n} : Steps := {lean_steps(steps, clauses)}",
+                     f"theorem agree_{n} : emit 1 jobs_{n} 33 .empty [] [] (fun cs => refutes cs steps_{n}) = true := by decide +kernel"]
+        with tempfile.TemporaryDirectory(dir=".") as directory:
+            p = lean("\n".join(text) + "\n", directory)
+        self.assertEqual(p.returncode, 0, p.stdout[:2000])
+
+
+    def test_clauses_match_for_each_operation(self):
+        """The two encoders give the same clause list, also where constants fold."""
+        rng, text = random.Random(9), ["import Verilog2Lean.Induct", "open Verilog2Lean Circuit Refute Induct",
+                                       "def flat (cs : List Clause) : List Nat := cs.flatMap fun c => match c with",
+                                       "  | .one a => [1, a] | .two a b => [2, a, b] | .tri a b c => [3, a, b, c] | .any as => as.length :: as"]
+        for w in (1, 2, 5):
+            a, b = ("input", w, 1), ("input", w, 2)
+            for second in (b, ("lit", w, rng.getrandbits(w))):
+                terms = [("bin", w, op, a, second) for op in BINARY]
+                terms += [("cmp", 1, op, a, second) for op in ("eq", "ult", "ule", "slt", "sle")]
+                terms += [("cat", 2*w, a, second), ("slice", w, 1, ("cat", 2*w, a, second)), ("inv", w, a),
+                          ("zext", w+2, a), ("sext", w+2, a), ("mux", w, ("input", 1, 3), a, second)]
+                for t in terms:
+                    free = [(w, 1), (w, 2), (1, 3), (t[1], 4)]
+                    goal = ("cmp", 1, "eq", t, ("input", t[1], 4))
+                    clauses, _ = emit(1, [("free", v, 0, i) for v, i in free] + [("goal", ("at", 0, goal))])
+                    numbers = [x for c in clauses for x in (len(c), *c)]
+                    jobs = ", ".join(f".free {v} 0 {i}" for v, i in free) + f", .goal (.at 0 {term(goal)})"
+                    text.append(f"example : emit 1 [{jobs}] 33 .empty [] [] (fun cs => flat cs == {numbers}) = true := by decide +kernel")
+        with tempfile.TemporaryDirectory(dir=".") as directory:
+            p = lean("\n".join(text) + "\n", directory)
+        self.assertEqual(p.returncode, 0, p.stdout[:2000])
+
+
+class Behaviour(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=".")
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+
+    def circuit(self, text):
+        source, out = self.dir/"dut.sv", self.dir/"Dut.lean"
+        source.write_text(text)
+        translate_auto([source], "dut", {}, [], out)
+        return rebuild(out)[0]
+
+    def facts(self, c):
+        found = Findings(c)
+        self.assertIsNone(found.trouble)
+        return found, {f.text for f in found.behaviour.invariant + found.behaviour.relations}
+
+    def test_fifo(self):
+        found, facts = self.facts(self.circuit(FIFO))
+        for fact in ("count[1:0] = wptr - rptr", "count <= 4", "full <-> count = 4", "dout = mem[rptr]",
+                     "rst = 0 and put -> mem'[wptr] = din", "rst = 0 and put = 0 -> mem' = mem",
+                     "rst = 0 and put -> wptr' = wptr + 1"):
+            self.assertIn(fact, facts)
+        text, names, _ = document(found)
+        p = lean(text, self.dir)
+        self.assertEqual(p.returncode, 0, p.stdout[:2000])
+        # The same proofs must fail for a circuit with one changed limit.
+        changed = self.circuit(FIFO.replace("full = count == 4", "full = count == 5"))
+        self.assertEqual(changed.info["registers"], found.c.info["registers"])
+        wrong = text.replace(found.c.emit(), changed.emit())
+        self.assertNotEqual(wrong, text)
+        p = lean(wrong, self.dir)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("behaviour_step", p.stdout)
+
+    def test_queue_keeps_its_order(self):
+        queues = lambda found: [q["text"] for q, _ in found.behaviour.queues]
+        found = self.facts(self.circuit(FIFO))[0]
+        queue = queues(found)
+        self.assertEqual(len(queue), 1)
+        self.assertIn("din enters if put, dout leaves if", queue[0])
+        self.assertIn("behaviour_queue_0_order", document(found)[1])
+        # A buffer of three words in registers, with a flush input and a registered output.
+        ring = """module dut(input clk, input rst, input flush, input push, input pop, input [3:0] din,
+          output reg [3:0] dout, output full, output empty);
+          reg [3:0] a [0:2]; reg [1:0] w, r, n;
+          assign full = n == 3; assign empty = n == 0;
+          wire put = push && !full, take = pop && !empty;
+          always @(posedge clk) begin
+            if (put) a[w] <= din;
+            if (take) dout <= a[r];
+            if (rst || flush) begin w <= 0; r <= 0; n <= 0; end
+            else begin
+              if (put) w <= w == 2 ? 0 : w + 1;
+              if (take) r <= r == 2 ? 0 : r + 1;
+              n <= n + put - take;
+            end
+          end
+        endmodule"""
+        found = self.facts(self.circuit(ring))[0]
+        queue = queues(found)
+        self.assertEqual(len(queue), 1)
+        self.assertIn("flush = 0", queue[0])
+        p = lean(document(found)[0], self.dir)
+        self.assertEqual(p.returncode, 0, p.stdout[:2000])
+        # Pointers and count still agree, but some word changes, or the wrong one leaves.
+        for wrong in (ring.replace("a[w] <= din", "a[w] <= din ^ (w == 1 && r == 1)"), ring.replace("dout <= a[r]", "dout <= a[w]")):
+            self.assertNotEqual(wrong, ring)
+            self.assertFalse(queues(self.facts(self.circuit(wrong))[0]))
+
+    def test_registers_without_a_clock(self):
+        c = self.circuit("""module dut(input clk, input rst, input d, output first, output reg late, output reg [1:0] n);
+          (* gclk *) wire g;
+          assign first = $initstate;
+          always @(posedge g) late <= d;
+          always @(posedge clk) n <= rst ? 0 : n == 2 ? 0 : n + 1;
+        endmodule""")
+        _, facts = self.facts(c)
+        self.assertIn("first = 0", facts)
+        self.assertTrue([x for x in facts if x.endswith("late' = d")], facts)
+
+    def test_assumptions_are_premises(self):
+        source = """module dut(input clk, input rst, input go, output reg [3:0] n);
+          always @(posedge clk) if (rst) n <= 0; else if (go) n <= n + 1;
+          always @(*) if (n == 5) assume (!go);
+          always @(*) assert (n != 9);
+        endmodule"""
+        found, facts = self.facts(self.circuit(source))
+        self.assertIn("n <= 5", facts)
+        text, _, rows = document(found)
+        self.assertIn("assumptions in the source", rows[0]["premise"])
+        self.assertEqual(lean(text, self.dir).returncode, 0)
+        _, facts = self.facts(self.circuit(source.replace("assume (!go)", "assume (1)")))
+        self.assertNotIn("n <= 5", facts)
+
+    def test_induction_over_several_cycles(self):
+        """The assertion only follows from three earlier cycles, because `a` may start anywhere."""
+        source = """module dut(input clk, input rst, input d, output [2:0] q);
+          reg [2:0] a; reg bad; assign q = a;
+          always @(posedge clk) if (rst) begin a <= 0; bad <= 0; end
+            else begin a <= (a == 6) ? 0 : (a == 2) ? 0 : a + 1; bad <= (a == 6); end
+          always @(*) assert (!bad);
+        endmodule"""
+        c = self.circuit(source)
+        explorer = Findings(c, seconds=30).explorer
+        prover = Prover(c)
+        asserted = [Fact(("input", 1, i), "never bad") for i, _ in prover.sim.outputs if i > min(prover.outputs)]
+        deadline, start = time.monotonic() + 30, explorer.starts[0]
+        self.assertFalse(prover.deepen([], asserted, start, None, 1, deadline))
+        found = prover.deepen([], asserted, start, None, 6, deadline)
+        self.assertEqual(found, asserted)
+        result = Result(prover, start, None, found, [])
+        result.depth = 6
+        text = "\n".join(["import Verilog2Lean.Induct", c.emit(), "namespace Generated",
+                          "open Verilog2Lean.Induct Verilog2Lean.Refute", lean_text(result, finish(result))[0], "end Generated", ""])
+        self.assertEqual(lean(text, self.dir).returncode, 0)
+
+    def test_a_missing_reset_gives_no_invariant(self):
+        source = "module dut(input clk, input d, output reg [3:0] n); always @(posedge clk) if (d) n <= n + 3; endmodule"
+        found, facts = self.facts(self.circuit(source))
+        self.assertFalse(found.behaviour.invariant)
+        self.assertIn("d = 0 -> n' = n", facts)
+        self.assertEqual(lean(document(found)[0], self.dir).returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

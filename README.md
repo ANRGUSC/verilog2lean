@@ -33,20 +33,20 @@ python3 -m verilog2lean.prove build/Counter.lean --out build/CountProof.lean
 
 The [counter](examples/counter.sv) resets to zero, holds when disabled and wraps at 11. Inspect the generated theorem in CountProof.lean for its reset premise and the bound it establishes. The separate known-input certificate checks wiring and proves agreement between two interpretations of the same circuit on known inputs.
 
-## Prove assertions without writing an invariant
+## Prove what a design does in every cycle
 
 ```sh
-python3 -m verilog2lean examples/arbiter.sv --top arbiter --auto --out build/Arbiter.lean
-python3 -m verilog2lean.invariants build/Arbiter.lean --out build/ArbiterProof.lean
+python3 -m verilog2lean examples/fifo.sv --top fifo --auto --out build/Fifo.lean
+python3 -m verilog2lean.invariants build/Fifo.lean --out build/FifoProof.lean
 ```
 
-The second command computes which values the [arbiter](examples/arbiter.sv)'s registers can reach from reset, finds that its grant is always zero or one-hot, and proves the three assertions in the source for every later cycle. Lean's kernel checks each claim on all assignments of the relevant bits. [Read how](docs/invariants.md).
+The second command finds and proves facts about the [FIFO](examples/fifo.sv) without any hint, such as `count[2:0] = wptr - rptr`, `count <= 8`, `dout = mem[rptr]`, and when each pointer moves. It proves that the FIFO loses, repeats and reorders no word over any number of cycles. It also proves assertions in the source, as for this [arbiter](examples/arbiter.sv). A SAT solver finds each proof, and Lean's kernel replays it on clauses that it derives from the circuit. [Read how](docs/invariants.md).
 
 ## Use your own design
 
 `--auto` starts from strict settings and adds only the options that a design needs, such as several clocks, latches, bidirectional ports or open values for unknowns. It prints the reason for each and records it beside the model. [The translation guide](docs/translation.md) explains what every option assumes.
 
-The [benchmark](bench/) measures acceptance and simulation agreement on 1,595 modules from 83 public projects. A fifth of them, from separate authors, is held out.
+The [benchmark](bench/) measures acceptance and simulation agreement on 2,136 modules from 130 public projects. Two sets of them, 856 modules from separate authors, are held out.
 
 ## Examples and checks
 
