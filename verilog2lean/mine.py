@@ -722,11 +722,11 @@ class Miner:
 
     # Queues
 
-    def queues(self, limit=4, seconds=6):
+    def queues(self, limit=4, seconds=4):
         """Memories that keep words in order, with the wires that show it."""
-        out, seen, stop = [], set(), time.monotonic() + seconds
+        out, seen, self.stop = [], set(), time.monotonic() + seconds
         for name, words, w, cells, columns in self.buffers() if len(self.pairs) >= 40 else ():
-            if len(out) < limit and name not in seen and time.monotonic() < stop:
+            if len(out) < limit and name not in seen and time.monotonic() < self.stop:
                 q = self.queue(name, words, w, cells, columns)
                 if q:
                     out.append(q)
@@ -791,6 +791,8 @@ class Miner:
             still = set(now)
             dead = [k for k in self.pairs if k not in still]
             for r in ends:
+                if not exact and time.monotonic() > self.stop:
+                    return None
                 pos = [v & (1 << bits_)-1 for v in self.columns[r]]
                 if max(pos) >= words or not all((pos[k+1] - pos[k]) % words < 2 for k in now):
                     continue
@@ -802,6 +804,8 @@ class Miner:
                            [a - b & (1 << n)-1 for a, b in zip(self.columns[j], self.columns[r])], n)
                           for j in ends for n in [self.width[j]] if j != r and n == self.width[r]]
                 for count, name, size, n in sizes:
+                    if not exact and time.monotonic() > self.stop:
+                        return None
                     came = [size[k+1] + g - size[k] for k, g in zip(now, gone)]
                     if set(came) != {0, 1} or any(size[k+1] for k in dead) or max(size) > words or \
                             any(g and not size[k] for k, g in zip(now, gone)):

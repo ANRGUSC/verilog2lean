@@ -600,8 +600,10 @@ def discover(circuit, starts, seconds=60, seed=1):
             # No run meets the assumptions, so every claim would be empty.
             continue
         miner = Miner(circuit, sim, runs, first, start)
+        began = time.monotonic()
         queues = [(q, screen(sim, laws(q), runs, first)) for q in miner.queues()]
         queues = [(q, rows) for q, rows in queues if len(rows) == len(laws(q))]
+        deadline += time.monotonic() - began    # Looking for queues does not shorten the rest.
         depth, shallow = 1, None
         invariant, stop = [], time.monotonic() + (deadline-time.monotonic())*(.6 if n+1 == len(options) else .4)
         if start or initial is not None:
@@ -609,6 +611,10 @@ def discover(circuit, starts, seconds=60, seed=1):
             entered = attempt(prover.entered, guesses, start, initial, stop, rng)
             if entered is None:
                 entered = attempt(prover.entered, prover.light(guesses), start, initial, stop + 5, rng)
+            if entered is None:
+                # Too much at once. The assertions with the simplest guesses may still go through.
+                entered = attempt(prover.entered, prover.light(prover.simple(guesses)), start, initial,
+                                  time.monotonic() + (deadline-time.monotonic())*.3, rng)
             pool = entered or []
             for smaller in (prover.simple, prover.light, None):
                 if not pool:

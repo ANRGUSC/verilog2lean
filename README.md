@@ -46,7 +46,7 @@ The second command finds and proves facts about the [FIFO](examples/fifo.sv) wit
 
 `--auto` starts from strict settings and adds only the options that a design needs, such as several clocks, latches, bidirectional ports or open values for unknowns. It prints the reason for each and records it beside the model. [The translation guide](docs/translation.md) explains what every option assumes.
 
-The [benchmark](bench/) measures acceptance and simulation agreement on 1,595 modules from 83 public projects. A fifth of them, from separate authors, is held out.
+The [benchmark](bench/) measures acceptance and simulation agreement on 2,136 modules from 130 public projects. Two sets of them, 856 modules from separate authors, are held out.
 
 ## Examples and checks
 

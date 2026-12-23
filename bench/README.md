@@ -18,9 +18,10 @@ cores.
 
 ## Sample and split
 
-[projects.json](projects.json) pins 83 projects. The index takes up to 25
+[projects.json](projects.json) pins 83 projects for the first two splits, and 47 for the later
+set `heldout-2`. The index takes up to 25
 modules from each, chosen by a salted hash, and drops testbenches and
-duplicates. This gives 1,595 modules. `manifest_sha256` freezes the list.
+duplicates. This gives 1,595 modules, and 541 in `heldout-2`. `manifest_sha256` freezes the list.
 
 The split is by family, since projects of one author share style and code.
 Projects whose results were read before the split can only be in the
@@ -95,11 +96,65 @@ hints that drop the branch order, and struct members read as new nets. Small
 handwritten designs exposed the undeclared races. A next milestone needs new
 held-out families.
 
-| Automatic proofs | Sequential designs | Invariant or assertion | Reset values only | Faults caught |
-|---|---:|---:|---:|---:|
-| Development, every 8th module | 85 | 47 (55%) | 25 | 198 of 816 |
-| Held out | 206 | 87 (42%) | 67 | 276 of 1,740 |
+### Second held-out set
 
-Lean rejected no claim as false. Three proofs, two of them in development, ran
-out of memory on a shared 8 GB machine. The low catch rate shows that these
-invariants describe control state and are no substitute for a specification.
+With the translator of December 22, `heldout-2` had 322 eligible modules and 321
+accepted (99.7%). Of these, 280 agreed with simulation, 3 agreed up to open bits,
+and in 3 Icarus sided with the model against Verilator. 28 were not compared and 5
+exceeded the time limit. **Two disagreed.** They may be wrong models. Nobody has
+opened them, since that would unseal the set, so their cause is unknown.
+
+## Automatic proofs, December 23, 2026
+
+```sh
+python3 -m bench.proofs --root ../rtl --split development --every 8 --offset 3
+python3 -m bench.proofs --root ../rtl --split heldout-2
+python3 -m bench.proofs --root ../rtl --split heldout-2 --formal
+```
+
+The first held-out set had served one round of work on proofs. So this round
+froze a second one, `heldout-2`, before any change: 541 modules from 29 new
+families. All rows below are commit `fb28a4b`, and each held-out set was scored
+once with it.
+
+| Split | Sequential designs | Invariant or assertion | Any behaviour | Visible faults caught | All faults caught |
+|---|---:|---:|---:|---:|---:|
+| Development, every 8th module | 90 | 56 (62%) | 81 (90%) | 498 of 703 (71%) | 575 of 960 |
+| Held out | 206 | 108 (52%) | 189 (92%) | 1,124 of 1,697 (66%) | 1,208 of 2,124 |
+| Held out, second set | 264 | 142 (54%) | 243 (92%) | 1,367 of 2,158 (63%) | 1,509 of 2,808 |
+| *Before this round:* held out | 206 | 87 (42%) | | | 276 of 1,740 |
+| *Before this round:* second set | 264 | 92 (35%) | | | 375 of 2,136 |
+
+*Any behaviour* also counts designs with only facts about samples or
+transitions. A fault is one random change of a gate, constant or reset value. It is *visible*
+if an output differs in some random run. A fault counts as caught if the same facts
+no longer hold for the changed circuit. Only designs with a checked proof get faults, so
+the totals of two rounds have different denominators. A caught fault shows that
+the facts pin down the behaviour. It does not show that the behaviour is right.
+
+`--formal` takes modules with an `ifdef FORMAL` section, whose authors wrote
+assertions for bounded model checkers or induction with their own helper invariants.
+
+| Split | Designs with assertions | All proved | Assertions proved |
+|---|---:|---:|---:|
+| Development | 47 | 18 | 1,914 of 3,204 |
+| Held out | 9 | 4 | 203 of 231 |
+| Held out, second set | 5 | 2 | 121 of 343 |
+
+These held-out samples are small. 22 development suites do not translate, mostly
+because files with bus properties are missing or incomplete in the public
+repository. The six PicoRV32 suites among the translated ones are nearly the
+same source.
+
+Known weaknesses:
+
+* **The queue theorem did not carry over.** It recognizes 16 of the FIFO modules
+  in the development set and no design in either held-out set, where 25 module
+  names contain fifo or queue. Recognition was built on development FIFOs. The
+  cause is unknown, since no held-out design was opened.
+* In this run the search for queues took time from the search for invariants. One
+  development suite, `axildouble`, fell from 290 assertions to 122, and its proof timed out. A
+  later commit bounds that search, and the solver finds 290 again. Lean then ran out
+  of memory on the 8 GB machine, so they are not checked.
+* Seven designs exceeded a memory limit and three a Lean time limit, counting both tables.
+* Lean rejected no claim as false.
