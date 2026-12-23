@@ -40,7 +40,7 @@ python3 -m verilog2lean examples/fifo.sv --top fifo --auto --out build/Fifo.lean
 python3 -m verilog2lean.invariants build/Fifo.lean --out build/FifoProof.lean
 ```
 
-The second command finds and proves facts about the [FIFO](examples/fifo.sv) without any hint, such as `count[2:0] = wptr - rptr`, `count <= 8`, `dout = mem[rptr]`, and when each pointer moves. It also proves assertions in the source, as for this [arbiter](examples/arbiter.sv). A SAT solver finds each proof, and Lean's kernel replays it on clauses that it derives from the circuit. [Read how](docs/invariants.md).
+The second command finds and proves facts about the [FIFO](examples/fifo.sv) without any hint, such as `count[2:0] = wptr - rptr`, `count <= 8`, `dout = mem[rptr]`, and when each pointer moves. It proves that the FIFO loses, repeats and reorders no word over any number of cycles. It also proves assertions in the source, as for this [arbiter](examples/arbiter.sv). A SAT solver finds each proof, and Lean's kernel replays it on clauses that it derives from the circuit. [Read how](docs/invariants.md).
 
 ## Use your own design
 

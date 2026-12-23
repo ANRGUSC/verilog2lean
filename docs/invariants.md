@@ -17,6 +17,8 @@ Premise: rst = 1 at the first sample
   behaviour_fact_10: rst = 0 and put -> wptr' = wptr + 1
   behaviour_fact_11: rst = 0 and put = 0 -> mem' = mem
   behaviour_fact_12: rst = 0 and put -> mem'[wptr] = din
+  behaviour_queue_0_order: mem is a queue: din enters if put, dout leaves if take, in order,
+    with count words inside (while rst = 0)
 Premise: rst = 1 at any sample
   reset_after: reset sets count = 0, rptr = 0, wptr = 0
 ```
@@ -25,17 +27,43 @@ Nobody supplies these facts. Each line is a Lean theorem about the compiled
 model for every initial state, every input stream and every cycle after one
 that meets the premise. A primed name is the value one cycle later.
 
-There are four kinds:
+There are five kinds:
 
 * **Invariants** restrict the registers at every cycle: ranges, equalities,
   sums and differences, one-hot codes, and implications between conditions.
 * **Sample facts** say how outputs and named wires follow from registers and inputs.
 * **Transitions** say what a register, memory or output does in the next cycle.
+* **Queues** deliver their words in order, for any number of cycles.
 * **Assertions** of the source, if the model exposes them.
 
 `assume` statements of the source become premises that must hold at every
 cycle. The report then names the length of a random run that meets them all. If
 no run meets them, the tool claims nothing, because every claim would be empty.
+
+## Queues
+
+A FIFO must not lose, repeat or reorder words. No statement about one or
+two cycles says that. The tool looks for a buffer (a memory, numbered registers
+or one wide register), the position of its first word, and a count or a second
+position. It then proves a few laws about each cycle, such as "each cell keeps its
+word unless one enters there". [Queue.lean](../Verilog2Lean/Queue.lean) derives
+from them, for any start and any number of cycles:
+
+```text
+words that left ++ words still inside  =  words inside at first ++ words that entered
+```
+
+`..._order` says this about every stretch of cycles in which the queue runs, thus
+without a reset or flush. `..._fresh` says that after a reset or flush the queue
+starts empty, so the words that left are exactly the first ones that entered.
+Neither theorem says that a word leaves at all.
+
+If the wires that announce a push or a pop are not exact, for example because a
+push into a full queue is ignored, the claim uses the pointer itself: a word
+enters if the write position moves.
+
+Not recognized: queues with two clocks, shift registers, buffers of more than 64
+words, and queues that misbehave when they are pushed while full.
 
 ## How facts are found
 
@@ -65,6 +93,7 @@ encoder needs trust. A mistake in either makes the proof fail.
 | --- | --- |
 | [Refute.lean](../Verilog2Lean/Refute.lean) | A checker for reverse unit propagation. `refutes_sound`: no assignment satisfies a refuted clause list. |
 | [Blast.lean](../Verilog2Lean/Blast.lean) | Clauses for every circuit expression at every width. `blast_sound`: the values of a real evaluation satisfy them. |
+| [Queue.lean](../Verilog2Lean/Queue.lean) | From laws about each cycle to the order of all words. |
 | [Induct.lean](../Verilog2Lean/Induct.lean) | A window of consecutive cycles. `check_sound`: premises imply goals in every window. `Claim.holds`: induction over time. |
 
 `view_register`, `view_input` and `view_observe` tie the environment in which
@@ -102,4 +131,7 @@ a checked certificate into a theorem about every cycle.
 * The search proposes fixed forms of facts. It finds no loop invariant of an
   arithmetic unit, for example.
 * Facts start after one reset sample, or from the declared initial values.
+* A reset theorem leaves out registers with very large logic behind them.
+* Concurrent assertions (`assert property`) are refused, not proved. Immediate
+  ones are supported.
 * The import from RTL to the circuit stays trusted, as [described here](translation.md).
