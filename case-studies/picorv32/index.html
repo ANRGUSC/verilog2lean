@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>When a Hardware Interface Does Not Match Its Contract · Verilog2Lean</title>
+<meta name="description" content="A PicoRV32 case study on interface contracts, bounded model checking, RTL simulation, and executable Lean models.">
+<link rel="canonical" href="https://anrgusc.github.io/verilog2lean/case-studies/picorv32/">
+<style>
+*{box-sizing:border-box}body{--ink:#152f43;--teal:#006a60;--mint:#dbf3e9;--line:#c6d4d2;margin:0;background:#faf9f5;color:var(--ink);font:19px/1.68 Georgia,serif}
+main,nav{width:min(91%,754px);margin:auto}nav,aside,figure,small,footer,.tag,.evidence{font:16px/1.5 system-ui,sans-serif}nav{padding:20px 0;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:48px}a{color:var(--teal);text-underline-offset:4px}a:focus-visible{outline:3px solid #ce8214;outline-offset:3px}h1,h2{line-height:1.06;letter-spacing:-.04em}h1{font-size:clamp(43px,7.2vw,67px);margin:16px 0}h2{font-size:clamp(29px,5vw,41px);margin:54px 0 16px}header p{font-size:clamp(23px,4vw,30px);line-height:1.3;margin:14px 0}aside,figure{padding:clamp(15px,3vw,27px);border:1px solid var(--line);border-radius:14px;background:white;margin:30px 0}aside{background:var(--mint);border-left:5px solid var(--teal);font-size:18px}.tag{font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--teal);font-weight:750}.evidence{display:grid;gap:10px;margin:22px 0}.step{padding:15px 17px;border-radius:9px;background:#eef5f1;border:1px solid var(--line)}.step b{display:block;color:var(--teal);font-size:16px}.step span{display:block;margin-top:4px}.connector{text-align:center;color:var(--teal);line-height:1;font-size:23px}.status{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:20px 0}.status div{padding:17px;background:#fff;border:1px solid var(--line);border-radius:10px}.status strong{display:block;margin-bottom:7px;font:700 16px/1.4 system-ui}.status ul{padding-inline-start:20px;margin:0;font-size:17px}figcaption,footer{color:#475d69;margin-top:17px}footer{padding:24px 0 60px;border-top:1px solid var(--line)}@media(max-width:540px){body{font-size:18px}nav,figure,.evidence{font-size:14px}.status{grid-template-columns:1fr}}@media(prefers-color-scheme:dark){body{--ink:#e4e9e8;--teal:#90dbcb;--mint:#1a3f39;--line:#40565b;background:#142229}.step,.status div,figure{background:#1e3037}figcaption,footer{color:#b6caca}}
+</style>
+</head>
+<body>
+<nav aria-label="Verilog2Lean navigation"><b>ANRG USC &nbsp; / &nbsp; Verilog2Lean</b><div><a href="../../">Interactive guide</a> &nbsp; · &nbsp; <a href="https://github.com/ANRGUSC/verilog2lean">GitHub ↗</a></div></nav>
+<main>
+<header>
+<div class="tag">Field notes &nbsp; / &nbsp; Hardware case study</div>
+<h1>When a hardware interface does not match its contract</h1>
+<p>A PicoRV32 case study in combining model checking, simulation, and Lean.</p>
+<small>Bhaskar Krishnamachari · USC · December 22, 2026</small>
+</header>
+<aside><b>TL;DR.</b> While studying PicoRV32, we observed behavior that disagreed with our reading of a documented memory-interface timing guarantee. Bounded model checking surfaced the discrepancy; RTL simulation and an executable Lean model corroborated the observed behavior. The intended scope of the guarantee and the root cause remain open. This is a case study in complementary verification methods, not a claim that Lean discovered the issue or a report of a demonstrated security vulnerability.</aside>
+<h2>Why interface contracts matter</h2>
+<p>Hardware components communicate through interfaces. An interface specification is more than a list of ports: it describes what one component is allowed to assume about the behavior of another. That is particularly important in a processor connected to a memory system.</p>
+<p><a href="https://github.com/YosysHQ/picorv32">PicoRV32</a> supports a look-ahead memory interface intended to make information available before the ordinary memory request. An integrator can use early information to prepare for a transaction. A timing guarantee helps the designer reason about how that information relates to the ordinary interface.</p>
+<p>In our evaluation, we checked a particular documented relationship between the look-ahead announcement and the subsequent ordinary request. We observed a disagreement with the expected timing in the configuration studied. That raised a precise engineering question: does the guarantee apply in every circumstance covered by our check, or is there a condition under which the announcement is allowed not to be followed as anticipated?</p>
+<h2>Three kinds of evidence</h2>
+<p>When a formal check reports a failure in a translated system, it is worth separating the evidence about the property from the evidence about the translation. We used three complementary checks, each with a different role.</p>
+<figure aria-label="Verification evidence flow">
+<div class="tag">01 &nbsp; / &nbsp; From question to evidence</div>
+<div class="evidence">
+<div class="step"><b>State the requirement</b><span>Translate the interface contract into an explicit property, with its scope and assumptions.</span></div>
+<div class="connector" aria-hidden="true">↓</div>
+<div class="step"><b>SymbiYosys and Z3 · Discover</b><span>Bounded symbolic model checking reports a violation of the checked property.</span></div>
+<div class="connector" aria-hidden="true">↓</div>
+<div class="step"><b>Icarus Verilog · Corroborate</b><span>A separate simulation of the original RTL exhibits the same kind of discrepancy.</span></div>
+<div class="connector" aria-hidden="true">↓</div>
+<div class="step"><b>Verilog2Lean · Cross-check</b><span>The executable Lean model reproduces the observed behavior under the corresponding evaluated stimulus.</span></div>
+</div>
+<figcaption>The diagram describes the roles of the tools in the investigation. It is not a reproduction trace.</figcaption>
+</figure>
+<p><b>Bounded model checking.</b> We used a property monitor and a conventional Yosys-based formal workflow, with Z3 as the SMT solver. The model checker surfaced the issue. Different configurations had different verification outcomes, so the finding should not be generalized to all PicoRV32 configurations.</p>
+<p><b>Original RTL simulation.</b> A separate Icarus Verilog simulation reproduced the observed mismatch under a controlled simulation. This establishes that the behavior was not solely an artifact of the Lean translation; it does not settle whether the monitored property had the intended scope.</p>
+<p><b>Executable Lean model.</b> Verilog2Lean produces a model in which a function computes next register values and outputs from the present state and inputs. Running it across steps is a form of simulation. Evaluating the model agreed with the observation from Icarus. This was a replay, <em>not</em> a kernel-checked theorem of the original Verilog or an independent discovery by a Lean proof tactic.</p>
+<h2>What we know, and what we do not</h2>
+<div class="status">
+<div><strong>Supported by the investigation</strong><ul><li>A discrepancy with the checked timing property was observed.</li><li>Original RTL simulation and Lean model evaluation agreed on the behavior.</li></ul></div>
+<div><strong>Still open</strong><ul><li>The intended scope of the interface guarantee.</li><li>The exact cause of the behavior and whether any clarification or change is warranted.</li><li>Any downstream functional impact.</li></ul></div>
+</div>
+<p>We have discussed the finding with PicoRV32’s original author, who indicated that it is OK to make it public.</p>
+<p>In that discussion, processor configuration and the possibility of exceptions to the timing guarantee were relevant questions. The meeting does not establish a root cause, a fix, or endorsement of our interpretation. Depending on the intended contract, a documentation clarification may be the appropriate outcome. We have not established data corruption, a hardware failure, or a security impact.</p>
+<h2>Where mathematical deduction fits</h2>
+<p>RTL model checking is already a powerful technology for finding counterexamples and proving interface properties. Verilog2Lean is meant to complement it, not replace it. Lean provides a language in which to state mathematical properties of executable models and build checked proofs that can be used again in a larger argument.</p>
+<p>For example, a proof that a memory adapter preserves the address throughout an accepted transaction could be combined with a processor-side guarantee about when an address is stable. If the constituent blocks change but continue to meet the same contracts, the system-level argument can be reused. The result still depends on the model and assumptions; the translation boundary must be made explicit.</p>
+<p>Our <a href="../../">interactive adder guide</a> shows a small example of the difference between a solver verdict and a theorem in Lean. A separate <a href="https://github.com/ANRGUSC/verilog2lean/tree/main/examples/picorv32">PicoRV32 proof demonstration</a> explores a positive, scoped guarantee about a synthesized execution circuit. These are distinct from the interface observation reported here.</p>
+<p>The lesson is simple: a verification workflow is strongest when the specification, the evidence, and the confidence each tool actually provides are kept separate.</p>
+<footer>Further reading &nbsp; <a href="https://github.com/ANRGUSC/verilog2lean">Verilog2Lean</a> · <a href="https://github.com/ANRGUSC/verilog2lean/blob/main/docs/translation.md">Translation and assumptions</a> · <a href="https://github.com/ANRGUSC/verilog2lean/blob/main/docs/compiler.md">Compiler theorem</a> · <a href="https://symbiyosys.readthedocs.io/">SymbiYosys</a> · <a href="https://lean-lang.org/">Lean</a></footer>
+</main>
+</body>
+</html>
