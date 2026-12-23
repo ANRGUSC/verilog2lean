@@ -95,21 +95,33 @@ def work(pipe, job):
 
 def supervise(jobs, workers):
     """Results of all jobs. Each has its own process group, a time limit and a memory limit,
-    so one large design cannot take the others down."""
-    todo, running = list(jobs)[::-1], []
-    while todo or running:
+    so one large design cannot take the others down. If all together need too much
+    memory, the largest one starts again later, on its own."""
+    todo, alone, running = list(jobs)[::-1], [], []
+    def start(job):
+        ours, theirs = Pipe(duplex=False)
+        p = Process(target=work, args=(theirs, job))
+        p.start()
+        theirs.close()
+        running.append((p, ours, job, time.time()))
+    def stop(entry, members):
+        for pid in members:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        entry[0].join()
+        running.remove(entry)
+    while todo or running or alone:
         while todo and len(running) < workers:
-            job = todo.pop()
-            ours, theirs = Pipe(duplex=False)
-            p = Process(target=work, args=(theirs, job))
-            p.start()
-            theirs.close()
-            running.append((p, ours, job, time.time()))
+            start(todo.pop())
+        if alone and not running:
+            start(alone.pop())
         time.sleep(.2)
+        sizes = {}
         for entry in list(running):
             p, pipe, job, since = entry
-            d = job[0]
-            row = None
+            d, row = job[0], None
             try:
                 if pipe.poll():
                     row = pipe.recv()
@@ -121,14 +133,14 @@ def supervise(jobs, workers):
             if row is None and sum(members.values()) > (MEMORY if job[1] else LARGE):
                 row = dict(id=d["id"], file=d["file"], grade="memory limit")
             if row is not None:
-                for pid in members:
-                    try:
-                        os.kill(pid, signal.SIGKILL)
-                    except OSError:
-                        pass
-                p.join()
-                running.remove(entry)
+                stop(entry, members)
                 yield row
+            else:
+                sizes[id(entry)] = (sum(members.values()), entry, members)
+        if len(sizes) > 1 and sum(s for s, _, _ in sizes.values()) > LARGE:
+            _, entry, members = max(sizes.values(), key=lambda x: x[0])
+            alone.append(entry[2])
+            stop(entry, members)
 
 
 def suite(d):

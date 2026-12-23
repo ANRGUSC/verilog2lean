@@ -535,9 +535,12 @@ def main():
         result = check(args.model, args.out, args.timeout)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
         parser.exit(1, f"Invariant search failed: {e}\n")
-    for row in result["claims"]:
-        print(f"{row['claim']}: " + (f"assertion {row['assertion']}" if row["assertion"] else row["fact"])
-              + f" [{row['premise']}]")
+    premise = None
+    for row in sorted(result["claims"], key=lambda r: r["kind"] == "reset"):
+        if row["premise"] != premise:
+            premise = row["premise"]
+            print(f"Premise: {premise}")
+        print(f"  {row['claim']}: " + (f"assertion {row['assertion']}" if row["assertion"] else row["fact"]))
     for name in result["unproved_assertions"]:
         print(f"open: {name}")
 

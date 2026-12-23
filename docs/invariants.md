@@ -1,67 +1,105 @@
-# Automatic invariants and assertion proofs
+# Automatic proofs about every cycle
 
 ```sh
-python3 -m verilog2lean examples/arbiter.sv --top arbiter --auto --out build/Arbiter.lean
-python3 -m verilog2lean.invariants build/Arbiter.lean --out build/ArbiterProof.lean
+python3 -m verilog2lean examples/fifo.sv --top fifo --auto --out build/Fifo.lean
+python3 -m verilog2lean.invariants build/Fifo.lean --out build/FifoProof.lean
 ```
 
-For the [arbiter](../examples/arbiter.sv) this prints
+For a small [FIFO](../examples/fifo.sv) this prints, among others,
 
 ```text
-claim_1: reset sets grant = 0, phase = 0, age = 0 [rst_n = 0 at any sample]
-claim_2: grant is zero or one-hot [rst_n = 0 at the first sample]
-claim_3: phase <= 2 [rst_n = 0 at the first sample]
-claim_4: age <= 9 [rst_n = 0 at the first sample]
-claim_5: (grant, phase) in {(0, 0), (1, 1), (2, 1), (4, 1), (0, 2)} [rst_n = 0 at the first sample]
-claim_6: assert:bounded from age <= 9 [rst_n = 0 at the first sample]
-...
+Premise: rst = 1 at the first sample
+  behaviour_0: count <= 8
+  behaviour_1: count[2:0] = wptr - rptr
+  behaviour_fact_0: dout = mem[rptr]
+  behaviour_fact_1: full <-> count = 8
+  behaviour_fact_7: rst = 0 and take and put = 0 -> count' = count - 1
+  behaviour_fact_10: rst = 0 and put -> wptr' = wptr + 1
+  behaviour_fact_11: rst = 0 and put = 0 -> mem' = mem
+  behaviour_fact_12: rst = 0 and put -> mem'[wptr] = din
+Premise: rst = 1 at any sample
+  reset_after: reset sets count = 0, rptr = 0, wptr = 0
 ```
 
-Nobody supplies an invariant. Each claim is a Lean theorem about the compiled
+Nobody supplies these facts. Each line is a Lean theorem about the compiled
 model for every initial state, every input stream and every cycle after one
-sample that satisfies the premise in brackets. The reset claim covers a single
-edge from any state and registers of any width.
+that meets the premise. A primed name is the value one cycle later.
 
-## How a claim is found
+There are four kinds:
 
-The search takes a register or a small group of registers with at most eight
-bits together. It collects the logic behind their next values and splits it
-into at most 16 free bits. Logic that does not fit is cut, and the cut wire
-becomes free. A free wire can take any value, so a cut can lose a true
-invariant and cannot admit a false one. Exact reachability from the reset
-values then yields the set of values that the group can ever hold.
+* **Invariants** restrict the registers at every cycle: ranges, equalities,
+  sums and differences, one-hot codes, and implications between conditions.
+* **Sample facts** say how outputs and named wires follow from registers and inputs.
+* **Transitions** say what a register, memory or output does in the next cycle.
+* **Assertions** of the source, if the model exposes them.
 
-A register without a reset uses its declared initial value. The theorem then
-has the premise that the initial state satisfies the invariant.
+`assume` statements of the source become premises that must hold at every
+cycle. The report then names the length of a random run that meets them all. If
+no run meets them, the tool claims nothing, because every claim would be empty.
 
-## How Lean checks it
+## How facts are found
 
-[Sweep.lean](../Verilog2Lean/Sweep.lean) evaluates the logic on all
-assignments of the free bits at once. A wire bit is a natural number with one
-bit for each assignment, 65,536 for 16 free bits. AND, OR and XOR of these
-numbers evaluate a gate on all assignments in one step. Lean's kernel computes
-such operations on literals directly, so `decide +kernel` finishes in a
-fraction of a second for a typical claim.
+1. The circuit runs on random inputs. They favor constants that the design
+   compares with. If random inputs rarely meet the assumptions, a SAT solver
+   completes them to allowed ones.
+2. [mine.py](../verilog2lean/mine.py) proposes facts that no sample contradicts.
+3. [induct.py](../verilog2lean/induct.py) asks CaDiCaL for a counterexample to
+   "all proposed facts hold now, so they hold in the next cycle". It drops the
+   refuted facts and repeats. The rest is an invariant.
+4. The same loop checks which sample facts and transitions follow.
+5. Facts that follow from others are dropped. Assertions always stay.
 
-| Theorem | Statement |
+If an assertion does not follow from one cycle, the induction may assume three
+or eight cycles in a row.
+
+A second method, [exact reachability](#exact-reachability), adds small register
+groups whose joint values say more.
+
+## How Lean checks them
+
+CaDiCaL writes a proof in LRAT form. Lean's kernel replays it, on clauses that
+it derives from the circuit itself. So neither the solver nor the Python
+encoder needs trust. A mistake in either makes the proof fail.
+
+| File | Content |
 | --- | --- |
-| `sweep_sound` | For every expression and width, each column has the value of the expression at each assignment. |
-| `pattern_testBit`, `row_testBit` | The columns of the free bits enumerate every assignment, and each real state and input is one of them. |
-| `run_fixed` | In an ordered gate list each wire equals its expression over the final wires. |
-| `grow_fits`, `bank_fits` | The table describes the real wires, next state and outputs, whichever wires were cut. |
-| `always_after`, `always_from` | A checked certificate gives the invariant at every cycle. |
-| `goal_after`, `goal_from` | It gives the assertion at every cycle. |
-| `once` | One edge with the start inputs establishes the condition from any state. |
+| [Refute.lean](../Verilog2Lean/Refute.lean) | A checker for reverse unit propagation. `refutes_sound`: no assignment satisfies a refuted clause list. |
+| [Blast.lean](../Verilog2Lean/Blast.lean) | Clauses for every circuit expression at every width. `blast_sound`: the values of a real evaluation satisfy them. |
+| [Induct.lean](../Verilog2Lean/Induct.lean) | A window of consecutive cycles. `check_sound`: premises imply goals in every window. `Claim.holds`: induction over time. |
 
-The theorems use only `propext`, `Classical.choice` and `Quot.sound`. The
-search in Python is untrusted. A wrong set of values fails in the kernel, and a
-[test](../tests/test_invariants.py) confirms this. Three further tests inject a
-fault into the arbiter and require the matching assertion to stay open.
+`view_register`, `view_input` and `view_observe` tie the environment in which
+facts are stated to the state, the inputs and the observed outputs.
+
+The theorems use only `propext`, `Classical.choice` and `Quot.sound`, and never
+`Lean.ofReduceBool`. The checker is written for the kernel: it uses recursors
+and the natural number operations that the kernel computes directly. A step of
+a solver proof costs about a tenth of a millisecond. Proofs are split so that
+each theorem stays within memory.
+
+[Tests](../tests/test_induct.py) compare both encoders clause by clause, and
+require that Lean rejects a correct proof when one constant of the circuit changes.
+
+## Exact reachability
+
+For a register group of at most eight bits, the tool computes every value
+reachable from reset. It splits the logic behind the group into at most 16 free
+bits and cuts what does not fit. A cut wire can take any value, so a cut can
+lose a true invariant and cannot admit a false one.
+
+[Sweep.lean](../Verilog2Lean/Sweep.lean) evaluates the logic on all assignments
+at once. A wire bit is a natural number with one bit for each assignment. The
+kernel computes AND, OR and XOR on these numbers directly. `always_after` turns
+a checked certificate into a theorem about every cycle.
 
 ## Limits
 
-* Multiplication, division and shifts by a variable amount are cut.
-* Registers wider than eight bits take part in reset claims. Otherwise they are only free wires.
+* **A fact says what the design does, not what it should do.** If the design has
+  a bug, the facts describe the bug. Facts help to review a design and to notice
+  a later change. Assertions written by people state intent.
+* Division, remainder and products of two variables wider than ten bits can
+  have any value in a proof.
 * An assertion listed as `open` is not proved. It can be false or beyond the search.
-* An invariant describes what the design does. It need not be what the designer intended.
+* The search proposes fixed forms of facts. It finds no loop invariant of an
+  arithmetic unit, for example.
+* Facts start after one reset sample, or from the declared initial values.
 * The import from RTL to the circuit stays trusted, as [described here](translation.md).
