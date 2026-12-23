@@ -40,37 +40,66 @@ structure Shape (n : Netlist) (lo top : Nat) : Prop where
   unique : (n.next.map (·.id)).Nodup
   apart : ∀ o ∈ n.outputs, ∀ p ∈ reads o.rhs, p.2 < top ∨ ∀ x ∈ n.outputs, x.id ≠ p.2
 
-def rising : Nat → List Binding → Bool
-  | _, [] => true
-  | m, r :: rs => decide (m ≤ r.id) && rising (r.id + 1) rs
+/-- No number occurs twice, and none is in the table. -/
+noncomputable def distinct (bs : List Binding) : Trie Unit → Bool :=
+  @List.rec Binding (fun _ => Trie Unit → Bool) (fun _ => true)
+    (fun b _ ih seen => @Option.rec Unit (fun _ => Bool) (ih (seen.store b.id ())) (fun _ => false) (seen.find b.id)) bs
 
-def shaped (n : Netlist) (lo top : Nat) : Bool :=
+noncomputable def shaped (n : Netlist) (lo top : Nat) : Bool :=
   ordered lo n.gates && ordered top n.outputs && n.gates.all (fun g => decide (g.id < top)) &&
-  n.next.all (fun r => decide (r.id < lo) && under top r.rhs) && decide (lo ≤ top) && rising 0 n.next &&
+  n.next.all (fun r => decide (r.id < lo) && under top r.rhs) && decide (lo ≤ top) && distinct n.next .empty &&
   n.outputs.all (fun o => (reads o.rhs).all fun p => decide (p.2 < top) || n.outputs.all (fun x => x.id != p.2))
 
-theorem rising_nodup {m : Nat} {rs : List Binding} (h : rising m rs = true) :
-    (∀ r ∈ rs, m ≤ r.id) ∧ (rs.map (·.id)).Nodup := by
-  induction rs generalizing m with
+theorem distinct_nodup {bs : List Binding} {seen : Trie Unit} (h : distinct bs seen = true) :
+    (∀ b ∈ bs, seen.get b.id = none) ∧ (bs.map (·.id)).Nodup := by
+  induction bs generalizing seen with
+  | nil => exact ⟨fun _ h => (by cases h), List.nodup_nil⟩
+  | cons b bs ih =>
+    change @Option.rec Unit (fun _ => Bool) (distinct bs (seen.store b.id ())) (fun _ => false) (seen.find b.id) = true at h
+    rw [Trie.find_eq] at h
+    cases free : seen.get b.id with
+    | some x => rw [free] at h; cases h
+    | none =>
+      rw [free] at h
+      obtain ⟨a, n⟩ := ih h
+      have apart : ∀ x ∈ bs, x.id ≠ b.id ∧ seen.get x.id = none := by
+        intro x hx
+        have := a x hx
+        rw [Trie.store_eq, Trie.get_put] at this
+        split at this
+        · cases this
+        · next ne => exact ⟨fun e => ne e.symm, this⟩
+      constructor
+      · intro x hx
+        rcases List.mem_cons.mp hx with e | e
+        · subst e; exact free
+        · exact (apart x e).2
+      · rw [List.map_cons, List.nodup_cons]
+        refine ⟨fun inside => ?_, n⟩
+        obtain ⟨x, hx, e⟩ := List.mem_map.mp inside
+        exact (apart x hx).1 e
+
+theorem ordered_nodup {bs : List Binding} {l : Nat} (h : ordered l bs = true) :
+    (∀ b ∈ bs, l ≤ b.id) ∧ (bs.map (·.id)).Nodup := by
+  induction bs generalizing l with
   | nil => simp
   | cons r rs ih =>
-    simp only [rising, Bool.and_eq_true, decide_eq_true_eq] at h
+    simp only [ordered, Bool.and_eq_true, decide_eq_true_eq] at h
     obtain ⟨a, b⟩ := ih h.2
     constructor
     · intro x hx
       rcases List.mem_cons.mp hx with e | e
-      · subst e; exact h.1
+      · subst e; exact h.1.1
       · have := a x e; omega
     · rw [List.map_cons, List.nodup_cons]
-      refine ⟨?_, b⟩
-      intro inside
+      refine ⟨fun inside => ?_, b⟩
       obtain ⟨x, hx, e⟩ := List.mem_map.mp inside
       have := a x hx; omega
 
 theorem shaped_sound {n : Netlist} {lo top : Nat} (h : shaped n lo top = true) : Shape n lo top := by
   simp only [shaped, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, Bool.or_eq_true,
     bne_iff_ne] at h
-  exact ⟨h.1.1.1.1.1.1, h.1.1.1.1.1.2, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, (rising_nodup h.1.2).2, h.2⟩
+  exact ⟨h.1.1.1.1.1.1, h.1.1.1.1.1.2, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, (distinct_nodup h.1.2).2, h.2⟩
 
 section View
 variable {n : Netlist} {lo top : Nat} (sh : Shape n lo top) (s u : Env)
@@ -139,17 +168,7 @@ theorem results_mem {rows : List Binding} (distinct : (rows.map (·.id)).Nodup) 
 /-- An output shows the observed value. -/
 theorem view_observe {o : Binding} (m : o ∈ n.outputs) :
     view n s u o.width o.id = n.compiledObserve s u o.width o.id := by
-  have below : ∀ (bs : List Binding) (l : Nat), ordered l bs = true → rising l bs = true := by
-    intro bs
-    induction bs with
-    | nil => intro _ _; rfl
-    | cons x xs ih =>
-      intro l ok
-      simp only [ordered, Bool.and_eq_true] at ok
-      simp only [rising, Bool.and_eq_true]
-      exact ⟨ok.1.1, ih _ ok.2⟩
-  have distinct := (rising_nodup (below _ _ sh.outputs)).2
-  rw [Netlist.observe_correct, Sweep.observe_eq, results_mem distinct _ m]
+  rw [Netlist.observe_correct, Sweep.observe_eq, results_mem (ordered_nodup sh.outputs).2 _ m]
   rw [view_output sh s u m]
   apply eval_reads
   intro p hp

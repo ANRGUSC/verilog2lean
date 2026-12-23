@@ -1,0 +1,224 @@
+"""Run a circuit on random stimulus to see which facts might hold.
+
+The circuit terms become one Python function that computes a whole sample.
+Samples only suggest facts and refute wrong ones early. Nothing here is trusted."""
+import random
+
+
+class Coder:
+    """Python source for circuit terms. Deep terms are split over local names."""
+    def __init__(self):
+        self.lines, self.count = [], 0
+
+    def local(self, code):
+        self.count += 1
+        self.lines.append(f"t{self.count} = {code}")
+        return f"t{self.count}"
+
+    def code(self, t):
+        text, depth = self.term(t)
+        return text
+
+    def term(self, t):
+        text, depth = self.build(t)
+        if depth > 12:
+            return self.local(text), 0
+        return text, depth
+
+    def build(self, t):
+        tag, w = t[0], t[1]
+        mask = (1 << w) - 1
+        if tag == "input":
+            return f"w{t[2]}", 0
+        if tag == "lit":
+            return hex(t[2]), 0
+        if tag == "inv":
+            a, d = self.term(t[2])
+            return f"({a} ^ {mask:#x})", d+1
+        if tag == "slice":
+            a, d = self.term(t[3])
+            if t[3][1] == t[2] + w:
+                return f"({a} >> {t[2]})", d+1
+            return f"({a} >> {t[2]} & {mask:#x})", d+1
+        if tag == "zext":
+            return self.term(t[2])
+        if tag == "sext":
+            a, d = self.term(t[2])
+            top = 1 << t[2][1] >> 1
+            return f"(({a} ^ {top:#x}) - {top:#x} & {mask:#x})", d+1
+        if tag == "mux":
+            s, d = self.term(t[2])
+            a, e = self.term(t[3])
+            b, f = self.term(t[4])
+            return f"({a} if {s} else {b})", max(d, e, f)+1
+        if tag == "cat":
+            a, d = self.term(t[2])
+            b, e = self.term(t[3])
+            return f"({a} << {t[3][1]} | {b})", max(d, e)+1
+        op = t[2]
+        a, d = self.term(t[3])
+        b, e = self.term(t[4])
+        deep = max(d, e)+1
+        if tag == "cmp":
+            if op[0] == "s":
+                top = 1 << t[3][1] >> 1
+                a, b = f"({a} ^ {top:#x})", f"({b} ^ {top:#x})"
+            return f"({a} {'==' if op == 'eq' else '<' if op[1:] == 'lt' else '<='} {b})", deep
+        if op in ("and", "or", "xor"):
+            return f"({a} {'&' if op == 'and' else '|' if op == 'or' else '^'} {b})", deep
+        if op in ("add", "sub", "mul"):
+            return f"({a} {'+' if op == 'add' else '-' if op == 'sub' else '*'} {b} & {mask:#x})", deep
+        return f"_{op}({a}, {b}, {w})", deep
+
+
+def _signed(a, w):
+    return a - (1 << w) if a >> (w-1) else a
+
+
+def _shl(a, b, w):
+    return a << b & (1 << w)-1 if b < w else 0
+
+
+def _lshr(a, b, w):
+    return a >> b if b < w else 0
+
+
+def _ashr(a, b, w):
+    return _signed(a, w) >> min(b, w) & (1 << w)-1
+
+
+def _udiv(a, b, w):
+    return a // b if b else 0
+
+
+def _urem(a, b, w):
+    return a % b if b else a
+
+
+def _sdiv(a, b, w):
+    a, b = _signed(a, w), _signed(b, w)
+    q = abs(a) // abs(b) if b else 0
+    return (-q if (a < 0) != (b < 0) else q) & (1 << w)-1
+
+
+def _srem(a, b, w):
+    a, b = _signed(a, w), _signed(b, w)
+    r = abs(a) % abs(b) if b else abs(a)
+    return (-r if a < 0 else r) & (1 << w)-1
+
+
+HELPERS = {f.__name__: f for f in (_shl, _lshr, _ashr, _udiv, _urem, _sdiv, _srem)}
+
+
+def literals(t, out):
+    """Constants of a term by width."""
+    if t[0] == "lit":
+        out.setdefault(t[1], set()).add(t[2])
+    for x in t:
+        if type(x) is tuple:
+            literals(x, out)
+
+
+class Simulator:
+    def __init__(self, circuit):
+        self.c, info = circuit, circuit.info
+        self.registers = [(i, e.w) for i, e in circuit.bindings["next"]]
+        self.inputs = [(r["id"], r["width"]) for k in ("inputs", "choices", "events") for r in info[k]]
+        self.outputs = [(i, e.w) for i, e in circuit.bindings["outputs"]]
+        self.assumed = {r["id"] for r in info["outputs"] if r["name"] in
+                        {x["output"] for x in info["checks"] if x["flavor"] == "assume"}}
+        self.wires = [*self.registers, *self.inputs, *self.outputs]
+        self.place = {i: k for k, (i, _) in enumerate(self.wires)}
+        coder = Coder()
+        tup = lambda names: "(" + "".join(n + ", " for n in names) + ")"
+        for bank in ("gates", "outputs"):
+            for i, e in circuit.bindings[bank]:
+                coder.lines.append(f"w{i} = {coder.code(e.tree)}")
+        nxt = [coder.code(e.tree) for _, e in circuit.bindings["next"]]
+        head = [f"def cycle(s, u):"]
+        if self.registers:
+            head.append(" " + tup(f"w{i}" for i, _ in self.registers) + " = s")
+        if self.inputs:
+            head.append(" " + tup(f"w{i}" for i, _ in self.inputs) + " = u")
+        source = head + [" " + x for x in coder.lines]
+        source.append(f" return {tup(f'w{i}+0' for i, _ in self.wires)}, {tup(n + '+0' for n in nxt)}")
+        space = dict(HELPERS)
+        exec(compile("\n".join(source), "<circuit>", "exec"), space)
+        self.cycle = space["cycle"]
+        self.constants = {}
+        for bank in circuit.bindings.values():
+            for _, e in bank:
+                literals(e.tree, self.constants)
+
+    def word(self, rng, w, now):
+        """Values near the constants and registers of the design reach more behaviour."""
+        if w == 1:
+            return rng.getrandbits(1)
+        r = rng.random()
+        if r < .45 or w > 256:
+            return rng.getrandbits(w)
+        if r < .6:
+            return rng.choice((0, 1, (1 << w)-1, 1 << rng.randrange(w)))
+        if r < .8 and self.constants.get(w):
+            return rng.choice(self.pool[w])
+        same = self.same.get(w)
+        if same and now is not None:
+            return now[rng.choice(same)]
+        return rng.getrandbits(min(w, 4))
+
+    def runs(self, start=(), initial=None, count=24, length=48, seed=1, budget=200000):
+        """Sample sequences. The first sample has the start inputs, or the state has the
+        initial values. Assumptions of the design hold in all samples."""
+        rng = random.Random(seed)
+        self.pool = {w: sorted(v) for w, v in self.constants.items()}
+        self.same = {}
+        for k, (_, w) in enumerate(self.registers):
+            self.same.setdefault(w, []).append(k)
+        start, resets, out = dict(start), dict(start), []
+        cost = len(self.wires) + sum(len(b) for b in self.c.bindings.values())
+        length = max(12, min(length, budget*10 // (cost*count)))
+        for _ in range(count):
+            state = tuple(rng.getrandbits(w) for _, w in self.registers)
+            if initial is not None:
+                state = tuple(initial.get(i, x) for (i, _), x in zip(self.registers, state))
+            odds = {i: rng.choice((.05, .3, .5, .7, .95)) for i, w in self.inputs if w == 1}
+            stay = rng.choice((0, .3, .8))
+            run, u, again = [], None, rng.choice((0, 0, .03))
+            for t in range(length):
+                for _ in range(30):
+                    new = []
+                    for k, (i, w) in enumerate(self.inputs):
+                        if i in resets:
+                            on = t == 0 or rng.random() < again
+                            new.append(resets[i] if on else 1-resets[i] if i not in self.events else rng.getrandbits(1))
+                        elif u is not None and rng.random() < stay:
+                            new.append(u[k])
+                        elif w == 1:
+                            new.append(int(rng.random() < odds[i]))
+                        else:
+                            new.append(self.word(rng, w, state))
+                    view, after = self.cycle(state, tuple(new))
+                    if all(view[self.place[i]] for i in self.assumed):
+                        break
+                else:
+                    break
+                run.append(view)
+                state, u = after, new
+            if len(run) > 1:
+                out.append(run)
+        return out
+
+    @property
+    def events(self):
+        return {r["id"] for r in self.c.info["events"]}
+
+    def follow(self, state, rng, steps):
+        """A few samples from a given state, or fewer if an assumption fails."""
+        out = []
+        for _ in range(steps):
+            view, after = self.cycle(state, tuple(self.word(rng, w, state) for _, w in self.inputs))
+            if not all(view[self.place[i]] for i in self.assumed):
+                break
+            out.append(view)
+            state = after
+        return out
