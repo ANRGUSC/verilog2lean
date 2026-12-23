@@ -9,7 +9,7 @@ import time
 
 from .blast import Blaster, emit, lookup
 from .expr import Unsupported, numeral
-from .mine import ASSERTED, Fact, Miner, const, eq, no, shifted, wire
+from .mine import laws, ASSERTED, Fact, Miner, const, eq, no, shifted, wire
 from .refute import Limit, SPARE, lean_steps, solve
 from .simulate import Coder, HELPERS, Simulator, named_wires
 from .sweep import settled
@@ -431,6 +431,21 @@ class Prover:
             live = [f for f in live if id(f) not in bad]
         return live
 
+    def queue(self, rows, invariant, deadline, rng):
+        """Whether all laws of a queue follow from the invariant."""
+        given, todo = Judge(self.sim, invariant), [rows[k:k+8] for k in range(0, len(rows), 8)]
+        while todo:
+            group = todo.pop(0)
+            try:
+                kept = self.implied(group, invariant, given, deadline, rng)
+            except Limit:
+                kept = None
+            if kept is None and len(group) > 1 and time.monotonic() < deadline:
+                todo[:0] = [group[:len(group)//2], group[len(group)//2:]]
+            elif kept is None or len(kept) < len(group):
+                return False
+        return True
+
     def distinct(self, facts, given, deadline):
         """Drop facts that follow from the others without the circuit."""
         if len(facts) < 2 and not given:
@@ -537,6 +552,7 @@ class Result:
     def __init__(self, prover, start, initial, invariant, relations):
         self.prover, self.start, self.initial = prover, start, initial
         self.invariant, self.relations, self.groups, self.parts = invariant, relations, [], []
+        self.queues = []    # Queues with their laws.
         self.shallow = None # A smaller invariant for ordinary induction, if this one needs more.
         self.depth = 1      # Cycles in a row that the induction assumes.
         self.witness = 0    # Length of a random run that meets the start and all assumptions.
@@ -544,6 +560,11 @@ class Result:
     @property
     def first(self):
         return 1 if self.start else 0
+
+    @property
+    def links(self):
+        """All facts about one or two samples."""
+        return self.relations + [f for _, rows in self.queues for f in rows]
 
 
 def attempt(search, *args):
@@ -571,10 +592,12 @@ def discover(circuit, starts, seconds=60, seed=1):
             # No run meets the assumptions, so every claim would be empty.
             continue
         miner = Miner(circuit, sim, runs, first, start)
+        queues = [(q, screen(sim, laws(q), runs, first)) for q in miner.queues()]
+        queues = [(q, rows) for q, rows in queues if len(rows) == len(laws(q))]
         depth, shallow = 1, None
         invariant, stop = [], time.monotonic() + (deadline-time.monotonic())*(.6 if n+1 == len(options) else .4)
         if start or initial is not None:
-            guesses = prover.affordable(screen(sim, miner.assertions() + miner.invariants(), runs, first))
+            guesses = prover.affordable(screen(sim, miner.assertions() + [f for _, rows in queues for f in rows[:2]] + miner.invariants(), runs, first))
             entered = attempt(prover.entered, guesses, start, initial, stop, rng)
             if entered is None:
                 entered = attempt(prover.entered, prover.light(guesses), start, initial, stop + 5, rng)
@@ -607,13 +630,15 @@ def discover(circuit, starts, seconds=60, seed=1):
                 if more is not None and len(more) > len(invariant):
                     invariant, depth, here = more, deeper, {id(f) for f in more}
                     missing = [f for f in missing if id(f) not in here]
+        queues = [(q, rows) for q, rows in queues if invariant and prover.queue(rows, invariant,
+                  time.monotonic() + (deadline-time.monotonic())*.4, rng)]
         relations = prover.affordable(screen(sim, miner.visible() + miner.transitions(), runs, first), step=True)
         relations = prover.consequences(relations, invariant, deadline, rng) or []
         invariant = prover.distinct(invariant, [], deadline)
         relations = prover.distinct(relations, invariant, deadline)
         result = Result(prover, start, initial, invariant, relations)
-        score = 2*len(invariant) + len(relations) + 50*sum(f.rank == ASSERTED for f in invariant)
-        result.witness, result.depth = max(map(len, runs)), depth
+        score = 2*len(invariant) + len(relations) + 20*len(queues) + 50*sum(f.rank == ASSERTED for f in invariant)
+        result.witness, result.depth, result.queues = max(map(len, runs)), depth, queues
         result.shallow = shallow if depth > 1 else None
         if best is None or score > best[0]:
             best = (score, result)
@@ -738,21 +763,34 @@ def finish(result, seconds=60):
     if len(result.invariant) != before:
         result.relations = p.consequences(result.relations, result.invariant, deadline, random.Random(1))
     both = [("at", k, t) for k in (0, 1) for t in [*p.assumed, *(f.term for f in result.invariant)]]
-    groups = [result.relations[k:k+GROUP] for k in range(0, len(result.relations), GROUP)]
-    result.groups = []
-    while groups:
-        group = groups.pop(0)
-        goals = [("over", f.term) if f.step else ("at", 0, f.term) for f in group]
-        try:
-            proof = certify(p, 2, both, goals, max(1, min(20, deadline-time.monotonic())))
-        except (Limit, Unsupported):
-            proof = None
-        if proof is None or proof[3] > WORK:
-            if len(group) > 1 and time.monotonic() < deadline:
+    def proofs(groups, room, whole=False):
+        """The groups that have a proof, split where it is too long. All or nothing if `whole`."""
+        out = []
+        while groups:
+            group = groups.pop(0)
+            goals = [("over", f.term) if f.step else ("at", 0, f.term) for f in group]
+            try:
+                proof = certify(p, 2, both, goals, max(1, min(20, deadline-time.monotonic())))
+            except (Limit, Unsupported):
+                proof = None
+            if proof is not None and proof[3] <= room:
+                out.append((group, proof))
+            elif len(group) > 1 and time.monotonic() < deadline:
                 groups[:0] = [group[:len(group)//2], group[len(group)//2:]]
-            continue
-        done[f"links_{len(result.groups)}"] = proof
-        result.groups.append(group)
+            elif whole:
+                return None
+        return out
+    queues, result.queues = result.queues, []
+    for q, rows in queues:
+        proved = proofs([rows], PART, True) if result.invariant else None
+        if proved and sum(proof[3] for _, proof in proved) <= ALL:
+            q["groups"] = [group for group, _ in proved]
+            for k, (_, proof) in enumerate(proved):
+                done[f"queue_{len(result.queues)}_{k}"] = proof
+            result.queues.append((q, rows))
+    found = proofs([result.relations[k:k+GROUP] for k in range(0, len(result.relations), GROUP)], WORK)
+    result.groups = [group for group, _ in found]
+    done.update((f"links_{n}", proof) for n, (_, proof) in enumerate(found))
     result.relations = [f for g in result.groups for f in g]
     return done
 
@@ -811,7 +849,7 @@ def transfer(result, circuit):
     prover = Prover(circuit)
     try:
         facts = [[Fact(renamed(f.term, table, f.step), f.text, f.step) for f in group]
-                 for group in (result.invariant, result.relations)]
+                 for group in (result.invariant, result.links)]
         start = tuple((table[i], v) for i, v in result.start)
         initial = result.initial and {table[i]: v for i, v in initial_values(result.prover.c).items()}
     except KeyError:
@@ -827,7 +865,7 @@ def transfer(result, circuit):
 def refuted(result, seed=7):
     """A random run on which some fact fails."""
     sim = result.prover.sim
-    judge = Judge(sim, result.invariant + result.relations)
+    judge = Judge(sim, result.invariant + result.links)
     for r in sim.runs(result.start, result.initial, seed=seed):
         for k in range(result.first, len(r)):
             if judge.one(r[k]) or k+1 < len(r) and judge.two(r[k], r[k+1]):
@@ -978,4 +1016,48 @@ def lean(result, done, name="behaviour"):
             names.append(f"{name}_fact_{count}")
             rows.append(dict(claim=names[-1], fact=f.text, premise=premise, kind="step" if f.step else "sample"))
             count += 1
+    for n, (q, _) in enumerate(result.queues):
+        text, mine = lean_queue(name, n, q, f"{context}{late}")
+        out += text
+        names += mine
+        rows.append(dict(claim=mine[-2], fact=q["text"], premise=premise, kind="queue"))
     return "\n".join(out + [f"#print axioms {n}" for n in names]) + "\n", names, rows
+
+
+def lean_queue(name, n, q, context):
+    """The laws of a queue at every cycle, and what follows for any number of cycles."""
+    mine = f"{name}_queue_{n}"
+    widths = " ".join(str(q[key][1]) for key in ("out", "count", "front"))
+    out = [comment(q["text"]), f"def {mine} : Verilog2Lean.Queue.Queue {widths} where"]
+    out += [f"  {key} := {term(q[key])}" for key in ("live", "count", "front", "put", "take", "data", "out")]
+    out += [f"  delay := {q['delay']}", f"  cells := {listed(map(term, q['cells']))}"]
+    names, given = [], []
+    for k, group in enumerate(q["groups"]):
+        facts = [f"(.over {term(f.term)})" if f.step else f"(.at 0 {term(f.term)})" for f in group]
+        out += [f"def {mine}_{k} : List Fact :=\n  {listed(facts)}",
+                f"theorem {mine}_{k}_given : {name}.gives design {mine}_{k}_proof {mine}_{k} = true := by decide +kernel"]
+        names.append(f"{mine}_{k}_given")
+        given.append(f"Claim.follows {name}_shape {name}_base {name}_step {mine}_{k}_given s u h t late")
+    whole, proof = f"{mine}_{len(given)-1}", given[-1]
+    for k in range(len(given)-2, -1, -1):
+        whole, proof = f"({mine}_{k} ++ {whole})", f"(List.forall_mem_append.mpr ⟨{given[k]}, {proof}⟩)"
+    size = f"(by decide) (by decide)"
+    where = context.replace("(t : Nat)", "").replace(f"(late : {name}.first ≤ t)", "").strip()
+    out += [f"theorem {mine}_same : {mine}.laws = {whole} := by with_unfolding_all rfl",
+            f"theorem {mine}_laws {where} :",
+            f"    ∀ t, {name}.first ≤ t → ∀ f ∈ {mine}.laws, f.Holds 2 (from_ design s u t) :=",
+            f"  fun t late f m => {proof} f ({mine}_same ▸ m)",
+            "/-- The words that left in k samples, and those inside, are those inside at first and those that entered. -/",
+            f"theorem {mine}_order {context} (k : Nat)",
+            f"    (live : ∀ i, i < k → {mine}.live.eval (trace design s u (t+i)) = 1) :",
+            f"    {mine}.left (from_ design s u t) k ++ {mine}.words (trace design s u (t+k)) =",
+            f"      {mine}.words (trace design s u t) ++ {mine}.entered (from_ design s u t) k :=",
+            f"  {mine}.sound {size} s u ({mine}_laws s u h) t late k live",
+            "/-- The same from an empty queue, after a sample in which it did not run. -/",
+            f"theorem {mine}_fresh {context}",
+            f"    (stopped : {mine}.live.eval (trace design s u t) ≠ 1) (k : Nat)",
+            f"    (live : ∀ i, i < k → {mine}.live.eval (trace design s u (t+1+i)) = 1) :",
+            f"    {mine}.left (from_ design s u (t+1)) k ++ {mine}.words (trace design s u (t+1+k)) =",
+            f"      {mine}.entered (from_ design s u (t+1)) k :=",
+            f"  {mine}.fresh {size} s u ({mine}_laws s u h) t late stopped k live"]
+    return out, names + [f"{mine}_same", f"{mine}_laws", f"{mine}_order", f"{mine}_fresh"]

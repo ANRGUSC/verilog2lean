@@ -37,6 +37,36 @@ def implies(guards, p):
     return p
 
 
+def laws(q):
+    """The facts that make a queue, exactly as Queue.laws in Lean writes them."""
+    c, a, cells = q["count"][1], q["front"][1], q["cells"]
+    n, m = len(cells), c+a+2
+    f = lambda k, t: shifted(t, 2, k)
+    wide = lambda t: ("zext", m, t)
+    implies = lambda x, y: ("bin", 1, "or", ("inv", 1, x), y)
+    same = lambda x, y: ("cmp", 1, "eq", x, y)
+    plus = lambda x, y: ("bin", m, "add", x, y)
+    number = lambda v: ("lit", m, v)
+    live, count, front, put, take = q["live"], q["count"], q["front"], q["put"], q["take"]
+    out = [Fact(("cmp", 1, "ule", wide(count), number(n)), f"{q['name']} <= {n}"),
+           Fact(("cmp", 1, "ult", wide(front), number(n)), f"{q['position']} < {n}"),
+           Fact(implies(live, implies(take, ("inv", 1, same(count, ("lit", c, 0))))), "no word leaves an empty queue"),
+           Fact(implies(f(0, live), same(plus(wide(f(1, count)), wide(f(0, take))), plus(wide(f(0, count)), wide(f(0, put))))),
+                "the count is right", True),
+           Fact(implies(f(0, live), ("bin", 1, "or",
+                same(wide(f(1, front)), plus(wide(f(0, front)), wide(f(0, take)))),
+                same(plus(wide(f(1, front)), number(n)), plus(wide(f(0, front)), wide(f(0, take)))))), "the front moves", True),
+           Fact(("bin", 1, "or", f(0, live), same(f(1, count), ("lit", c, 0))), "a stopped queue is empty", True)]
+    end = plus(wide(f(0, front)), wide(f(0, count)))
+    for i, x in enumerate(cells):
+        out.append(Fact(implies(f(0, live), same(f(1, x), ("mux", x[1], ("bin", 1, "and", f(0, put), ("bin", 1, "or",
+            same(end, number(i)), same(end, number(i+n)))), f(0, q["data"]), f(0, x)))), f"cell {i} keeps its word", True))
+    for i, x in enumerate(cells):
+        out.append(Fact(implies(f(0, live), implies(f(0, take), implies(same(wide(f(0, front)), number(i)),
+            same(f(q["delay"], q["out"]), f(0, x))))), f"cell {i} shows when it leaves", True))
+    return out
+
+
 def shifted(t, k, f):
     """The same term about sample f of a window of k samples."""
     if t[0] == "input":
@@ -686,6 +716,108 @@ class Miner:
         if t[0] == "lit":
             return t
         return tuple(Miner.mixed(x, memory) if type(x) is tuple else x for x in t)
+
+    # Queues
+
+    def queues(self, limit=4):
+        """Memories that keep words in order, with the wires that show it."""
+        out = []
+        for r in self.c.info["registers"]:
+            i, words, w = r["id"], r.get("words", 0), r.get("word_width")
+            if r["kind"] == "$mem_v2" and 1 < words <= 64 and r["width"] <= 4096 and len(out) < limit:
+                q = self.queue(i, words, w)
+                if q:
+                    out.append(q)
+        return out
+
+    def queue(self, i, words, w):
+        """How a memory acts as a queue: words lie from a read position on, a counter or the
+        distance of two positions says how many, one enters at the back or leaves at the front."""
+        bits_, cells, mask = (words-1).bit_length(), self.columns[i], (1 << w)-1
+        resets = {j for j, _ in self.resets}
+        ones = [j for j in [*self.inputs, *self.named, *self.registers, *self.outputs] if self.width[j] == 1 and j not in resets]
+        calm = [k for k in self.pairs if all(self.columns[j][k] != v for j, v in self.resets)]
+        base = [(self.w(j), v) for j, v in self.resets]
+        lives = [(base, " and ".join(f"{self.name[j]} = {1-v}" for j, v in self.resets), calm)]
+        for j in [x for x in self.inputs if x in ones][:12]:
+            for v in (1, 0):
+                lives.append((base + [(self.w(j), v)], " and ".join(x for x in (lives[0][1], f"{self.name[j]} = {1-v}") if x),
+                              [k for k in calm if self.columns[j][k] != v]))
+        ends = [j for j in self.registers if bits_ <= self.width[j] <= 16 and j not in self.event]
+        counters = [j for j in [*self.registers, *self.named, *self.outputs] if bits_ <= self.width[j] <= bits_+3
+                    and 0 < max(self.columns[j]) <= words]
+        for stopped, said, now in lives:
+            if len(now) < 40:
+                continue
+            still = set(now)
+            dead = [k for k in self.pairs if k not in still]
+            for r in ends:
+                pos = [v & (1 << bits_)-1 for v in self.columns[r]]
+                if max(pos) >= words or not all((pos[k+1] - pos[k]) % words < 2 for k in now):
+                    continue
+                gone = [pos[k+1] != pos[k] for k in now]
+                if not any(gone):
+                    continue
+                sizes = [(self.w(j), self.name[j], self.columns[j], self.width[j]) for j in counters if j != r]
+                sizes += [(("bin", n, "sub", self.w(j), self.w(r)), f"{self.name[j]} - {self.name[r]}",
+                           [a - b & (1 << n)-1 for a, b in zip(self.columns[j], self.columns[r])], n)
+                          for j in ends for n in [self.width[j]] if j != r and n == self.width[r]]
+                for count, name, size, n in sizes:
+                    came = [size[k+1] + g - size[k] for k, g in zip(now, gone)]
+                    if set(came) != {0, 1} or any(size[k+1] for k in dead) or max(size) > words or \
+                            any(g and not size[k] for k, g in zip(now, gone)):
+                        continue
+                    word = lambda k, j: cells[k] >> (pos[k]+j) % words*w & mask
+                    if not all(word(k+1, j) == word(k, j+g) for k, g in zip(now, gone) for j in range(min(size[k+1], size[k]-g))):
+                        continue
+                    flags = [self.flag(ones, now, f) for f in (came, gone)]
+                    enters = [(k, word(k+1, size[k+1]-1)) for k, c in zip(now, came) if c]
+                    data = self.carries(w, [k for k, _ in enters], [v for _, v in enters])
+                    leaves = [k for k, g in zip(now, gone) if g]
+                    front = [word(k, 0) for k in leaves]
+                    shown = [(self.carries(w, [k+d for k in leaves], front, True), d) for d in (0, 1)]
+                    shown = next(((x, d) for x, d in shown if x is not None), None)
+                    if None in flags or data is None or shown is None:
+                        continue
+                    low = self.w(r) if self.width[r] == bits_ else ("slice", bits_, 0, self.w(r))
+                    live = None
+                    for t, v in stopped:
+                        t = no(t) if v else t
+                        live = t if live is None else ("bin", 1, "and", live, t)
+                    (put, put_name), (take, take_name) = flags
+                    text = (f"{self.name[i]} is a queue: {self.name[data]} enters if {put_name}, {self.name[shown[0]]}"
+                            f"{chr(39) if shown[1] else ''} leaves if {take_name}, in order, with {name} words inside"
+                            + (f" (while {said})" if said else ""))
+                    return dict(live=live or const(1, 1), count=count, name=name, front=low, position=self.name[r],
+                                cells=[("slice", w, x*w, self.w(i)) for x in range(words)], put=put, take=take, data=self.w(data),
+                                out=self.w(shown[0]), delay=shown[1], text=text)
+        return None
+
+    def flag(self, ones, now, want):
+        """A wire, or two of them, with the given values."""
+        want, full = bits(want), (1 << len(now))-1
+        have = [(j, bits([self.columns[j][k] for k in now])) for j in ones]
+        for j, m in have:
+            if m == want:
+                return self.w(j), self.name[j]
+        for j, m in have:
+            if m == full ^ want:
+                return no(self.w(j)), f"not {self.name[j]}"
+        literals = [(self.w(j), self.name[j], m) for j, m in have] + [(no(self.w(j)), f"not {self.name[j]}", full ^ m) for j, m in have]
+        literals = [x for x in literals if x[2] & want == want][:60]
+        for k, a in enumerate(literals):
+            for b in literals[k+1:]:
+                if a[2] & b[2] == want:
+                    return ("bin", 1, "and", a[0], b[0]), f"{a[1]} and {b[1]}"
+        return None
+
+    def carries(self, w, now, want, out=False):
+        """A wire with the given values at the given samples."""
+        order = [*self.outputs, *self.named, *self.registers] if out else [*self.inputs, *self.named, *self.registers]
+        for j in order:
+            if self.width[j] == w and all(self.columns[j][k] == v for k, v in zip(now, want)):
+                return j
+        return None
 
     def visible(self, limit=160):
         """How the outputs and named wires of a sample depend on registers and inputs."""
