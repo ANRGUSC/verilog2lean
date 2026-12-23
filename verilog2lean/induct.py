@@ -597,7 +597,7 @@ def discover(circuit, starts, seconds=60, seed=1):
         depth, shallow = 1, None
         invariant, stop = [], time.monotonic() + (deadline-time.monotonic())*(.6 if n+1 == len(options) else .4)
         if start or initial is not None:
-            guesses = prover.affordable(screen(sim, miner.assertions() + [f for _, rows in queues for f in rows[:2]] + miner.invariants(), runs, first))
+            guesses = prover.affordable(screen(sim, miner.assertions() + [f for q, rows in queues for f in [*rows[:2], *([q["back"]] if q["back"] else [])]] + miner.invariants(), runs, first))
             entered = attempt(prover.entered, guesses, start, initial, stop, rng)
             if entered is None:
                 entered = attempt(prover.entered, prover.light(guesses), start, initial, stop + 5, rng)
@@ -630,8 +630,14 @@ def discover(circuit, starts, seconds=60, seed=1):
                 if more is not None and len(more) > len(invariant):
                     invariant, depth, here = more, deeper, {id(f) for f in more}
                     missing = [f for f in missing if id(f) not in here]
-        queues = [(q, rows) for q, rows in queues if invariant and prover.queue(rows, invariant,
-                  time.monotonic() + (deadline-time.monotonic())*.4, rng)]
+        held = []
+        for q, rows in queues if invariant else ():
+            while q and not prover.queue(rows, invariant, time.monotonic() + (deadline-time.monotonic())*.3, rng):
+                q = q["again"] and q["again"]()
+                rows = laws(q) if q else []
+            if q:
+                held.append((q, rows))
+        queues = held
         relations = prover.affordable(screen(sim, miner.visible() + miner.transitions(), runs, first), step=True)
         relations = prover.consequences(relations, invariant, deadline, rng) or []
         invariant = prover.distinct(invariant, [], deadline)
@@ -782,7 +788,7 @@ def finish(result, seconds=60):
         return out
     queues, result.queues = result.queues, []
     for q, rows in queues:
-        proved = proofs([rows], PART, True) if result.invariant else None
+        proved = proofs([rows], WORK, True) if result.invariant else None
         if proved and sum(proof[3] for _, proof in proved) <= ALL:
             q["groups"] = [group for group, _ in proved]
             for k, (_, proof) in enumerate(proved):

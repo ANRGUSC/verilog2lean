@@ -5,6 +5,8 @@ sample to its registers and inputs, and transitions from one sample to the
 next. All of them are guesses for the prover in induct.py."""
 from collections import Counter
 import math
+import re
+import time
 
 ASSERTED = 9        # Rank of an assertion of the source, which always stays.
 STATES = 4          # Registers up to this width get a condition for each value.
@@ -116,6 +118,7 @@ class Miner:
         self.rows, self.n = rows, len(rows)
         self.columns = dict(zip((i for i, _ in sim.wires), zip(*rows))) if rows else {}
         self.width = dict(sim.wires)
+        self.gates = {i: e.tree for i, e in circuit.bindings["gates"]}
         self.named = [i for i in sim.named if rows and len(set(self.columns[i])) > 1]
         # Pairs of consecutive samples by the position of the first.
         ends, at = [], 0
@@ -689,8 +692,8 @@ class Miner:
 
     def writing(self, i, now, literals, room, quiet, before):
         """Which word of a memory changes, and to what."""
-        words, w = next((a, b) for k, a, b in self.memories() if k == i)
-        if w & (w-1):
+        words, w = next(((a, b) for k, a, b in self.memories() if k == i), (0, 0))
+        if not words or w & (w-1):
             return []
         col, out = self.columns[i], []
         for j in [*self.registers, *self.inputs, *self.named]:
@@ -719,34 +722,70 @@ class Miner:
 
     # Queues
 
-    def queues(self, limit=4):
+    def queues(self, limit=4, seconds=6):
         """Memories that keep words in order, with the wires that show it."""
-        out = []
-        for r in self.c.info["registers"]:
-            i, words, w = r["id"], r.get("words", 0), r.get("word_width")
-            if r["kind"] == "$mem_v2" and 1 < words <= 64 and r["width"] <= 4096 and len(out) < limit:
-                q = self.queue(i, words, w)
+        out, seen, stop = [], set(), time.monotonic() + seconds
+        for name, words, w, cells, columns in self.buffers() if len(self.pairs) >= 40 else ():
+            if len(out) < limit and name not in seen and time.monotonic() < stop:
+                q = self.queue(name, words, w, cells, columns)
                 if q:
                     out.append(q)
+                    seen.add(name)
         return out
 
-    def queue(self, i, words, w):
-        """How a memory acts as a queue: words lie from a read position on, a counter or the
+    def buffers(self):
+        """Possible buffers, as (name, words, word width, cells, their values): memories,
+        numbered registers of equal width, and wide registers cut into equal parts."""
+        rows, groups = {r["id"]: r for r in self.c.info["registers"]}, {}
+        def cut(i, words, w):
+            col, mask = self.columns[i], (1 << w)-1
+            return (self.name[i], words, w, [("slice", w, k*w, self.w(i)) for k in range(words)],
+                    [[v >> k*w & mask for v in col] for k in range(words)])
+        for i, r in rows.items():
+            if r["kind"] == "$mem_v2" and 1 < r["words"] <= 64 and r["width"] <= 4096:
+                yield cut(i, r["words"], r["word_width"])
+            elif r["kind"] not in ("$mem_v2", "$previous"):
+                m = re.fullmatch(r"(.*?)\[?(\d+)(?::(\d+))?\]?(\D*)", self.name[i])
+                if m:
+                    low = int(m[3]) if m[3] else int(m[2])
+                    groups.setdefault((m[1], m[4], r["width"], bool(m[3])), {})[low // (r["width"] if m[3] else 1)] = i
+        for (name, end, w, _), group in groups.items():
+            if 2 <= len(group) <= 64 and sorted(group) == list(range(len(group))) and w*len(group) <= 4096:
+                ids = [group[k] for k in range(len(group))]
+                yield name.rstrip("[_.")+end, len(ids), w, [self.w(i) for i in ids], [self.columns[i] for i in ids]
+        sizes = {1 << self.width[j] >> d for j in self.registers if self.width[j] < 8 for d in (0, 1)}
+        for i, r in rows.items():
+            if r["kind"] not in ("$mem_v2", "$previous") and r["width"] <= 4096:
+                for words in sorted(x for x in sizes if 2 <= x <= 64 and r["width"] % x == 0):
+                    yield cut(i, words, r["width"]//words)
+
+    def queue(self, name, words, w, cells, columns, exact=False):
+        """How a buffer acts as a queue: words lie from a read position on, a counter or the
         distance of two positions says how many, one enters at the back or leaves at the front."""
-        bits_, cells, mask = (words-1).bit_length(), self.columns[i], (1 << w)-1
+        label, name_, bits_ = name, name, (words-1).bit_length()
+        following = {i: self.spelled(e.tree) for i, e in self.c.bindings["next"] if self.width[i] <= 16}
         resets = {j for j, _ in self.resets}
         ones = [j for j in [*self.inputs, *self.named, *self.registers, *self.outputs] if self.width[j] == 1 and j not in resets]
         calm = [k for k in self.pairs if all(self.columns[j][k] != v for j, v in self.resets)]
-        base = [(self.w(j), v) for j, v in self.resets]
-        lives = [(base, " and ".join(f"{self.name[j]} = {1-v}" for j, v in self.resets), calm)]
-        for j in [x for x in self.inputs if x in ones][:12]:
-            for v in (1, 0):
-                lives.append((base + [(self.w(j), v)], " and ".join(x for x in (lives[0][1], f"{self.name[j]} = {1-v}") if x),
-                              [k for k in calm if self.columns[j][k] != v]))
-        ends = [j for j in self.registers if bits_ <= self.width[j] <= 16 and j not in self.event]
+        base = [no(self.w(j)) if v else self.w(j) for j, v in self.resets]
+        spoken = [f"{self.name[j]} = {1-v}" for j, v in self.resets]
+        lives, clock = [(base, spoken, calm)], sorted(self.events)
+        # Another input may empty the queue too, at a clock edge.
+        def stops(j, v):
+            t = self.w(j) if v else no(self.w(j))
+            return no(("bin", 1, "and", self.w(clock[0]), t) if clock else t), f"{self.name[j]} = {1-v}"
+        if len(clock) < 2:
+            inputs = [x for x in self.inputs if x in ones]
+            named = [x for x in inputs if re.search(r"flush|clear|clr|reset|rst|init", self.name[x], re.I)]
+            single = [((j, v),) for v in (1, 0) for j in [*named, *(x for x in inputs[:12] if x not in named)]]
+            for group in single + [((a, 1), (b, 1)) for n, a in enumerate(named[:5]) for b in named[n+1:5]]:
+                keep = [k for k in calm if clock and not self.columns[clock[0]][k] or all(self.columns[j][k] != v for j, v in group)]
+                more = [stops(j, v) for j, v in group]
+                lives.append((base + [t for t, _ in more], spoken + [x for _, x in more], keep))
+        ends = [j for j in self.registers if bits_ <= self.width[j] <= 16]
         counters = [j for j in [*self.registers, *self.named, *self.outputs] if bits_ <= self.width[j] <= bits_+3
                     and 0 < max(self.columns[j]) <= words]
-        for stopped, said, now in lives:
+        for running, spoken, now in lives:
             if len(now) < 40:
                 continue
             still = set(now)
@@ -767,31 +806,78 @@ class Miner:
                     if set(came) != {0, 1} or any(size[k+1] for k in dead) or max(size) > words or \
                             any(g and not size[k] for k, g in zip(now, gone)):
                         continue
-                    word = lambda k, j: cells[k] >> (pos[k]+j) % words*w & mask
+                    word = lambda k, j: columns[(pos[k]+j) % words][k]
                     if not all(word(k+1, j) == word(k, j+g) for k, g in zip(now, gone) for j in range(min(size[k+1], size[k]-g))):
                         continue
-                    flags = [self.flag(ones, now, f) for f in (came, gone)]
+                    if max(size) < 2:
+                        continue
+                    # Only a clock edge moves words, so it is a part of both conditions.
+                    event = self.event.get(r)
+                    edge = [n for n, k in enumerate(now) if event is None or self.columns[event][k]]
+                    if len(edge) < 40 or any((came[n] or gone[n]) for n in set(range(len(now))) - set(edge)):
+                        continue
+                    # Conditions on wires read well. If they fail, the next state tells exactly what happens.
+                    put, take = [None if exact else self.flag(ones, [now[n] for n in edge], [f[n] for n in edge]) for f in (came, gone)]
+                    if following.get(r) is None:
+                        continue
+                    take = take or (no(eq(following[r], self.w(r))), f"{self.name[r]} moves")
+                    if put is None and count[0] == "input" and following.get(count[2]):
+                        more = ("bin", n+2, "add", ("zext", n+2, following[count[2]]), ("zext", n+2, take[0]))
+                        put = no(eq(more, ("zext", n+2, count))), f"{name} says so"
+                    elif put is None and count[0] == "bin" and following.get(count[3][2]):
+                        put = no(eq(following[count[3][2]], count[3])), f"{self.name[count[3][2]]} moves"
+                    said = spoken
+                    if event is not None and put:
+                        put, take = [(("bin", 1, "and", self.w(event), t), text) for t, text in (put, take)]
+                        said = [*spoken, "counting clock edges"]
                     enters = [(k, word(k+1, size[k+1]-1)) for k, c in zip(now, came) if c]
                     data = self.carries(w, [k for k, _ in enters], [v for _, v in enters])
+                    if data is None:
+                        continue
                     leaves = [k for k, g in zip(now, gone) if g]
                     front = [word(k, 0) for k in leaves]
                     shown = [(self.carries(w, [k+d for k in leaves], front, True), d) for d in (0, 1)]
                     shown = next(((x, d) for x, d in shown if x is not None), None)
-                    if None in flags or data is None or shown is None:
+                    if put is None or shown is None:
                         continue
                     low = self.w(r) if self.width[r] == bits_ else ("slice", bits_, 0, self.w(r))
                     live = None
-                    for t, v in stopped:
-                        t = no(t) if v else t
+                    for t in running:
                         live = t if live is None else ("bin", 1, "and", live, t)
-                    (put, put_name), (take, take_name) = flags
-                    text = (f"{self.name[i]} is a queue: {self.name[data]} enters if {put_name}, {self.name[shown[0]]}"
+                    (put, put_name), (take, take_name) = put, take
+                    text = (f"{label} is a queue: {data[1]} enters if {put_name}, {shown[0][1]}"
                             f"{chr(39) if shown[1] else ''} leaves if {take_name}, in order, with {name} words inside"
-                            + (f" (while {said})" if said else ""))
-                    return dict(live=live or const(1, 1), count=count, name=name, front=low, position=self.name[r],
-                                cells=[("slice", w, x*w, self.w(i)) for x in range(words)], put=put, take=take, data=self.w(data),
-                                out=self.w(shown[0]), delay=shown[1], text=text)
+                            + (f" (while {' and '.join(said)})" if said else ""))
+                    again = None if exact else lambda: self.queue(name_, words, w, cells, columns, True)
+                    # Where the next word goes, which the laws need as an invariant.
+                    back, m = None, max(n, bits_) + 2
+                    for j in ends if count[0] == "input" else ():
+                        if j != r and all((a + b) % words == v for a, b, v in zip(pos, size, self.columns[j])):
+                            sum_, at = ("bin", m, "add", ("zext", m, low), ("zext", m, count)), ("zext", m, self.w(j))
+                            back = Fact(("bin", 1, "or", eq(at, sum_), eq(("bin", m, "add", at, const(m, words)), sum_)),
+                                        f"{self.name[j]} = ({self.name[r]} + {name}) mod {words}")
+                            break
+                    return dict(again=again, back=back, live=live or const(1, 1), count=count, name=name, front=low, position=self.name[r],
+                                cells=cells, put=put, take=take, data=data[0],
+                                out=shown[0][0], delay=shown[1], text=text)
         return None
+
+    def spelled(self, t, limit=400):
+        """A term over wires that have a name, or None if it gets long."""
+        room = [limit]
+        def go(t):
+            room[0] -= 1
+            if room[0] < 0:
+                raise OverflowError
+            if t[0] == "input":
+                return t if t[2] in self.width else go(self.gates[t[2]])
+            if t[0] == "lit":
+                return t
+            return tuple(go(x) if type(x) is tuple else x for x in t)
+        try:
+            return go(t)
+        except OverflowError:
+            return None
 
     def flag(self, ones, now, want):
         """A wire, or two of them, with the given values."""
@@ -812,12 +898,45 @@ class Miner:
         return None
 
     def carries(self, w, now, want, out=False):
-        """A wire with the given values at the given samples."""
+        """A word made of wires that has the given values at the given samples, as (term, text)."""
         order = [*self.outputs, *self.named, *self.registers] if out else [*self.inputs, *self.named, *self.registers]
         for j in order:
             if self.width[j] == w and all(self.columns[j][k] == v for k, v in zip(now, want)):
-                return j
-        return None
+                return self.w(j), self.name[j]
+        places = {}
+        for j in order:
+            col = [self.columns[j][k] for k in now]
+            for b in range(self.width[j]):
+                places.setdefault(bits([v >> b & 1 for v in col]), []).append((j, b))
+        need, parts, at = [bits([v >> b & 1 for v in want]) for b in range(w)], [], 0
+        while at < w and len(parts) < 9:
+            best = (0, None)
+            for j, b in places.get(need[at], ())[:200]:
+                n = 1
+                while at+n < w and b+n < self.width[j] and (j, b+n) in places.get(need[at+n], ()):
+                    n += 1
+                best = max(best, (n, (j, b)), key=lambda x: x[0])
+            if not best[0]:
+                n = 0
+                while at+n < w and need[at+n] == need[at] and need[at] in (0, (1 << len(now))-1):
+                    n += 1
+                if not n:
+                    return None
+                v = (1 << n)-1 if need[at] else 0
+                parts.append((const(n, v), f"{n}'h{v:x}"))
+                at += n
+                continue
+            n, (j, b) = best
+            whole = n == self.width[j]
+            parts.append((self.w(j) if whole else ("slice", n, b, self.w(j)),
+                          self.name[j] if whole else f"{self.name[j]}[{b+n-1}:{b}]" if n > 1 else f"{self.name[j]}[{b}]"))
+            at += n
+        if at < w:
+            return None
+        t = parts[0][0]
+        for x, _ in parts[1:]:
+            t = ("cat", x[1]+t[1], x, t)
+        return t, "{" + ", ".join(text for _, text in reversed(parts)) + "}"
 
     def visible(self, limit=160):
         """How the outputs and named wires of a sample depend on registers and inputs."""

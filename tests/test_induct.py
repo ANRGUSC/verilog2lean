@@ -154,6 +154,52 @@ class Behaviour(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("behaviour_step", p.stdout)
 
+    def test_queue_keeps_its_order(self):
+        queues = lambda found: [q["text"] for q, _ in found.behaviour.queues]
+        found = self.facts(self.circuit(FIFO))[0]
+        queue = queues(found)
+        self.assertEqual(len(queue), 1)
+        self.assertIn("din enters if put, dout leaves if", queue[0])
+        self.assertIn("behaviour_queue_0_order", document(found)[1])
+        # A buffer of three words in registers, with a flush input and a registered output.
+        ring = """module dut(input clk, input rst, input flush, input push, input pop, input [3:0] din,
+          output reg [3:0] dout, output full, output empty);
+          reg [3:0] a [0:2]; reg [1:0] w, r, n;
+          assign full = n == 3; assign empty = n == 0;
+          wire put = push && !full, take = pop && !empty;
+          always @(posedge clk) begin
+            if (put) a[w] <= din;
+            if (take) dout <= a[r];
+            if (rst || flush) begin w <= 0; r <= 0; n <= 0; end
+            else begin
+              if (put) w <= w == 2 ? 0 : w + 1;
+              if (take) r <= r == 2 ? 0 : r + 1;
+              n <= n + put - take;
+            end
+          end
+        endmodule"""
+        found = self.facts(self.circuit(ring))[0]
+        queue = queues(found)
+        self.assertEqual(len(queue), 1)
+        self.assertIn("flush = 0", queue[0])
+        p = lean(document(found)[0], self.dir)
+        self.assertEqual(p.returncode, 0, p.stdout[:2000])
+        # Pointers and count still agree, but some word changes, or the wrong one leaves.
+        for wrong in (ring.replace("a[w] <= din", "a[w] <= din ^ (w == 1 && r == 1)"), ring.replace("dout <= a[r]", "dout <= a[w]")):
+            self.assertNotEqual(wrong, ring)
+            self.assertFalse(queues(self.facts(self.circuit(wrong))[0]))
+
+    def test_registers_without_a_clock(self):
+        c = self.circuit("""module dut(input clk, input rst, input d, output first, output reg late, output reg [1:0] n);
+          (* gclk *) wire g;
+          assign first = $initstate;
+          always @(posedge g) late <= d;
+          always @(posedge clk) n <= rst ? 0 : n == 2 ? 0 : n + 1;
+        endmodule""")
+        _, facts = self.facts(c)
+        self.assertIn("first = 0", facts)
+        self.assertTrue([x for x in facts if x.endswith("late' = d")], facts)
+
     def test_assumptions_are_premises(self):
         source = """module dut(input clk, input rst, input go, output reg [3:0] n);
           always @(posedge clk) if (rst) n <= 0; else if (go) n <= n + 1;
