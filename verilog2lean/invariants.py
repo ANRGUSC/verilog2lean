@@ -1,14 +1,16 @@
-"""Discover register invariants by exact reachability, then prove them in Lean.
+"""Discover what a circuit does in every cycle, then prove it in Lean.
 
-For a small group of registers this computes every value reachable from reset,
-with all other logic left free where it does not fit. The resulting set is
-closed under one clock edge by construction. Lean's kernel then rechecks that
-closure over all assignments and derives a theorem for every later cycle.
+Two methods work together. induct.py guesses facts of any width from random
+samples and proves them by induction with a SAT solver. This module computes,
+for a small group of registers, every value reachable from reset, with all
+other logic left free where it does not fit. The resulting set is closed under
+one clock edge by construction. Lean's kernel rechecks both kinds of proof and
+derives theorems for every later cycle.
 
 A separate claim lists every register that the reset sets to a constant.
 
-RTL assertions exposed by --assertions are tried as goals under the invariant
-of the registers that they read."""
+RTL assertions exposed by --assertions are guesses for the first method and
+goals for the second, under the invariant of the registers that they read."""
 import argparse
 import json
 import os
@@ -20,7 +22,9 @@ import time
 
 from .expr import Unsupported, numeral
 from .frontend import digest
+from .induct import discover, finish, follows, lean
 from .known import audit_names
+from .refute import Limit
 from .replay import rebuild
 from .sweep import Cone, Sweep, needs, settled
 
@@ -273,12 +277,12 @@ class Explorer:
             found.append(result)
         return found
 
-    def goals(self, seconds=60):
-        """Assertions, each with registers whose reachable set implies it."""
-        started, proved, open_goals = time.monotonic(), [], []
+    def goals(self, seconds=60, proved=()):
+        """Further assertions, each with registers whose reachable set implies it."""
+        started, already, proved, open_goals = time.monotonic(), proved, [], []
         rows = {r["name"]: r for r in self.c.info["outputs"]}
         for check in self.c.info["checks"]:
-            if check["flavor"] != "assert":
+            if check["flavor"] != "assert" or check["output"] in already:
                 continue
             row, done = rows[check["output"]], False
             t = self.outputs[row["id"]]
@@ -393,10 +397,63 @@ class Explorer:
         return "\n".join(lines), names, said
 
 
-def document(c, results, explorer):
-    head = ["import Verilog2Lean.Sweep\n" + c.emit(), "namespace Generated", "open Verilog2Lean.Sweep",
-            "def marks (ids : List Nat) : Trie Unit := ids.foldl (fun t i => t.put i ()) .empty"]
+class Findings:
+    """Everything that is known about a circuit before Lean checks it."""
+    def __init__(self, circuit, seconds=90, exact=GROUPS):
+        started = time.monotonic()
+        self.c, self.explorer, self.behaviour, self.proofs = circuit, Explorer(circuit), None, {}
+        try:
+            self.behaviour = discover(circuit, self.explorer.starts, seconds*.6)
+            if self.behaviour:
+                self.proofs = finish(self.behaviour, seconds*.3)
+        except (Limit, Unsupported, RecursionError, MemoryError):
+            self.behaviour = None
+        left = max(5, seconds - (time.monotonic()-started))
+        self.reset = self.explorer.resets_all()
+        self.exact = [r for r in self.explorer.discover(exact, left*.6) if not self.known(r)]
+        asserted = {f.text for f in self.behaviour.invariant} if self.behaviour else set()
+        self.goals, self.open = self.explorer.goals(left*.4, asserted)
+
+    def known(self, r):
+        """Whether the behaviour already implies a reachable set."""
+        b = self.behaviour
+        if not b or not b.invariant or r["kind"] == "start" and tuple(sorted(r["start"])) != tuple(sorted(b.start)):
+            return False
+        if r["kind"] == "initial" and b.start:
+            return False
+        try:
+            return follows(b.prover, b.invariant, self.explorer.predicate(r["group"], r["values"]))
+        except Limit:
+            return False
+
+    def __bool__(self):
+        return bool(self.behaviour or self.reset or self.exact or self.goals)
+
+    def assertions(self):
+        """Names of the proved assertions of the source."""
+        named = {x["output"] for x in self.c.info["checks"] if x["flavor"] == "assert"}
+        mine = [f.text for f in self.behaviour.invariant if f.text in named] if self.behaviour else []
+        return mine + [r["name"] for r in self.goals]
+
+
+def document(found):
+    """A Lean file with the model and all claims, the theorem names, and a row for each claim."""
+    c, explorer = found.c, found.explorer
+    head = ["import Verilog2Lean.Sweep\nimport Verilog2Lean.Induct\n" + c.emit(), "namespace Generated"]
     names, rows = ["compiled_trace"], []
+    if found.behaviour:
+        text, mine, rows = lean(found.behaviour, found.proofs)
+        head += ["section", "open Verilog2Lean.Induct Verilog2Lean.Refute", text, "end"]
+        names += mine
+        named = set(found.assertions())
+        for row in rows:
+            row["assertion"] = row["fact"] if row["fact"] in named else None
+            if row["assertion"]:
+                row["kind"] = "assertion"
+    results = ([found.reset] if found.reset else []) + found.exact + found.goals
+    if results:
+        head += ["section", "open Verilog2Lean.Sweep",
+                 "def marks (ids : List Nat) : Trie Unit := ids.foldl (fun t i => t.put i ()) .empty"]
     for k, r in enumerate(results, 1):
         text, mine, said = (explorer.reset_certificate if r["kind"] == "reset" else explorer.certificate)(k, r)
         head.append(text)
@@ -405,12 +462,13 @@ def document(c, results, explorer):
             label = {**{i: x["name"] for i, x in explorer.inputs.items()},
                      **{x["id"]: x["name"] for x in c.info["events"]}}
             return " and ".join(f"{label.get(i, i)} = {v}" for i, v in pairs)
-        rows.append(dict(claim=f"claim_{k}", invariant=said, assertion=r.get("name"),
+        rows.append(dict(claim=f"claim_{k}", fact=said, assertion=r.get("name"),
                          premise=readable(r["start"]) + " at the first sample" if r["kind"] == "start" else
                          readable(r["start"]) + " at any sample" if r["kind"] == "reset" else
-                         "the invariant holds initially, as the declared initial values do" if r["kind"] == "initial" else "none",
-                         kind="reset" if r["kind"] == "reset" else "assertion" if r.get("name") else "invariant",
-                         free_bits=0 if r["kind"] == "reset" else len(r["cone"].bits)))
+                         "the fact holds initially, as the declared initial values do" if r["kind"] == "initial" else "none",
+                         kind="reset" if r["kind"] == "reset" else "assertion" if r.get("name") else "invariant"))
+    if results:
+        head.append("end")
     return "\n".join(head + ["end Generated"]) + "\n", names, rows
 
 
@@ -423,15 +481,12 @@ def check(model, dest, timeout=300):
     report.write_text(json.dumps(result) + "\n")
     started = time.monotonic()
     c, meta = rebuild(model)
-    explorer = Explorer(c)
-    found = explorer.discover()
-    proved, unproved = explorer.goals()
-    reset = explorer.resets_all()
-    if not found and not proved and not reset:
-        result.update(status="nothing found", unproved_assertions=unproved)
+    found = Findings(c)
+    if not found:
+        result.update(status="nothing found", unproved_assertions=found.open)
         report.write_text(json.dumps(result, indent=2) + "\n")
-        raise Unsupported("no invariant or assertion within the search limits")
-    text, expected, rows = document(c, ([reset] if reset else []) + found + proved, explorer)
+        raise Unsupported("no fact or assertion within the search limits")
+    text, expected, rows = document(found)
     dest.write_text(text)
     env = dict(os.environ, LEAN_PATH=str(Path(".lake/build/lib/lean").absolute()))
     searched = time.monotonic() - started
@@ -440,7 +495,7 @@ def check(model, dest, timeout=300):
     dest.with_suffix(".log").write_text(p.stdout)
     names, extra = audit_names(p.stdout)
     ok = p.returncode == 0 and sorted(names) == sorted(expected) and not extra
-    result.update(status="checked" if ok else "unresolved", claims=rows, unproved_assertions=unproved,
+    result.update(status="checked" if ok else "unresolved", claims=rows, unproved_assertions=found.open,
                   unexpected_axioms=extra, model_sha256=meta["lean_sha256"], proof_sha256=digest(text.encode()),
                   search_seconds=round(searched, 3), lean_seconds=round(time.monotonic()-started-searched, 3),
                   peak_child_rss_kib=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
@@ -461,7 +516,7 @@ def main():
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
         parser.exit(1, f"Invariant search failed: {e}\n")
     for row in result["claims"]:
-        print(f"{row['claim']}: " + (f"{row['assertion']} from {row['invariant']}" if row["assertion"] else row["invariant"])
+        print(f"{row['claim']}: " + (f"assertion {row['assertion']}" if row["assertion"] else row["fact"])
               + f" [{row['premise']}]")
     for name in result["unproved_assertions"]:
         print(f"open: {name}")

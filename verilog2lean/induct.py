@@ -1,0 +1,587 @@
+"""Prove facts about every cycle by induction, with a SAT solver and Lean.
+
+The search starts from many guesses (mine.py) and drops every guess that the
+solver refutes, until the rest holds after a reset and is preserved by each
+clock edge. The solver's final proofs are then replayed by Lean's kernel, which
+rebuilds all clauses from the circuit itself (Verilog2Lean/Induct.lean)."""
+import random
+import time
+
+from .blast import Blaster, emit, lookup
+from .expr import Unsupported, numeral
+from .mine import Fact, Miner, const, eq, no, shifted, wire
+from .refute import Limit, SPARE, lean_steps, solve
+from .simulate import Coder, HELPERS, Simulator
+from .sweep import settled
+
+WEIGHT = 24000      # Most variables behind one guess.
+TOTAL = 90000       # Most variables in one solver call.
+
+
+def reads(t, out):
+    if t[0] == "input":
+        out.append(t)
+    elif t[0] != "lit":
+        for x in t:
+            if type(x) is tuple:
+                reads(x, out)
+    return out
+
+
+def weight(t):
+    """About the number of variables that a term needs."""
+    if t[0] in ("input", "lit"):
+        return 0
+    n = sum(weight(x) for x in t if type(x) is tuple)
+    if t[0] == "mux":
+        return n + t[1]
+    if t[0] == "bin":
+        return n + t[1]*(3 if t[2] in ("add", "sub") else 4 if t[2] in ("shl", "lshr", "ashr") and t[4][0] != "lit" else 1)
+    return n + 2*t[3][1] if t[0] == "cmp" else n
+
+
+class Judge:
+    """Facts as Python functions of the values of one or two samples."""
+    def __init__(self, sim, facts):
+        self.facts = facts
+        single = [f for f in facts if not f.step]
+        double = [f for f in facts if f.step]
+        self.one = self.compile(sim, single, False)
+        self.two = self.compile(sim, double, True)
+
+    @staticmethod
+    def compile(sim, facts, step):
+        if not facts:
+            return lambda *views: []
+        coder, used = Coder(), set()
+        rows = []
+        for f in facts:
+            used.update(t[2] for t in reads(f.term, []))
+            rows.append(coder.code(f.term))
+        head = ["def judge(a, b=None):"]
+        for i in sorted(used):
+            head.append(f" w{i} = {'ab'[i % 2]}[{sim.place[i//2]}]" if step else f" w{i} = a[{sim.place[i]}]")
+        body = [" " + x for x in coder.lines] + [" return [" + ", ".join(rows) + "]"]
+        space = dict(HELPERS)
+        exec(compile("\n".join(head+body), "<facts>", "exec"), space)
+        judge = space["judge"]
+        return lambda *views: [f for f, ok in zip(facts, judge(*views)) if not ok]
+
+
+class Prover:
+    def __init__(self, circuit, sim=None):
+        self.c = circuit
+        self.sim = sim or Simulator(circuit)
+        self.gates = {i: e.tree for i, e in circuit.bindings["gates"]}
+        self.outputs = {i: e.tree for i, e in circuit.bindings["outputs"]}
+        self.next = {i: e.tree for i, e in circuit.bindings["next"]}
+        self.order = {i: k for k, i in enumerate(self.next)}
+        self.known = {}
+        self.assumed = [wire(1, i) for i in sorted(self.sim.assumed)]
+        self.calls = 0
+
+    def info(self, t_id, bank):
+        key = (bank, t_id)
+        if key not in self.known:
+            t = getattr(self, bank)[t_id]
+            self.known[key] = (sorted({(x[1], x[2]) for x in reads(t, [])}), weight(t))
+        return self.known[key]
+
+    # Unrolling
+
+    def cone(self, roots, k, cap=None):
+        """Parts of each sample behind terms given as (sample, term). Sample None means
+        a term over the whole window. None if it needs more than cap variables."""
+        parts = [dict(free={}, gates=set(), outputs=set(), next=set()) for _ in range(k)]
+        total, todo, seen = 0, [], set()
+        for f, t in roots:
+            total += weight(t)
+            for x in reads(t, []):
+                todo.append((x[1], *((x[2], f) if f is not None else (x[2]//k, x[2] % k))))
+        while todo:
+            w, i, f = todo.pop()
+            if (i, f) in seen:
+                continue
+            seen.add((i, f))
+            if i in self.gates or i in self.outputs:
+                bank = "gates" if i in self.gates else "outputs"
+                parts[f][bank].add(i)
+                more, n = self.info(i, bank)
+                todo += [(v, j, f) for v, j in more]
+            elif i in self.next and f > 0:
+                parts[f-1]["next"].add(i)
+                more, n = self.info(i, "next")
+                todo += [(v, j, f-1) for v, j in more]
+            else:
+                parts[f]["free"][i] = w
+                n = w
+            total += n
+            if cap is not None and total > cap:
+                return None
+        for p in parts:
+            p["free"] = sorted((i, w) for i, w in p["free"].items())
+            p["gates"], p["outputs"] = sorted(p["gates"]), sorted(p["outputs"])
+            p["next"] = sorted(p["next"], key=self.order.get)
+        return parts
+
+    def jobs(self, parts):
+        out = []
+        for f, p in enumerate(parts):
+            out += [("free", w, f, i) for i, w in p["free"]]
+            for bank in ("gates", "outputs"):
+                table = getattr(self, bank)
+                out += [("wire", table[i][1], f, i, f, table[i]) for i in p[bank]]
+            if f+1 < len(parts):
+                out += [("wire", self.next[i][1], f+1, i, f, self.next[i]) for i in p["next"]]
+        return out
+
+    # Search
+
+    def encode(self, facts, k):
+        """Clauses of the window with a literal for each fact, given as (key, sample, term)."""
+        roots = [(f, t) for _, f, t in facts]
+        parts = self.cone(roots, k)
+        b, o, table = Blaster(), SPARE+1, {}
+        for job in self.jobs(parts):
+            if job[0] == "free":
+                _, w, f, i = job
+                table[k*i+f] = [2*(o+j) for j in range(w)]
+                o += w
+            else:
+                _, w, f, i, src, t = job
+                table[k*i+f], o = b.blast(lambda j: table[k*j+src], t, o)
+        lits = {}
+        for key, f, t in facts:
+            word, o = b.blast(lookup(table, k, (("at", f) if f is not None else ("over",))), t, o)
+            lits[key] = word[-1]
+        return b.out, o, table, lits
+
+    def sample(self, table, model, k, f, rng):
+        """State and inputs of one sample in a solver model. Bits without a variable are random."""
+        def value(i, w):
+            word = table.get(k*i+f)
+            if word is None:
+                return rng.getrandbits(w)
+            v = 0
+            for j, l in enumerate(word):
+                v |= int(l == 65 or l > 65 and model[l >> 1] != (l & 1)) << j
+            return v
+        return (tuple(value(i, w) for i, w in self.sim.registers), tuple(value(i, w) for i, w in self.sim.inputs))
+
+    def ask(self, clauses, variables, units, goal, seconds=20):
+        self.calls += 1
+        return solve(clauses + [(u,) for u in units] + [tuple(goal)], variables, seconds)[0]
+
+    @staticmethod
+    def true(model, l):
+        return l == 65 or l > 65 and model[l >> 1] != (l & 1)
+
+    def reachable(self, facts, deadline, rng):
+        """Drop guesses until the rest is preserved by every edge."""
+        live = list(facts)
+        if not live:
+            return []
+        a = [((n, 0), 0, f.term) for n, f in enumerate(live)] + [((n, 1), 1, f.term) for n, f in enumerate(live)]
+        a += [(("assume", f, n), f, t) for f in (0, 1) for n, t in enumerate(self.assumed)]
+        clauses, variables, table, lits = self.encode(a, 2)
+        fixed = [l for key, l in lits.items() if key[0] == "assume"]
+        index = {id(f): n for n, f in enumerate(live)}
+        while live:
+            if time.monotonic() > deadline:
+                return None
+            model = self.ask(clauses, variables, fixed + [lits[index[id(f)], 0] for f in live],
+                             [lits[index[id(f)], 1] ^ 1 for f in live])
+            if model is None:
+                return live
+            bad = {id(f) for f in live if not self.true(model, lits[index[id(f)], 1])}
+            bad |= self.replay(live, table, model, 2, rng, bad)
+            live = [f for f in live if id(f) not in bad]
+        return live
+
+    def replay(self, live, table, model, k, rng, bad):
+        """Follow a counterexample in the simulator, which often refutes more guesses."""
+        state, u = self.sample(table, model, k, 0, rng)
+        view, after = self.sim.cycle(state, u)
+        judge = Judge(self.sim, live)
+        if not all(view[self.sim.place[t[2]]] for t in self.assumed) or judge.one(view):
+            return set()
+        out = set(bad)
+        _, u = self.sample(table, model, k, 1, rng)
+        view, after = self.sim.cycle(after, u)
+        if not all(view[self.sim.place[t[2]]] for t in self.assumed):
+            return out
+        out |= {id(f) for f in judge.one(view)}
+        for _ in range(3):
+            for view in self.sim.follow(after, rng, 12):
+                out |= {id(f) for f in judge.one(view)}
+        return out
+
+    def entered(self, facts, start, initial, deadline, rng):
+        """Drop guesses that fail at the first claimed sample."""
+        live, k = list(facts), 1 if initial is not None else 2
+        begin = self.beginning(start, initial)
+        a = [(n, k-1, f.term) for n, f in enumerate(live)] + [(("begin", n), 0, t) for n, t in enumerate(begin)]
+        a += [(("assume", f, n), f, t) for f in range(k) for n, t in enumerate(self.assumed)]
+        if not live:
+            return []
+        clauses, variables, _, lits = self.encode(a, k)
+        fixed = [l for key, l in lits.items() if type(key) is tuple]
+        index = {id(f): n for n, f in enumerate(live)}
+        while live:
+            if time.monotonic() > deadline:
+                return None
+            model = self.ask(clauses, variables, fixed, [lits[index[id(f)]] ^ 1 for f in live])
+            if model is None:
+                return live
+            live = [f for f in live if self.true(model, lits[index[id(f)]])]
+        return live
+
+    def consequences(self, facts, invariant, deadline, rng):
+        """Drop guesses about one or two samples that do not follow from the invariant."""
+        live = list(facts)
+        if not live:
+            return []
+        a = [((n,), None if f.step else 0, f.term) for n, f in enumerate(live)]
+        a += [(("given", f, n), f, g.term) for f in (0, 1) for n, g in enumerate(invariant)]
+        a += [(("assume", f, n), f, t) for f in (0, 1) for n, t in enumerate(self.assumed)]
+        clauses, variables, table, lits = self.encode(a, 2)
+        fixed = [l for key, l in lits.items() if len(key) == 3]
+        index = {id(f): n for n, f in enumerate(live)}
+        while live:
+            if time.monotonic() > deadline:
+                return None
+            model = self.ask(clauses, variables, fixed, [lits[index[id(f)],] ^ 1 for f in live])
+            if model is None:
+                return live
+            live = [f for f in live if self.true(model, lits[index[id(f)],])]
+        return live
+
+    def distinct(self, facts, given, deadline):
+        """Drop facts that follow from the others without the circuit."""
+        if len(facts) < 2 and not given:
+            return facts
+        gates, outputs, following = self.gates, self.outputs, self.next
+        self.gates, self.outputs, self.next = {}, {}, {}
+        try:
+            a = [((n,), None if f.step else 0, f.term) for n, f in enumerate(facts)]
+            a += [(("given", n, k), k, f.term) for n, f in enumerate(given) for k in (0, 1)]
+            clauses, variables, _, lits = self.encode(a, 2)
+        finally:
+            self.gates, self.outputs, self.next = gates, outputs, following
+        clauses = clauses + [(l,) for key, l in lits.items() if len(key) == 3]
+        keep = set(range(len(facts)))
+        for n in sorted(keep, key=lambda n: (facts[n].rank, -len(facts[n].text), -n)):
+            if time.monotonic() > deadline:
+                break
+            try:
+                model = self.ask(clauses, variables, [lits[m,] for m in keep if m != n], [lits[n,] ^ 1], 2)
+            except Limit:
+                continue
+            if model is None:
+                keep.discard(n)
+        return [f for n, f in enumerate(facts) if n in keep]
+
+    def beginning(self, start, initial):
+        if initial is None:
+            return [wire(1, i) if v else no(wire(1, i)) for i, v in start]
+        widths = dict(self.sim.registers)
+        return [eq(wire(widths[i], i), const(widths[i], v)) for i, v in sorted(initial.items())]
+
+    def affordable(self, facts, step=False):
+        """Drop guesses that depend on too much logic, and stop at the total."""
+        out, total = [], 0
+        for f in facts:
+            parts = self.cone([(None if f.step else 0 if step else 1, f.term)], 2, WEIGHT)
+            if parts is not None:
+                out.append(f)
+        while out and self.cone([(None if f.step else 0 if step else 1, f.term) for f in out], 2, TOTAL) is None:
+            out = out[:len(out)*2//3]
+        return out
+
+
+def screen(sim, facts, runs, first):
+    """Guesses that hold in all samples."""
+    bad = set()
+    live = facts
+    for r in runs:
+        judge = Judge(sim, live)
+        for k in range(first, len(r)):
+            bad |= {id(f) for f in judge.one(r[k])}
+            if k+1 < len(r):
+                bad |= {id(f) for f in judge.two(r[k], r[k+1])}
+        if bad:
+            live = [f for f in live if id(f) not in bad]
+            bad = set()
+    return live
+
+
+def initial_values(circuit):
+    """Registers with a declared initial value for every bit."""
+    out = {}
+    for r in circuit.info["registers"]:
+        init = r.get("init")
+        if init is not None and "x" not in init and r["width"] <= 4096:
+            out[r["id"]] = int(init, 2)
+    return out
+
+
+def beginnings(circuit, starts, following):
+    """Ways to begin: reset inputs in the first sample, or the declared initial values."""
+    out, best = [], None
+    for start in starts:
+        values, _ = settled(circuit, start, following)
+        if values and (best is None or len(values) > best[0]):
+            best = (len(values), start)
+    if best:
+        out.append((best[1], None))
+    initial = initial_values(circuit)
+    if initial:
+        out.append(((), initial))
+    return out or [((), None)]
+
+
+class Result:
+    """Facts that the solver confirmed, with the way the circuit begins."""
+    def __init__(self, prover, start, initial, invariant, relations):
+        self.prover, self.start, self.initial = prover, start, initial
+        self.invariant, self.relations = invariant, relations
+
+    @property
+    def first(self):
+        return 1 if self.start else 0
+
+
+def discover(circuit, starts, seconds=60, seed=1):
+    """The best set of proved facts over the possible beginnings, or None."""
+    if not circuit.bindings["next"]:
+        return None
+    prover = Prover(circuit)
+    sim, rng = prover.sim, random.Random(seed)
+    deadline, best = time.monotonic() + seconds, None
+    options = beginnings(circuit, starts, prover.next)
+    for n, (start, initial) in enumerate(options):
+        first = 1 if start else 0
+        runs = sim.runs(start, initial, seed=seed)
+        if not runs:
+            continue
+        miner = Miner(circuit, sim, runs, first, start)
+        invariant, stop = [], time.monotonic() + (deadline-time.monotonic())*(.6 if n+1 == len(options) else .4)
+        if start or initial is not None:
+            guesses = prover.affordable(screen(sim, miner.assertions() + miner.invariants(), runs, first))
+            entered = prover.entered(guesses, start, initial, stop, rng)
+            if entered:
+                invariant = prover.reachable(entered, stop, rng) or []
+        relations = prover.affordable(screen(sim, miner.visible() + miner.transitions(), runs, first), step=True)
+        relations = prover.consequences(relations, invariant, deadline, rng) or []
+        invariant = prover.distinct(invariant, [], deadline)
+        relations = prover.distinct(relations, invariant, deadline)
+        result = Result(prover, start, initial, invariant, relations)
+        score = 2*len(invariant) + len(relations)
+        if best is None or score > best[0]:
+            best = (score, result)
+        if time.monotonic() > deadline:
+            break
+    return best[1] if best and best[0] else None
+
+
+def finish(result, seconds=60):
+    """Refutations for the start, the step and the relations, as (uses, Lean text, clauses, hints)."""
+    p, k0 = result.prover, result.first+1
+    always = [("at", f, t) for f in range(2) for t in p.assumed]
+    begin = [("at", 0, t) for t in p.beginning(result.start, result.initial)]
+    fact = lambda f, k: ("over", f.term) if f.step else ("at", k, f.term)
+    out = {}
+    if result.invariant:
+        out["base"] = (k0, begin + always[:k0*len(p.assumed)], [fact(f, k0-1) for f in result.invariant])
+        out["step"] = (2, always + [fact(f, 0) for f in result.invariant], [fact(f, 1) for f in result.invariant])
+    if result.relations:
+        both = [("at", k, t) for k in (0, 1) for t in [*p.assumed, *(f.term for f in result.invariant)]]
+        out["relations"] = (2, both, [fact(f, 0) for f in result.relations])
+    done = {}
+    for name, (k, given, goals) in out.items():
+        parts = p.cone([(f[1] if f[0] == "at" else None, f[-1]) for f in given + goals], k)
+        clauses, variables = emit(k, p.jobs(parts) + [("given", f) for f in given] + [("goal", f) for f in goals])
+        _, steps = solve(clauses, variables, seconds, proof=True)
+        done[name] = (parts, lean_steps(steps, variables, clauses), len(clauses), sum(len(h) for _, h in steps))
+    return done
+
+
+def renamed(t, table, step):
+    """A term with other wire numbers. KeyError if a wire has no counterpart."""
+    if t[0] == "input":
+        return ("input", t[1], 2*table[t[2]//2] + t[2] % 2 if step else table[t[2]])
+    if t[0] == "lit":
+        return t
+    return tuple(renamed(x, table, step) if type(x) is tuple else x for x in t)
+
+
+def wires(circuit):
+    """Wire numbers by kind and name."""
+    out = {}
+    for bank in ("inputs", "registers", "choices", "events", "outputs"):
+        for r in circuit.info[bank]:
+            out.setdefault((bank, r["name"], r["width"]), r["id"])
+    return out
+
+
+def transfer(result, circuit):
+    """The same facts about a changed circuit, matched by names, or None."""
+    theirs = wires(circuit)
+    table = {i: theirs[key] for key, i in wires(result.prover.c).items() if key in theirs}
+    prover = Prover(circuit)
+    try:
+        facts = [[Fact(renamed(f.term, table, f.step), f.text, f.step) for f in group]
+                 for group in (result.invariant, result.relations)]
+        start = tuple((table[i], v) for i, v in result.start)
+        initial = result.initial and {table[i]: v for i, v in initial_values(result.prover.c).items()}
+    except KeyError:
+        return None
+    if initial:
+        declared = initial_values(circuit)
+        initial = {i: declared.get(i, v) for i, v in initial.items()}
+    return Result(prover, start, initial, *facts)
+
+
+def refuted(result, seed=7):
+    """A random run on which some fact fails."""
+    sim = result.prover.sim
+    judge = Judge(sim, result.invariant + result.relations)
+    for r in sim.runs(result.start, result.initial, seed=seed):
+        for k in range(result.first, len(r)):
+            if judge.one(r[k]) or k+1 < len(r) and judge.two(r[k], r[k+1]):
+                return True
+    return False
+
+
+def broken(result, seconds=20):
+    """Whether the solver finds a gap in the same proof on this circuit."""
+    p, k0 = result.prover, result.first+1
+    always = [(("a", f, n), f, t) for f in (0, 1) for n, t in enumerate(p.assumed)]
+    begin = [(("b", n), 0, t) for n, t in enumerate(p.beginning(result.start, result.initial))]
+    j = lambda k, tag: [((tag, k, n), k, f.term) for n, f in enumerate(result.invariant)]
+    parts = []
+    if result.invariant:
+        parts.append((k0, begin + always[:k0*len(p.assumed)], j(k0-1, "goal")))
+        parts.append((2, always + j(0, "j"), j(1, "goal")))
+    if result.relations:
+        parts.append((2, always + j(0, "j") + j(1, "j"),
+                      [(("goal", n), None if f.step else 0, f.term) for n, f in enumerate(result.relations)]))
+    for k, given, goals in parts:
+        clauses, variables, _, lits = p.encode(given + goals, k)
+        if p.ask(clauses, variables, [lits[key] for key, _, _ in given], [lits[key] ^ 1 for key, _, _ in goals], seconds):
+            return True
+    return False
+
+
+def observable(circuit, changed, start, initial, seed=11):
+    """Whether some random run shows a difference on an output other than an assertion."""
+    a, b = Simulator(circuit), Simulator(changed)
+    mine, theirs = wires(circuit), wires(changed)
+    back = {i: mine[key] for key, i in theirs.items() if key in mine}
+    checks = {x["output"] for x in circuit.info["checks"]}
+    outputs = [(a.place[i], b.place[theirs[key]]) for key, i in mine.items()
+               if key[0] == "outputs" and key in theirs and key[1] not in checks]
+    where = lambda i: a.place.get(back.get(i))
+    registers, inputs = [where(i) for i, _ in b.registers], [where(i) for i, _ in b.inputs]
+    for r in a.runs(start, initial, seed=seed):
+        state = tuple(0 if k is None else r[0][k] for k in registers)
+        for v in r:
+            view, state = b.cycle(state, tuple(0 if k is None else v[k] for k in inputs))
+            if any(v[x] != view[y] for x, y in outputs):
+                return True
+    return False
+
+
+def term(t):
+    """Print a tuple term in the syntax of Verilog2Lean.Circuit.Expr."""
+    tag, w = t[0], t[1]
+    if tag == "input":
+        return f"(.input {t[2]} : Expr {w})"
+    if tag == "lit":
+        return f"(.lit ({numeral(t[2])}#{w}) : Expr {w})"
+    if tag == "slice":
+        return f"(.slice {t[2]} {term(t[3])} : Expr {w})"
+    if tag in ("zext", "sext"):
+        return f"(.{tag} {term(t[2])} : Expr {w})"
+    if tag == "cat":
+        return f"(.cat (m := {t[2][1]}) (n := {t[3][1]}) {term(t[2])} {term(t[3])})"
+    if tag == "inv":
+        return f"(.inv {term(t[2])})"
+    if tag == "mux":
+        return f"(.mux {term(t[2])} {term(t[3])} {term(t[4])})"
+    return f"(.{tag} .{t[2]} {term(t[3])} {term(t[4])})"
+
+
+def follows(prover, facts, claim):
+    """Whether facts about one sample imply another, without the circuit."""
+    left = [f for f in facts if not f.step]
+    keep = prover.distinct([Fact(claim, "", rank=0)], left, time.monotonic()+5) if left else [claim]
+    return not keep
+
+
+def listed(items, indent="    "):
+    return "[" + (",\n" + indent).join(items) + "]"
+
+
+def uses(parts):
+    numbers = lambda xs: "[" + ", ".join(map(str, xs)) + "]"
+    rows = []
+    for p in parts:
+        free = "[" + ", ".join(f"({w}, {i})" for i, w in p["free"]) + "]"
+        rows.append(f"⟨{free}, {numbers(p['gates'])}, {numbers(p['outputs'])}, {numbers(p['next'])}⟩")
+    return listed(rows)
+
+
+def comment(text):
+    return "/-- " + text.replace("-/", "- /").replace("/-", "/ -") + " -/"
+
+
+def lean(result, done, name="behaviour"):
+    """Lean text for the proved facts, the names of its theorems, and one row for each fact."""
+    p, c = result.prover, result.prover.c
+    lo = min([*p.gates, *p.outputs])
+    top = min(p.outputs)
+    label = {r["id"]: r["name"] for k in ("inputs", "events") for r in c.info[k]}
+    if result.start:
+        premise = " and ".join(f"{label.get(i, i)} = {v}" for i, v in result.start) + " at the first sample"
+    elif result.initial:
+        premise = "the registers hold their declared initial values at the first sample"
+    else:
+        premise = "none"
+    if p.assumed:
+        premise += ", and the assumptions in the source hold at every sample"
+    begin = p.beginning(result.start, result.initial) if result.invariant else []
+    out = [f"def {name} : Claim where", f"  always := {listed(map(term, p.assumed))}",
+           f"  start := {listed(map(term, begin))}", f"  first := {result.first if result.invariant else 0}",
+           f"  invariant := {listed([term(f.term) for f in result.invariant])}",
+           f"theorem {name}_shape : shaped design {lo} {top} = true := by decide +kernel"]
+    names, rows = [f"{name}_shape"], []
+    for part, (parts, steps, _, _) in done.items():
+        out.append(f"def {name}_{part}_proof : Proof := ⟨{uses(parts)},\n  {steps}⟩")
+    context = f"(s : Env) (u : Nat → Env) (h : {name}.Assumed design s u) (t : Nat)"
+    late = f" (late : {name}.first ≤ t)" if result.invariant else ""
+    if result.invariant:
+        out += [f"theorem {name}_base : {name}.base design 1 {name}_base_proof = true := by decide +kernel",
+                f"theorem {name}_step : {name}.step design 1 {name}_step_proof = true := by decide +kernel"]
+        names += [f"{name}_base", f"{name}_step"]
+        for k, f in enumerate(result.invariant):
+            out += [comment(f.text), f"theorem {name}_{k} {context}{late} :",
+                    f"    ({term(f.term)} : Expr 1).eval (trace design s u t) = 1 :=",
+                    f"  Claim.fact {k} rfl {name}_shape {name}_base {name}_step s u h t late"]
+            names.append(f"{name}_{k}")
+            rows.append(dict(claim=names[-1], fact=f.text, premise=premise, kind="invariant"))
+    if result.relations:
+        facts = [f"(.over {term(f.term)})" if f.step else f"(.at 0 {term(f.term)})" for f in result.relations]
+        out += [f"def {name}_links : List Fact :=\n  {listed(facts)}",
+                f"theorem {name}_gives : {name}.gives design {name}_relations_proof {name}_links = true := by decide +kernel"]
+        names.append(f"{name}_gives")
+        for k, (f, text) in enumerate(zip(result.relations, facts)):
+            out += [comment(f.text), f"theorem {name}_link_{k} {context}{late} :",
+                    f"    ({text} : Fact).Holds 2 (from_ design s u t) :="]
+            if result.invariant:
+                out.append(f"  Claim.link {k} rfl {name}_shape {name}_base {name}_step {name}_gives s u h t late")
+            else:
+                out.append(f"  Claim.free {k} rfl {name}_shape rfl {name}_gives s u h t")
+            names.append(f"{name}_link_{k}")
+            rows.append(dict(claim=names[-1], fact=f.text, premise=premise, kind="step" if f.step else "sample"))
+    return "\n".join(out + [f"#print axioms {n}" for n in names]) + "\n", names, rows

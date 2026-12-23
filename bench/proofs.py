@@ -3,12 +3,15 @@
   python3 -m bench.proofs --root DIR --split development --every 10
 
 A design counts as proved when Lean's kernel accepts at least one nontrivial
-register invariant or RTL assertion. A design where only the reset values are
-proved counts separately. Each fault changes one cell of the
-netlist. A fault is caught when some proved claim fails on the changed
-circuit. Many faults only touch data that no invariant describes, or change
-nothing observable, so the catch rate is a floor on usefulness and never
-reaches one."""
+register invariant or RTL assertion. A design with proved transitions or output
+facts but no invariant counts as "behaviour only", and one where only the reset
+values are proved as "reset only".
+
+Each fault changes one cell of the netlist. A fault is visible if some random
+run after the same start shows a different output. It is caught when some proved
+claim fails on the changed circuit: a run violates it, or its proof has a gap.
+The catch rate counts visible faults, because no fact about the behaviour can
+catch a fault that changes nothing. The rate over all faults is reported too."""
 import argparse
 from collections import Counter
 import copy
@@ -29,9 +32,11 @@ from bench.run import TIMEOUT  # noqa: E402
 from verilog2lean.automatic import automatic  # noqa: E402
 from verilog2lean.expr import Unsupported  # noqa: E402
 from verilog2lean.frontend import Options  # noqa: E402
-from verilog2lean.invariants import Explorer, document  # noqa: E402
+from verilog2lean.induct import broken, observable, refuted, transfer  # noqa: E402
+from verilog2lean.invariants import Explorer, Findings, document  # noqa: E402
 from verilog2lean.known import audit_names  # noqa: E402
 from verilog2lean.lower import Circuit  # noqa: E402
+from verilog2lean.refute import Limit  # noqa: E402
 from verilog2lean.sweep import settled  # noqa: E402
 
 FAULTS = 12
@@ -73,17 +78,19 @@ def grade(job):
         return dict(row, grade="not translated")
     if not c.info["registers"]:
         return dict(row, grade="combinational")
-    explorer = Explorer(c)
-    found = explorer.discover(limit=12, seconds=40)
-    proved, unproved = explorer.goals(seconds=20)
-    reset = explorer.resets_all()
-    row.update(gates=len(c.info["gates"]), registers=len(c.info["registers"]), invariants=len(found),
-               assertions=len(proved), open_assertions=len(unproved),
-               reset_registers=len(reset["values"]) if reset else 0, search=round(time.time()-started, 1))
-    if not found and not proved and not reset:
+    found = Findings(c, seconds=60, exact=12)
+    explorer, reset, b = found.explorer, found.reset, found.behaviour
+    invariants = (len(b.invariant) if b else 0) + len(found.exact)
+    row.update(gates=len(c.info["gates"]), registers=len(c.info["registers"]), invariants=invariants,
+               transitions=sum(f.step for f in b.relations) if b else 0,
+               samples=sum(not f.step for f in b.relations) if b else 0,
+               assertions=len(found.assertions()), open_assertions=len(found.open),
+               reset_registers=len(reset["values"]) if reset else 0, search=round(time.time()-started, 1),
+               proof_hints={k: v[3] for k, v in found.proofs.items()})
+    if not found:
         return dict(row, grade="nothing found")
-    text, expected, claims = document(c, ([reset] if reset else []) + found + proved, explorer)
-    row["claims"] = [x["invariant"] for x in claims]
+    text, expected, claims = document(found)
+    row["claims"] = [x["fact"] for x in claims]
     with TemporaryDirectory() as directory:
         path = Path(directory)/"Proof.lean"
         path.write_text(text)
@@ -100,35 +107,56 @@ def grade(job):
         # A claim that the kernel evaluates to false would mean a wrong search.
         false = "evaluated" in p.stdout and "false" in p.stdout
         return dict(row, grade="claim false in Lean" if false else "other Lean error", detail=p.stdout[:600])
-    row["grade"] = "proved" if found or proved else "reset only"
+    row["grade"] = "proved" if invariants or row["assertions"] else "behaviour only" if b else "reset only"
     if mutate:
-        rng, caught, tried = random.Random(d["id"]), 0, 0
-        for _ in range(FAULTS):
-            m = fault(c.module, rng)
-            if m is None:
-                break
-            try:
-                bad = Explorer(Circuit(m, True, events=c.events, ports_only=c.ports_only, features=c.features).build())
-            except (Unsupported, KeyError):
-                continue
-            ids = {r["name"]: i for i, r in bad.reg.items()}
-            tried += 1
-            if reset:
-                new = settled(bad.c, reset["start"], bad.next)[0]
-                names = {i: x["name"] for i, x in explorer.reg.items()}
-                if all(i in bad.inputs for i, _ in reset["start"]) and any(
-                        ids.get(names[i]) is not None and new.get(ids[names[i]]) != v for i, v in reset["values"].items()):
-                    caught += 1
-                    continue
-            for r in found:
-                group = [ids.get(explorer.reg[i]["name"]) for i in r["group"]]
-                if None in group or (r["kind"] == "start" and any(i not in bad.inputs for i, _ in r["start"])):
-                    continue
-                if bad.holds(group, r["values"], r["kind"], r["start"]) is False:
-                    caught += 1
-                    break
-        row.update(faults=tried, caught=caught)
+        row.update(inject(d["id"], c, found))
     return dict(row, seconds=round(time.time()-started, 1))
+
+
+def caught(c, found, bad):
+    """Whether a proved claim fails on the changed circuit."""
+    explorer, reset = found.explorer, found.reset
+    if found.behaviour:
+        moved = transfer(found.behaviour, bad.c)
+        try:
+            if moved and (refuted(moved) or broken(moved)):
+                return True
+        except Limit:
+            pass
+    ids = {r["name"]: i for i, r in bad.reg.items()}
+    names = {i: x["name"] for i, x in explorer.reg.items()}
+    if reset and all(i in bad.inputs for i, _ in reset["start"]):
+        new = settled(bad.c, reset["start"], bad.next)[0]
+        if any(ids.get(names[i]) is not None and new.get(ids[names[i]]) != v for i, v in reset["values"].items()):
+            return True
+    for r in found.exact:
+        group = [ids.get(names[i]) for i in r["group"]]
+        if None in group or (r["kind"] == "start" and any(i not in bad.inputs for i, _ in r["start"])):
+            continue
+        if bad.holds(group, r["values"], r["kind"], r["start"]) is False:
+            return True
+    return False
+
+
+def inject(seed, c, found):
+    rng, counts = random.Random(seed), Counter()
+    begin = (found.behaviour.start, found.behaviour.initial) if found.behaviour else \
+        (found.reset["start"] if found.reset else (), None)
+    for _ in range(FAULTS):
+        m = fault(c.module, rng)
+        if m is None:
+            break
+        try:
+            changed = Circuit(m, True, events=c.events, ports_only=c.ports_only, features=c.features).build()
+        except (Unsupported, KeyError):
+            continue
+        counts["faults"] += 1
+        hit, seen = caught(c, found, Explorer(changed)), observable(c, changed, *begin)
+        counts["caught"] += hit
+        counts["visible"] += seen
+        counts["visible_caught"] += hit and seen
+    return dict(faults=counts["faults"], caught=counts["caught"], visible=counts["visible"],
+                visible_caught=counts["visible_caught"])
 
 
 def main():
@@ -152,10 +180,14 @@ def main():
     sequential = [r for r in rows if r["grade"] not in ("not translated", "combinational")]
     summary = dict(split=args.split, modules=len(rows), grades=dict(Counter(r["grade"] for r in rows)),
                    sequential=len(sequential), proved=sum(r["grade"] == "proved" for r in sequential),
+                   behaviour=sum(r["grade"] in ("proved", "behaviour only") for r in sequential),
                    invariants=sum(r["invariants"] for r in sequential if r["grade"] == "proved"),
-                   reset_theorems=sum(r["reset_registers"] > 0 for r in sequential if r["grade"] in ("proved", "reset only")),
+                   transitions=sum(r["transitions"] for r in sequential if r["grade"] in ("proved", "behaviour only")),
+                   sample_facts=sum(r["samples"] for r in sequential if r["grade"] in ("proved", "behaviour only")),
+                   reset_theorems=sum(r["reset_registers"] > 0 for r in sequential if r["grade"] in ("proved", "behaviour only", "reset only")),
                    assertions=sum(r["assertions"] for r in sequential if r["grade"] == "proved"),
-                   faults=sum(r.get("faults", 0) for r in rows), caught=sum(r.get("caught", 0) for r in rows))
+                   open_assertions=sum(r["open_assertions"] for r in sequential if r["grade"] == "proved"),
+                   **{k: sum(r.get(k, 0) for r in rows) for k in ("faults", "caught", "visible", "visible_caught")})
     (out/f"{args.split}-proofs.json").write_text(json.dumps(summary, indent=1) + "\n")
     print(json.dumps(summary, indent=1))
 

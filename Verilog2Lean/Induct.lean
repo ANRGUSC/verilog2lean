@@ -652,4 +652,28 @@ theorem Claim.follows {c : Claim} {n : Netlist} {lo top d : Nat} {p q r : Proof}
   · exact h.2 _ e m
   · exact Claim.holds sh base step s u h (t+f) (by omega) e m
 
+/-- One listed condition at every cycle from the first on. -/
+theorem Claim.fact {c : Claim} {n : Netlist} {lo top d : Nat} {p q : Proof} (k : Nat) {e : Expr 1}
+    (at_ : c.invariant[k]? = some e) (sh : shaped n lo top = true) (base : c.base n d p = true)
+    (step : c.step n d q = true) (s : Env) (u : Nat → Env) (h : c.Assumed n s u) (t : Nat)
+    (late : c.first ≤ t) : e.eval (trace n s u t) = 1 :=
+  Claim.holds sh base step s u h t late e (List.mem_of_getElem? at_)
+
+/-- One listed fact about every window from the first cycle on. -/
+theorem Claim.link {c : Claim} {n : Netlist} {lo top d : Nat} {p q r : Proof} {post : List Fact} (k : Nat)
+    {f : Fact} (at_ : post[k]? = some f) (sh : shaped n lo top = true) (base : c.base n d p = true)
+    (step : c.step n d q = true) (gives : c.gives n r post = true) (s : Env) (u : Nat → Env)
+    (h : c.Assumed n s u) (t : Nat) (late : c.first ≤ t) : f.Holds r.uses.length (from_ n s u t) :=
+  Claim.follows sh base step gives s u h t late f (List.mem_of_getElem? at_)
+
+/-- Without an invariant, facts about a window need only the assumptions. -/
+theorem Claim.free {c : Claim} {n : Netlist} {lo top : Nat} {r : Proof} {post : List Fact} (k : Nat)
+    {f : Fact} (at_ : post[k]? = some f) (sh : shaped n lo top = true) (none_ : c.invariant = [])
+    (gives : c.gives n r post = true) (s : Env) (u : Nat → Env) (h : c.Assumed n s u) (t : Nat) :
+    f.Holds r.uses.length (from_ n s u t) := by
+  refine check_sound sh gives s u t (spread_holds.mpr ?_) f (List.mem_of_getElem? at_)
+  intro f _ e he
+  rw [none_, List.append_nil] at he
+  exact h.2 _ e he
+
 end Verilog2Lean.Induct
