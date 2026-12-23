@@ -148,7 +148,7 @@ def measure(job):
         return dict(row, grade="no assertion")
     if not c.info["registers"]:
         return dict(row, grade="combinational")
-    found = Findings(c, seconds=60, exact=12)
+    found = Findings(c, seconds=60 if mutate else 120, exact=12 if mutate else 0)
     explorer, reset, b = found.explorer, found.reset, found.behaviour
     invariants = (len(b.invariant) if b else 0) + len(found.exact)
     row.update(gates=len(c.info["gates"]), registers=len(c.info["registers"]), invariants=invariants,

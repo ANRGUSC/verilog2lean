@@ -210,13 +210,73 @@ class Prover:
             if time.monotonic() > deadline:
                 return None
             model = self.ask(clauses, variables, fixed + [lits[index[id(f)], 0] for f in live],
-                             [lits[index[id(f)], 1] ^ 1 for f in live])
+                             [lits[index[id(f)], 1] ^ 1 for f in live], min(20, deadline-time.monotonic()+1))
             if model is None:
                 return live
             bad = {id(f) for f in live if not self.true(model, lits[index[id(f)], 1])}
             bad |= self.replay(live, table, model, 2, rng, bad)
             live = [f for f in live if id(f) not in bad]
         return live
+
+    def guided(self, start, initial, rng, count=8, length=40, seconds=8):
+        """Runs that meet assumptions which random inputs hardly ever meet. The solver
+        completes random suggestions for the inputs to a sample that is allowed."""
+        deadline, sim, out = time.monotonic() + seconds, self.sim, []
+        begin = self.beginning(start, initial, [])
+        a = [(("assume", n), 0, t) for n, t in enumerate(self.assumed)] + [(("begin", n), 0, t) for n, t in enumerate(begin)]
+        clauses, variables, table, lits = self.encode(a, 1)
+        must = [l for key, l in lits.items() if key[0] == "assume"]
+        def bits(wires, values):
+            return [l ^ 1 ^ (v >> j & 1) for (i, _), v in zip(wires, values) for j, l in enumerate(table.get(i, ()))]
+        def complete(units, wish):
+            for share in (1, .7, .4, 0):
+                some = [l for l in wish if rng.random() < share]
+                if time.monotonic() > deadline:
+                    return None
+                model = self.ask(clauses, variables, units + some, [65], 5)
+                if model is not None:
+                    return model
+            return None
+        sim.runs(start, initial, count=0)    # Prepare the pools of likely words.
+        while len(out) < count and time.monotonic() < deadline:
+            run, state = [], None
+            for t in range(length):
+                u = tuple(sim.word(rng, w, state, i) if w > 1 else int(rng.random() < .5) for i, w in sim.inputs)
+                fixed = must + (bits(sim.registers, state) if t else [l for key, l in lits.items() if key[0] == "begin"])
+                model = complete(fixed, bits(sim.inputs, u))
+                if model is None:
+                    break
+                first, new = self.sample(table, model, 1, 0, rng)
+                if t == 0:
+                    state = first if initial is None else tuple(initial.get(i, v) for (i, _), v in zip(sim.registers, first))
+                # Inputs that no assumption reads keep their random values.
+                u = tuple(b if i in table else a for (i, _), a, b in zip(sim.inputs, u, new))
+                if t == 0 and initial is None:
+                    u = tuple(dict(start).get(i, v) for (i, _), v in zip(sim.inputs, u))
+                view, after = sim.cycle(state, u)
+                if not self.assumptions(view):
+                    break
+                run.append(view)
+                state = after
+            if len(run) > 1:
+                out.append(run)
+            elif not run:
+                break
+        return out
+
+    def extend(self, invariant, rest, deadline, rng, size=8):
+        """Add facts in small groups to a proved set, so that a hard one costs only its own group."""
+        rest = sorted(rest, key=lambda f: (f.rank != ASSERTED, weight(f.term), len(f.text)))
+        groups = [rest[k:k+size] for k in range(0, len(rest), size)]
+        while groups and deadline-time.monotonic() > 1:
+            group = groups.pop(0)
+            more = attempt(self.reachable, invariant+group, min(deadline, time.monotonic()+5), rng)
+            if more is not None:
+                # The new facts may lean on each other, and the old ones stay inductive without them.
+                invariant = more
+            elif len(group) > 1 and group[0].rank == ASSERTED:
+                groups += [group[:len(group)//2], group[len(group)//2:]]
+        return invariant
 
     def assumptions(self, view):
         return all(view[self.sim.place[t[2]]] for t in self.assumed)
@@ -406,7 +466,7 @@ class Prover:
         Assertions of the source come first and may cost more."""
         out = []
         for f in facts:
-            cap = 4*WEIGHT if f.rank == ASSERTED else WEIGHT
+            cap = 3*TOTAL if f.rank == ASSERTED else WEIGHT
             if self.cone([(None if f.step else 0 if step else 1, f.term)], 2, cap) is not None:
                 out.append(f)
         asserted = sum(f.rank == ASSERTED for f in out)
@@ -416,6 +476,17 @@ class Prover:
                 break
             out = out[:max(asserted, len(out)*2//3) if len(out) > asserted else len(out)*2//3]
         return out
+
+
+    @staticmethod
+    def simple(facts):
+        """All assertions and the shortest quarter of the guesses."""
+        rest = [f for f in facts if f.rank != ASSERTED]
+        return [f for f in facts if f.rank == ASSERTED] + sorted(rest, key=lambda f: len(f.text))[:len(rest)//4]
+
+    def light(self, facts):
+        """Facts with little logic behind them."""
+        return [f for f in facts if self.cone([(None if f.step else 1, f.term)], 2, WEIGHT//3) is not None]
 
 
 def screen(sim, facts, runs, first):
@@ -472,6 +543,14 @@ class Result:
         return 1 if self.start else 0
 
 
+def attempt(search, *args):
+    """The result of a search, or None if the solver ran out of time."""
+    try:
+        return search(*args)
+    except Limit:
+        return None
+
+
 def discover(circuit, starts, seconds=60, seed=1):
     """The best set of proved facts over the possible beginnings, or None."""
     if not circuit.bindings["next"]:
@@ -483,24 +562,36 @@ def discover(circuit, starts, seconds=60, seed=1):
     for n, (start, initial) in enumerate(options):
         first = 1 if start else 0
         runs = sim.runs(start, initial, seed=seed)
+        if prover.assumed and sum(map(len, runs)) < 400:
+            runs += prover.guided(start, initial, rng)
         if not runs:
+            # No run meets the assumptions, so every claim would be empty.
             continue
         miner = Miner(circuit, sim, runs, first, start)
         depth = 1
         invariant, stop = [], time.monotonic() + (deadline-time.monotonic())*(.6 if n+1 == len(options) else .4)
         if start or initial is not None:
             guesses = prover.affordable(screen(sim, miner.assertions() + miner.invariants(), runs, first))
-            entered = prover.entered(guesses, start, initial, stop, rng)
-            while entered:
-                invariant = prover.reachable(entered, stop, rng)
-                if invariant is not None:
+            entered = attempt(prover.entered, guesses, start, initial, stop, rng)
+            if entered is None:
+                entered = attempt(prover.entered, prover.light(guesses), start, initial, stop + 5, rng)
+            pool = entered or []
+            for smaller in (prover.simple, prover.light, None):
+                if not pool:
                     break
-                # Out of time. The simplest guesses may still go through.
-                entered = sorted(entered, key=lambda f: len(f.text))[:len(entered)//4]
-                stop = time.monotonic() + (deadline-time.monotonic())*.3
+                invariant = attempt(prover.reachable, pool, stop, rng)
+                if invariant is not None or smaller is None:
+                    break
+                # Out of time. Assertions and the simplest guesses may still go through.
+                pool = smaller(pool)
+                stop = time.monotonic() + (deadline-time.monotonic())*.4
             invariant, depth = invariant or [], 1
+            if entered and pool is not entered:
+                here = {id(f) for f in pool} | {id(f) for f in invariant}
+                invariant = prover.extend(invariant, [f for f in entered if id(f) not in here],
+                                          time.monotonic() + (deadline-time.monotonic())*.5, rng)
             here = {id(f) for f in invariant}
-            missing = [f for f in entered if f.rank == ASSERTED and id(f) not in here]
+            missing = [f for f in entered or [] if f.rank == ASSERTED and id(f) not in here]
             for deeper in (3, 8):
                 if not missing or deadline-time.monotonic() < 4:
                     break

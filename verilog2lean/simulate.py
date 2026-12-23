@@ -244,7 +244,7 @@ class Simulator:
             self.same.setdefault(w, []).append(k)
         start, resets, out = dict(start), dict(start), []
         cost = len(self.wires) + sum(len(b) for b in self.c.bindings.values())
-        length = max(12, min(length, budget*10 // (cost*count)))
+        length = max(12, min(length, budget*10 // (cost*max(1, count))))
         for _ in range(count):
             state = tuple(rng.getrandbits(w) for _, w in self.registers)
             if initial is not None:
