@@ -138,7 +138,8 @@ class Behaviour(unittest.TestCase):
     def test_fifo(self):
         found, facts = self.facts(self.circuit(FIFO))
         for fact in ("count[1:0] = wptr - rptr", "count <= 4", "full <-> count = 4", "dout = mem[rptr]",
-                     "put -> mem'[wptr] = din", "put = 0 -> mem' = mem", "put -> wptr' = wptr + 1"):
+                     "rst = 0 and put -> mem'[wptr] = din", "rst = 0 and put = 0 -> mem' = mem",
+                     "rst = 0 and put -> wptr' = wptr + 1"):
             self.assertIn(fact, facts)
         text, names, _ = document(found)
         p = lean(text, self.dir)

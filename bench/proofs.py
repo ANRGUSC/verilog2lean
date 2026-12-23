@@ -20,6 +20,7 @@ from multiprocessing import Pool
 import os
 from pathlib import Path
 import random
+import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -40,6 +41,7 @@ from verilog2lean.refute import Limit  # noqa: E402
 from verilog2lean.sweep import settled  # noqa: E402
 
 FAULTS = 12
+LIMIT = 600         # Seconds for one design with all its faults.
 SWAP = {"$eq": "$ne", "$ne": "$eq", "$add": "$sub", "$sub": "$add", "$and": "$or", "$or": "$and",
         "$lt": "$le", "$le": "$lt", "$gt": "$ge", "$ge": "$gt", "$logic_and": "$logic_or", "$logic_or": "$logic_and"}
 
@@ -69,7 +71,23 @@ def fault(module, rng):
     return m
 
 
+def late(signum, frame):
+    raise TimeoutError
+
+
 def grade(job):
+    """One design, with a limit on the total time."""
+    signal.signal(signal.SIGALRM, late)
+    signal.alarm(LIMIT)
+    try:
+        return measure(job)
+    except (TimeoutError, MemoryError) as e:
+        return dict(id=job[0]["id"], file=job[0]["file"], grade="time limit" if isinstance(e, TimeoutError) else "memory limit")
+    finally:
+        signal.alarm(0)
+
+
+def measure(job):
     d, mutate = job
     started, row = time.time(), dict(id=d["id"], file=d["file"])
     try:
@@ -181,6 +199,9 @@ def main():
                 with (out/"proofs.jsonl").open("w" if len(rows) == 1 else "a") as f:
                     f.write(json.dumps(row) + "\n")
     sequential = [r for r in rows if r["grade"] not in ("not translated", "combinational")]
+    for r in sequential:
+        for k in ("invariants", "transitions", "samples", "assertions", "open_assertions", "reset_registers"):
+            r.setdefault(k, 0)
     summary = dict(split=args.split, modules=len(rows), grades=dict(Counter(r["grade"] for r in rows)),
                    sequential=len(sequential), proved=sum(r["grade"] == "proved" for r in sequential),
                    behaviour=sum(r["grade"] in ("proved", "behaviour only") for r in sequential),

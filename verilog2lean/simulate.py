@@ -119,6 +119,50 @@ def literals(t, out):
             literals(x, out)
 
 
+def patterns(circuit):
+    """Fields that the circuit compares with constants, as {wire: {(low, width, value)}}.
+    An instruction decoder, for example, needs exact values that random inputs rarely have."""
+    out = {}
+    aliases = {}
+    def bits(t):
+        """Source of each bit as (wire, position), or None."""
+        tag, w = t[0], t[1]
+        if tag == "input":
+            return aliases.get(t[2]) or [(t[2], k) for k in range(w)]
+        if tag == "slice":
+            return bits(t[3])[t[2]:t[2]+w]
+        if tag == "cat":
+            return bits(t[3]) + bits(t[2])
+        if tag == "zext":
+            a = bits(t[2])
+            return a + [None]*(w-len(a))
+        return [None]*w
+    def visit(t):
+        if t[0] == "cmp" and t[2] == "eq":
+            for a, b in ((t[3], t[4]), (t[4], t[3])):
+                if b[0] == "lit" and a[1] > 1:
+                    source = bits(a)
+                    k = 0
+                    while k < len(source):
+                        n = k+1
+                        while source[k] and n < len(source) and source[n] == (source[k][0], source[k][1]+n-k):
+                            n += 1
+                        if source[k]:
+                            out.setdefault(source[k][0], set()).add((source[k][1], n-k, b[2] >> k & (1 << n-k)-1))
+                        k = n
+        for x in t:
+            if type(x) is tuple:
+                visit(x)
+    for bank in ("gates", "next", "outputs"):
+        for i, e in circuit.bindings[bank]:
+            visit(e.tree)
+            if bank == "gates" and e.tree[0] in ("input", "slice", "cat"):
+                source = bits(e.tree)
+                if None not in source:
+                    aliases[i] = source
+    return out
+
+
 def named_wires(circuit, limit=60):
     """Gates that carry a whole named wire of the source, as {number: name}."""
     gates = {i: e.w for i, e in circuit.bindings["gates"]}
@@ -162,15 +206,22 @@ class Simulator:
         space = dict(HELPERS)
         exec(compile("\n".join(source), "<circuit>", "exec"), space)
         self.cycle = space["cycle"]
+        self.patterns = {i: sorted(p) for i, p in patterns(circuit).items()}
         self.constants = {}
         for bank in circuit.bindings.values():
             for _, e in bank:
                 literals(e.tree, self.constants)
 
-    def word(self, rng, w, now):
+    def word(self, rng, w, now, wire=None):
         """Values near the constants and registers of the design reach more behaviour."""
         if w == 1:
             return rng.getrandbits(1)
+        fields = self.patterns.get(wire)
+        if fields and rng.random() < .7:
+            v = self.word(rng, w, now)
+            for low, n, x in rng.sample(fields, min(len(fields), rng.randint(1, 5))):
+                v = v & ~((1 << n)-1 << low) | x << low
+            return v
         r = rng.random()
         if r < .45 or w > 256:
             return rng.getrandbits(w)
@@ -213,7 +264,7 @@ class Simulator:
                         elif w == 1:
                             new.append(int(rng.random() < odds[i]))
                         else:
-                            new.append(self.word(rng, w, state))
+                            new.append(self.word(rng, w, state, i))
                     view, after = self.cycle(state, tuple(new))
                     if all(view[self.place[i]] for i in self.assumed):
                         break
@@ -233,7 +284,7 @@ class Simulator:
         """A few samples from a given state, or fewer if an assumption fails."""
         out = []
         for _ in range(steps):
-            view, after = self.cycle(state, tuple(self.word(rng, w, state) for _, w in self.inputs))
+            view, after = self.cycle(state, tuple(self.word(rng, w, state, i) for i, w in self.inputs))
             if not all(view[self.place[i]] for i in self.assumed):
                 break
             out.append(view)

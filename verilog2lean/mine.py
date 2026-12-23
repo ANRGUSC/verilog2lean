@@ -97,6 +97,8 @@ class Miner:
         ports = {r["id"] for r in info["inputs"]}
         self.resets = [(i, v) for i, v in start if i in ports]
         self.inputs = [i for i, w in sim.inputs if i in ports and w <= WIDE]
+        self.events = {r["id"] for r in info["events"]}
+        self.event = {r["id"]: r["event"] for r in info["registers"] if r.get("event")}
         # An output that just shows a register adds nothing to the facts about the register.
         shows = {i: e.tree for i, e in circuit.bindings["outputs"]}
         self.outputs = [i for i, w in sim.outputs if self.name[i] not in self.checks and w <= WIDE
@@ -404,32 +406,43 @@ class Miner:
     def say(guard):
         return " and ".join(a.text if v else f"not {a.text}" if " " in a.text else f"{a.text} = 0" for a, v in guard)
 
-    def explain(self, forms, literals, room, target, each, quiet=(), step=False):
-        """Guarded facts "conditions -> target = form" that together cover most samples."""
+    def explain(self, forms, literals, room, target, each, quiet=(), step=False, before="", route=None):
+        """Guarded facts "conditions -> target = form" that together cover most samples.
+        `before` states the conditions in `quiet`."""
         n, mine, covered = room.bit_count(), [], 0
+        def state(guard, term, text):
+            terms = [a.term if v else no(a.term) for a, v in guard]
+            if step:
+                terms = [shifted(t, 2, 0) for t in terms]
+            said = " and ".join(x for x in (before, self.say(guard)) if x)
+            return Fact(implies([*quiet, *terms], eq(target[0], term)), (said + " -> " if said else "") + f"{target[1]} = {text}", step)
         forms = [f for f in forms if (f[2] & room).bit_count() > 4]
-        # Plain values first, then the forms that fit most samples.
-        forms.sort(key=lambda f: ("{" in f[1], -(f[2] & room).bit_count(), len(f[1])))
-        for term, text, goal in forms:
-            goal &= room
-            if len(mine) >= each or (room & ~covered).bit_count() * 50 < n:
-                break
-            if (goal & ~covered).bit_count() * 50 < n:
-                continue
-            for guard in self.guards(goal, literals, room):
+        # Collect rules for the most common forms, then take those that explain most.
+        forms.sort(key=lambda f: (-(f[2] & room).bit_count(), "{" in f[1], len(f[1])))
+        part = {(id(a), v): g for g, a, v in literals}
+        rules = []
+        for term, text, goal in forms[:16]:
+            for guard in self.guards(goal & room, literals, room):
                 m = room
                 for a, v in guard:
-                    m &= next(g for g, b, u in literals if b is a and u == v)
-                if m & ~covered == 0:
-                    continue
-                covered |= m
-                terms = [a.term if v else no(a.term) for a, v in guard]
-                if step:
-                    terms = [shifted(t, 2, 0) for t in terms]
-                said = self.say(guard)
-                mine.append(Fact(implies([*quiet, *terms], eq(target[0], term)),
-                                 (said + " -> " if said else "") + f"{target[1]} = {text}", step))
-        return mine[:each]
+                    m &= part[id(a), v]
+                # Unusual forms, and conditions on the old value itself, need more support.
+                worth = (.55 if "{" in text else .7 if "~" in text else .9 if text[0].isdigit() else 1) * (1-.2*len(guard))
+                if any(a.about[0] == target[2] for a, _ in guard):
+                    worth *= .6
+                rules.append((m, guard, term, text, worth))
+        while rules and len(mine) < each and (room & ~covered).bit_count() * 50 >= n:
+            best = max(rules, key=lambda r: (r[0] & ~covered).bit_count() * r[4])
+            if (best[0] & ~covered).bit_count() * 60 < n:
+                break
+            rules.remove(best)
+            covered |= best[0]
+            mine.append(state(best[1], best[2], best[3]))
+        mine = mine[:each]
+        if route and (room & ~covered).bit_count() * 50 > n:
+            for guard, term, text, _ in self.routing(*route, literals, room, covered):
+                mine.append(state(guard, term, text))
+        return mine
 
     def conditions(self):
         """Conditions on inputs, registers, named wires and outputs."""
@@ -438,8 +451,101 @@ class Miner:
         ones = [i for i in wires if self.width[i] == 1]
         wide = [i for i in self.registers if self.width[i] > 1]
         some = [i for i in wires if 1 < self.width[i] <= STATES and i not in self.kind]
-        return self.atoms(ones[:70]) + self.atoms(wide[:40]) + self.atoms(some[:12]) + \
+        ones = [*self.events, *ones]
+        return self.atoms(ones[:70]) + self.fields(wires) + self.atoms(wide[:40]) + self.atoms(some[:12]) + \
             self.equalities([*self.registers, *self.inputs], 16)
+
+    def fields(self, wires, limit=48):
+        """Conditions that a part of a word has a value that the design compares it with."""
+        out = []
+        for i in wires:
+            for low, n, v in self.sim.patterns.get(i, ())[:24]:
+                w, col = self.width[i], self.columns[i]
+                if n == w and w <= STATES:
+                    continue
+                m = bits([x >> low & (1 << n)-1 == v for x in col])
+                if self.n*.005 < m.bit_count() < self.n*.99:
+                    whole = n == w
+                    t = self.w(i) if whole else ("slice", n, low, self.w(i))
+                    name = self.name[i] if whole else f"{self.name[i]}[{low+n-1}:{low}]" if n > 1 else f"{self.name[i]}[{low}]"
+                    out.append(Atom(eq(t, const(n, v)), f"{name} = {number(v)}", m, (i, low, v)))
+        return out[:limit]
+
+    def routing(self, target, sources, literals, room, covered, limit=6):
+        """Bitwise wiring: every bit of the target copies some source bit while a condition holds.
+        Gives (condition, term, text, samples). Sources are (term, text, values, width)."""
+        w, n = target[0], len(target[1])
+        want = [bits([v >> k & 1 for v in target[1]]) for k in range(w)]
+        have = []
+        for t, name, col, v in sources:
+            for k in range(v):
+                have.append((bits([x >> k & 1 for x in col]), t, name, k, v))
+            if v == 1:
+                have.append((have[-1][0] ^ (1 << n)-1, no(t), f"~{name}", 0, 1))
+        out, full = [], (1 << n)-1
+        open_ = lambda x: (x[0] & room & ~covered).bit_count()
+        singles = sorted((x for x in literals if open_(x) >= max(8, n // 60)), key=lambda x: -open_(x))
+        cases = [x for x in singles if x[1].term[0] == "cmp" and x[2]][:14]
+        regions = [(full, ())] + [(g, ((a, v),)) for g, a, v in singles[:40]]
+        regions += [(g & h, ((a, v), (b, u))) for g, a, v in cases for h, b, u in singles[:24] if b.about[0] != a.about[0]]
+        for g, guard in regions:
+            region = g & room
+            if len(out) >= limit or (region & ~covered).bit_count() < max(8, n // 60):
+                continue
+            wires, previous, random_ = [], None, 0
+            for k in range(w):
+                m = want[k] & region
+                if m == 0 or m == region:
+                    choice = (None, None, int(m != 0), 1)
+                    # A constant continues a source slice only if the source says the same.
+                    if previous and previous[0] is not None and previous[2]+1 < previous[3]:
+                        nxt = have[previous[4]+1]
+                        if nxt[0] & region == m:
+                            choice = (nxt[1], nxt[2], nxt[3], nxt[4], previous[4]+1)
+                else:
+                    random_ += 1
+                    choice = None
+                    if previous and previous[0] is not None and previous[2]+1 < previous[3] and \
+                            have[previous[4]+1][0] & region == m:
+                        nxt = have[previous[4]+1]
+                        choice = (nxt[1], nxt[2], nxt[3], nxt[4], previous[4]+1)
+                    else:
+                        for p, (b, t, name, j, width) in enumerate(have):
+                            if b & region == m:
+                                choice = (t, name, j, width, p)
+                                break
+                    if choice is None:
+                        break
+                wires.append(choice)
+                previous = choice if choice[0] is not None else None
+            if len(wires) < w or random_ < min(2, w):
+                continue
+            parts, k = [], 0
+            while k < w:
+                t, name, j = wires[k][:3]
+                e = k+1
+                if t is None:
+                    value = j
+                    while e < w and wires[e][0] is None:
+                        value |= wires[e][2] << e-k
+                        e += 1
+                    parts.append((const(e-k, value), f"{e-k}'d{value}"))
+                else:
+                    while e < w and wires[e][0] is t and wires[e][2] == j+e-k:
+                        e += 1
+                    whole = wires[k][3] == e-k
+                    parts.append((t if whole else ("slice", e-k, j, t),
+                                  name if whole else f"{name}[{j+e-k-1}:{j}]" if e-k > 1 else f"{name}[{j}]"))
+                k = e
+            if len(parts) > 8:
+                continue
+            term = parts[0][0]
+            for t, _ in parts[1:]:
+                term = ("cat", term[1]+t[1], t, term)
+            text = parts[0][1] if len(parts) == 1 else "{" + ", ".join(x for _, x in reversed(parts)) + "}"
+            out.append((guard, term, text, region))
+            covered |= region
+        return out
 
     def memories(self):
         """Memories as (wire, words, word width) that are small enough to compare."""
@@ -472,18 +578,28 @@ class Miner:
         """What the registers and outputs do from one sample to the next."""
         if len(self.pairs) < 20:
             return []
-        now = self.pairs
-        calm = [k for k in now if all(self.columns[i][k] != v for i, v in self.resets)]
-        quiet = []
+        calm = [k for k in self.pairs if all(self.columns[i][k] != v for i, v in self.resets)]
+        base, before = [], ""
         if self.resets and len(calm) >= 20:
-            now = calm
-            quiet = [no(shifted(self.w(i), 2, 0)) if v else shifted(self.w(i), 2, 0) for i, v in self.resets]
-        n = len(now)
-        room = (1 << n)-1
-        def pick(mask):
-            data = bin(mask)[:1:-1].ljust(self.n, "0")
-            return int("".join(data[k] for k in reversed(now)), 2)
-        literals = self.literals(self.conditions(), pick, room)
+            base = [no(shifted(self.w(i), 2, 0)) if v else shifted(self.w(i), 2, 0) for i, v in self.resets]
+            before = " and ".join(f"{self.name[i]} = {1-v}" for i, v in self.resets)
+        else:
+            calm = self.pairs
+        settings = {}
+        def setting(event):
+            """Samples of interest for registers of one clock, and the conditions of all samples."""
+            if event not in settings:
+                now, quiet, said = calm, list(base), before
+                if event is not None:
+                    now = [k for k in calm if self.columns[event][k]]
+                    quiet.append(shifted(self.w(event), 2, 0))
+                    said = " and ".join(x for x in (before, self.name[event]) if x)
+                room = (1 << len(now))-1
+                def pick(mask):
+                    data = bin(mask)[:1:-1].ljust(self.n, "0")
+                    return int("".join(data[k] for k in reversed(now)) or "0", 2)
+                settings[event] = (now, quiet, said, room, self.literals(self.conditions(), pick, room) if now else [])
+            return settings[event]
         out = []
         for i in [*self.registers, *(m[0] for m in self.memories() if m[0] not in self.registers), *self.outputs]:
             if len(out) >= limit:
@@ -491,16 +607,25 @@ class Miner:
             w, col, name = self.width[i], self.columns[i], self.name[i]
             if len(set(col)) < 2:
                 continue
+            now, quiet, before_, room, literals = setting(self.event.get(i))
+            if len(now) < 20:
+                continue
+            n = len(now)
             mask, x, y = (1 << w)-1, shifted(self.w(i), 2, 0), shifted(self.w(i), 2, 1)
             old, new = [col[k] for k in now], [col[k+1] for k in now]
+            if i in self.event:
+                # Without any clock event the register keeps its value.
+                still = [*base, *(no(shifted(self.w(e), 2, 0)) for e in sorted(self.events))]
+                out.append(Fact(implies(still, eq(y, x)), " and ".join(x for x in (before, "no clock edge") if x)
+                                + f" -> {name}' = {name}", True))
             if i not in self.kind:
                 forms = [(x, name, bits([a == b for a, b in zip(old, new)]))]
-                out += self.explain(forms, literals, room, (y, name+"'"), 3, quiet, True)
+                out += self.explain(forms, literals, room, (y, name+"'", i), 3, quiet, True, before_)
                 continue
             if self.kind[i] == "$mem_v2":
                 forms = [(x, name, bits([a == b for a, b in zip(old, new)]))]
-                out += self.explain(forms, literals, room, (y, name+"'"), 3, quiet, True)
-                out += self.writing(i, now, literals, room, quiet)
+                out += self.explain(forms, literals, room, (y, name+"'", i), 3, quiet, True, before_)
+                out += self.writing(i, now, literals, room, quiet, before_)
                 continue
             sources = [(x, name, old)]
             for j in [*self.inputs, *self.named, *self.registers, *self.outputs]:
@@ -521,10 +646,15 @@ class Miner:
                                   bits([a << 1 & mask | c == d for a, c, d in zip(old, b, new)])))
                     forms.append((("cat", w, z, ("slice", w-1, 1, x)), f"{{{said}, {name}[{w-1}:1]}}",
                                   bits([a >> 1 | c << w-1 == d for a, c, d in zip(old, b, new)])))
-            out += self.explain(forms, literals, room, (y, name+"'"), each, quiet, True)
+            route = None
+            if 1 < w <= 72:
+                wires = [(shifted(self.w(j), 2, 0), self.name[j], [self.columns[j][k] for k in now], self.width[j])
+                         for j in [i, *self.inputs, *self.registers, *self.named, *self.outputs] if len(set(self.columns[j])) > 1]
+                route = ((w, new), wires[:60])
+            out += self.explain(forms, literals, room, (y, name+"'", i), each, quiet, True, before_, route)
         return out[:limit]
 
-    def writing(self, i, now, literals, room, quiet):
+    def writing(self, i, now, literals, room, quiet, before):
         """Which word of a memory changes, and to what."""
         words, w = next((a, b) for k, a, b in self.memories() if k == i)
         if w & (w-1):
@@ -543,7 +673,7 @@ class Miner:
                 if self.width[d] == w and d != j:
                     forms.append((shifted(self.w(d), 2, 0), self.name[d],
                                   bits([self.columns[d][k] == b for k, b in zip(now, new)])))
-            out += self.explain(forms, literals, room, (target, f"{self.name[i]}'[{self.name[j]}]"), 3, quiet, True)
+            out += self.explain(forms, literals, room, (target, f"{self.name[i]}'[{self.name[j]}]", i), 3, quiet, True, before)
         return out[:6]
 
     @staticmethod
@@ -611,7 +741,11 @@ class Miner:
             for v, _ in Counter(col).most_common(6):
                 if w <= STATES or v == 0 or v in self.sim.constants.get(w, ()):
                     forms.append((const(w, v), number(v), bits([b == v for b in col])))
-            out += self.explain(forms, literals, full, (self.w(i), self.name[i]), 6)
+            route = None
+            if w <= 72:
+                wires = [(self.w(j), self.name[j], self.columns[j], self.width[j]) for j in sources if len(set(self.columns[j])) > 1]
+                route = ((w, col), wires[:60])
+            out += self.explain(forms, literals, full, (self.w(i), self.name[i], i), 6, route=route)
         return out[:limit]
 
     def orders(self, wires, limit=24):
