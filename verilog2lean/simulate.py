@@ -197,6 +197,12 @@ class Simulator:
         self.assumed = {r["id"] for r in info["outputs"] if r["name"] in
                         {x["output"] for x in info["checks"] if x["flavor"] == "assume"}}
         self.wires = [*self.registers, *self.inputs, *self.outputs, *((i, widths[i]) for i in self.named)]
+        # Assertions also become facts about the wires that they read.
+        here = {i for i, _ in self.wires}
+        asked = {x["output"] for x in info["checks"] if x["flavor"] == "assert"}
+        ids = {r["id"] for r in info["outputs"] if r["name"] in asked}
+        self.wires += [(i, widths[i]) for i in sorted({x[2] for i, e in circuit.bindings["outputs"] if i in ids for x in leaves(e.tree)} - here)
+                       if i in widths]
         self.place = {i: k for k, (i, _) in enumerate(self.wires)}
         coder = Coder()
         tup = lambda names: "(" + "".join(n + ", " for n in names) + ")"

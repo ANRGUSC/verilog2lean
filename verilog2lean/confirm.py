@@ -86,8 +86,7 @@ def testbench(info, top, params, trace, skipped=()):
                 out.append(f"    if (replayed.{r['name']} !== {number(sample['registers'][r['name']], r['width'])}) "
                            f"$display(\"DIFFERS {t} {r['name']} %h\", replayed.{r['name']});")
         out.append(f"    $display(\"SAMPLE {t}\");")
-        # The model watches an assertion also between clock edges. The simulator sees it at the next one.
-        if event is None or sample["inputs"][event] or t == trace["failing_sample"]:
+        if event is None or sample["inputs"][event]:
             out.append(f"    {clock} = {active}; #5; {clock} = {rest};")
         else:
             out.append("    #5;")

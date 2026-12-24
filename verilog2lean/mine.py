@@ -405,8 +405,16 @@ class Miner:
 
     def assertions(self):
         """The assertions of the source."""
-        return [Fact(self.w(i), self.name[i], rank=ASSERTED) for i, _ in self.sim.outputs
-                if self.checks.get(self.name[i]) == "assert"]
+        out, trees = [], {i: e.tree for i, e in self.c.bindings["outputs"]}
+        gates = {r["id"] for r in self.c.info["events"]}
+        for i, _ in self.sim.outputs:
+            if self.checks.get(self.name[i]) == "assert":
+                out.append(Fact(self.w(i), self.name[i], rank=ASSERTED))
+                t = trees[i]
+                if t[:3] == ("bin", 1, "or") and t[3][0] == "inv" and t[3][2][0] == "input" and t[3][2][2] in gates:
+                    # The stronger statement for all samples is often easier to preserve.
+                    out.append(Fact(t[4], f"{self.name[i]} also between clock edges", rank=4))
+        return out
 
     # Behaviour
 
