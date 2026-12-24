@@ -41,6 +41,26 @@ installed, and records each failure.
 | `--late-declarations` | With `--slang`, a name may be declared after its first use. |
 | `--ports-only` | Display statements are dropped and listed. |
 
+Real arithmetic, such as a constant computed from a clock period, always goes through
+slang. The Yosys parser reads some constants wrongly beside a real number: `8'hff * 1.0` gives -1.
+
+## Concurrent assertions
+
+The open front ends refuse `assert property`. The translator first [rewrites](../verilog2lean/sva.py) a
+simple one into a few registers and an immediate assertion in the same place, and records
+the text of both. Supported are one clock, `disable iff`, `|->`, `|=>`, delays `##n` and `##[a:b]`,
+repetition `[*n]`, the sampled value functions such as `$past` and `$rose`, named properties and
+sequences, and default clocking. `assume property` works the same way. `cover property` has no effect.
+
+Anything that can wait forever, such as `##[1:$]`, several clocks, and assertions built by
+macros are refused. Three details of the reading:
+
+* A disable condition counts if it holds at a clock edge, not if it only holds between two edges.
+* An attempt begins at the first edge or later. Before it, `$past` and its relatives see unknown values.
+* At most 64 clock edges are looked back.
+
+[A test](../tests/test_sva.py) compares random properties with a separate implementation of these rules on random traces.
+
 ## Reading an output
 
 The .lean file defines `Generated.design`. The neighboring JSON file records

@@ -34,7 +34,8 @@ There are five kinds:
 * **Sample facts** say how outputs and named wires follow from registers and inputs.
 * **Transitions** say what a register, memory or output does in the next cycle.
 * **Queues** deliver their words in order, for any number of cycles.
-* **Assertions** of the source, if the model exposes them.
+* **Assertions** of the source, if the model exposes them. A false one comes with
+  [a run on which it fails](#false-assertions).
 
 `assume` statements of the source become premises that must hold at every
 cycle. The report then names the length of a random run that meets them all. If
@@ -43,9 +44,15 @@ no run meets them, the tool claims nothing, because every claim would be empty.
 ## Queues
 
 A FIFO must not lose, repeat or reorder words. No statement about one or
-two cycles says that. The tool looks for a buffer (a memory, numbered registers
-or one wide register), the position of its first word, and a count or a second
-position. It then proves a few laws about each cycle, such as "each cell keeps its
+two cycles says that. The tool looks for a buffer and for the place of its first word.
+[queues.py](../verilog2lean/queues.py) knows these layouts, with cells in a memory, in
+numbered registers or in one wide register:
+
+* rings, with two positions, a position and a count, positions with a wrap bit, or one-hot positions,
+* lines, whose words move up: shift registers, skid buffers and register slices,
+* buffers with an extra output register, and queues that pass a word through while they are empty.
+
+It then proves a few laws about each cycle, such as "each cell keeps its
 word unless one enters there". [Queue.lean](../Verilog2Lean/Queue.lean) derives
 from them, for any start and any number of cycles:
 
@@ -62,8 +69,34 @@ If the wires that announce a push or a pop are not exact, for example because a
 push into a full queue is ignored, the claim uses the pointer itself: a word
 enters if the write position moves.
 
-Not recognized: queues with two clocks, shift registers, buffers of more than 64
-words, and queues that misbehave when they are pushed while full.
+[Sixteen handwritten styles](../tests/fifos/styles.sv) are part of the tests. Not
+recognized: queues with two clocks, buffers of more than 64 words, and queues that
+misbehave when they are pushed while full.
+
+## False assertions
+
+An assertion of the source ends as proved, false or open. For one that is not
+proved, [falsify.py](../verilog2lean/falsify.py) looks for a run on which it fails:
+first at random, then with a SAT solver on up to 32 cycles from the start.
+
+```text
+FALSE: assert:no_loss (fifo.sv:41.5-41.40) fails in sample 6 of a run in the report. Lean checked the run. Icarus Verilog on the source: confirmed.
+open: assert:in_order (no failure within 32 samples)
+```
+
+* The JSON report lists the inputs and registers of every sample.
+* `Run.fails` in [Witness.lean](../Verilog2Lean/Witness.lean) proves about the
+  model that the run begins with the reset, or in the declared initial state,
+  meets every `assume` of the source, and makes the assertion false.
+* [confirm.py](../verilog2lean/confirm.py) writes a test bench for the run and replays it in
+  Icarus Verilog on the original source. This does not depend on the model. If the simulator
+  cannot read the source, the report says so.
+
+Inputs are free apart from the `assume` statements. So a false assertion can also
+mean that an assumption about the inputs is missing.
+
+[Another command](interfaces.md) writes assertions for the rules of standard
+interfaces, and checks them in the same way.
 
 ## How facts are found
 
@@ -77,7 +110,10 @@ words, and queues that misbehave when they are pushed while full.
 4. The same loop checks which sample facts and transitions follow.
 5. Facts that follow from others are dropped. Assertions always stay.
 
-If an assertion does not follow from one cycle, the induction may assume three
+If an assertion does not follow, the solver's counterexample shows a state from which
+it fails. If no random run came close to that state, the tool guesses a clause that
+excludes it and tries to prove the clause as well, and so on. This finds facts that
+only one assertion needs. If that fails too, the induction may assume three
 or eight cycles in a row.
 
 A second method, [exact reachability](#exact-reachability), adds small register
@@ -127,11 +163,10 @@ a checked certificate into a theorem about every cycle.
   a later change. Assertions written by people state intent.
 * Division, remainder and products of two variables wider than ten bits can
   have any value in a proof.
-* An assertion listed as `open` is not proved. It can be false or beyond the search.
+* An assertion listed as `open` is not proved. It can still be false.
 * The search proposes fixed forms of facts. It finds no loop invariant of an
   arithmetic unit, for example.
 * Facts start after one reset sample, or from the declared initial values.
 * A reset theorem leaves out registers with very large logic behind them.
-* Concurrent assertions (`assert property`) are refused, not proved. Immediate
-  ones are supported.
+* Of concurrent assertions (`assert property`), only [simple ones](translation.md#concurrent-assertions) are supported.
 * The import from RTL to the circuit stays trusted, as [described here](translation.md).
