@@ -10,6 +10,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from .expr import Unsupported
 from .processes import scan
+from .sva import convert
 from .sources import active, audit_source, dependencies, simple
 
 
@@ -54,6 +55,7 @@ class Options:
 # Diagnostics are rejected unless one of these patterns explains them.
 BENIGN = [
     r"Encountered `(?:full_case|parallel_case)' comment",  # Removed before synthesis.
+    r'Selection "t:\$check" did not match any object',
     r"Replacing memory \S+ with list of registers",
     r"Resizing cell port \S+ from \d+ bits to \d+ bits",
     r"reg '[^']*' is assigned in a continuous assignment",
@@ -149,6 +151,17 @@ def judge_processes(source, path, top, options):
     return rows + [dict(path=path, reading="not scanned", module=m) for m in unread]
 
 
+def place_copies(rewritten, folder):
+    """Write changed sources below a directory. The base names stay."""
+    copies = {}
+    for n, (path, text) in enumerate(rewritten.items()):
+        copy = Path(folder)/f"sva{n}"/Path(path).name
+        copy.parent.mkdir()
+        copy.write_text(text, errors="surrogateescape")
+        copies[path] = str(copy)
+    return copies
+
+
 def convert_sv(args, defines, incdirs, timeout):
     """Run only when explicitly selected. Record both sides of this trust boundary."""
     tool = shutil.which(os.environ.get("SV2V", "sv2v"))
@@ -183,7 +196,7 @@ def hinted(sources, options):
     return options.slang or any(re.search(words, s) for s in sources)
 
 
-def passes(options):
+def passes(options, asserted=False):
     """Netlist passes shared by all front ends.
 
     `check` precedes every optimization, which could resolve a multiply driven
@@ -192,6 +205,9 @@ def passes(options):
     leaves unknown. Memory lowering retains bypass logic. No setundef, forced
     resets, assume constraints, or ALTOPS rewriting."""
     steps = ["proc", "flatten"]
+    if asserted:
+        # Otherwise two assertions of the same condition become one, and a name is lost.
+        steps.append("setattr -set keep 1 t:$check")
     if options.tristate:
         steps.append("tribuf -merge -logic")
     # Removing logic that nothing reads cannot hide a conflict on a live net.
@@ -226,11 +242,24 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
     number = None if options.slang else real_numbers(texts, top)
     if number:
         raise Unsupported(f"Yosys may misread arithmetic with real numbers ({number}); use the slang front end")
+    # Concurrent assertions become immediate ones in a copy of the file.
+    rewritten, reworded = {}, []
+    for path in args:
+        if re.search(rb"\bproperty\b", texts.get(path, b"")):
+            text, rows = convert(Path(path).read_text(errors="surrogateescape"))
+            reworded += [dict(path=path, **row) for row in rows]
+            if not any("refused" in row for row in rows):
+                rewritten[path] = text
     sources = [{"path": path, "sha256": digest(Path(path).read_bytes())} for path in args]
-    flags = " ".join(["-D"+ident(name) for name in defines] + ["-I"+d for d in incdirs])
+    flags = " ".join(["-D"+ident(name) for name in defines] + ["-I"+d for d in [*incdirs, *(str(Path(p).parent) for p in rewritten)]])
+    originals = args
+    args = [f"@{n}@/{Path(path).name}" if path in rewritten else path for n, path in enumerate(args)]
     converted = converter = None
     if options.sv2v:
-        converted, converter = convert_sv(args, defines, incdirs, timeout)
+        with TemporaryDirectory(dir=".") as td:
+            copies = place_copies(rewritten, td)
+            places = incdirs + [str(Path(path).parent) for path in rewritten]
+            converted, converter = convert_sv([copies.get(path, path) for path in args], defines, places, timeout)
         args, flags = ["converted.v"], ""
     check = f"hierarchy -check -top {top}"
     if options.slang:
@@ -251,7 +280,7 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
             config = (f"chparam {config} {top}; " if config else "") + check
         read = f"read_verilog -sv{implicit} {flags} {' '.join(args)}"
     staged = hinted(texts.values(), options)
-    begin, rest = f"{read}; {config}", passes(options)
+    begin, rest = f"{read}; {config}", passes(options, any(re.search(rb"\bassert\b", t) for t in texts.values()))
     # A simulator takes the first matching branch, also under `unique` and
     # `parallel_case`. Synthesis may drop that order, so the hints go first.
     script = f"{begin}; [remove full_case and parallel_case]; {rest}" if staged else f"{begin}; {rest}"
@@ -262,6 +291,13 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
             tool = str(Path(tool).resolve())
         elif not shutil.which(tool):
             raise Unsupported(f"{tool} was not found")
+        copies = {} if options.sv2v else place_copies(rewritten, td)
+        def settled(text, back=False):
+            """Commands name a copy by a mark, so that they do not depend on the directory."""
+            for n, path in enumerate(originals):
+                if path in copies:
+                    text = text.replace(copies[path], path) if back else text.replace(f"@{n}@/{Path(path).name}", copies[path])
+            return text
         if converted is not None:
             # A stable relative name keeps Yosys source annotations reproducible.
             (Path(td)/"converted.v").write_bytes(converted)
@@ -273,7 +309,7 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
                     image.write_bytes(Path(row["path"]).read_bytes())
         place = lambda name: name if options.sv2v else str(Path(td)/name)
         def yosys(commands):
-            command = [tool, "-q", "-p", commands]
+            command = [tool, "-q", "-p", settled(commands)]
             mib = options.yosys_memory_mib
             if mib is not None:
                 if mib <= 0:
@@ -281,6 +317,7 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
                 command = ["prlimit", f"--as={mib * 1024**2}", "--", *command]
             p = subprocess.run(command, cwd=td if options.sv2v else None, capture_output=True,
                                timeout=timeout, text=True, errors="replace")
+            p.stderr = settled(p.stderr, True)
             if p.returncode:
                 need = None
                 misread(p.stderr)
@@ -290,7 +327,8 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
                     need = "zero_delay"
                 elif options.slang and re.search(r"used before its declaration", p.stderr) and not options.late_declarations:
                     need = "late_declarations"
-                raise Unsupported("Yosys failed: "+p.stderr[-1800:], need=need)
+                left = "; ".join(f"{r['path']}:{r['line']}: concurrent assertion with {r['refused']}" for r in reworded if "refused" in r)
+                raise Unsupported("Yosys failed: "+p.stderr[-1800:]+(f"\nNot supported: {left}"[:600] if left else ""), need=need)
             return p.stderr
         if staged:
             log = yosys(f"{begin}; write_rtlil {place('raw.il')}")
@@ -301,6 +339,8 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
             log = yosys(f"{script}; write_json {place(dst.name)}")
         triage(log, options)
         data = dst.read_bytes()
+        if copies:
+            data = settled(data.decode(), True).encode()
         design = json.loads(data)
         if top not in design["modules"]:
             raise Unsupported("missing top after elaboration")
@@ -308,7 +348,7 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
         if m.get("attributes", {}).get("blackbox") or m.get("memories") or m.get("processes"):
             raise Unsupported("opaque top, residual memories or processes")
         return m, dict(sources=sources, dependencies=deps, missing_includes=missing,
-                       source_notes=source_notes, readings=readings, top=top, parameters=params, defines=list(defines),
+                       source_notes=source_notes, readings=readings, concurrent_assertions=reworded, top=top, parameters=params, defines=list(defines),
                        elaboration=json.loads(json.dumps(asdict(options))),
                        creator=design["creator"], netlist_sha256=digest(data),
                        sv2v=converter, synthesis=script, diagnostics=log.splitlines())
