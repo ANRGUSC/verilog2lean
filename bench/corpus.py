@@ -7,7 +7,7 @@
 The split is by family, since one author's projects share style and code.
 Families that anyone inspected while developing the translator can only be in
 the development set. The rest are ordered by a salted hash, and are held out
-until they supply a fifth of the sample."""
+until they supply enough modules. Later milestones add families of their own."""
 import argparse
 import hashlib
 import json
@@ -20,6 +20,11 @@ HERE = Path(__file__).parent
 PROJECTS = HERE / "projects.json"
 SALT = "v2l-bench-2:"
 CAP = 25
+# The module lists frozen together at each milestone.
+MILESTONES = {"manifest_sha256": ("development", "heldout"), "manifest_2_sha256": ("heldout-2",),
+              "manifest_3_sha256": ("development-2", "heldout-3")}
+SPLITS = [s for splits in MILESTONES.values() for s in splits]
+LATEST, SIZE = ("development-2", "heldout-3"), 550
 SKIP_DIR = re.compile(
     r"(^|/)(tb|tbs|test|tests|testbench|testbenches|sim|simulation|bench|benches|formal|dv|verif|"
     r"verification|syn|synth|example|examples|testing|bsg_test|vendor|third_party|fpga|boards?|cover|"
@@ -113,37 +118,33 @@ def scan(root, repo, seen):
 def index(root, projects):
     seen, rows = set(), []
     # Development first: a file copied between families never tests generality.
-    order = ["development", "heldout", "heldout-2"]
-    for p in sorted(projects, key=lambda p: (order.index(p.get("split") or "development"), p["repo"])):
+    for p in sorted(projects, key=lambda p: (SPLITS.index(p.get("split") or "development"), p["repo"])):
         _, found = scan(root, p["repo"], seen)
         rows += [dict(r, split=p.get("split"), family=p["family"]) for r in found]
     return rows
 
 
-def manifest(rows, later=False):
-    """Hash of the module list. Each milestone keeps its own, so old ones stay fixed."""
-    return sha(json.dumps([(r["id"], r["file"], r["split"]) for r in rows if (r["split"] == "heldout-2") == later]))
+def manifests(rows):
+    """Hashes of the module lists. Each milestone keeps its own, so old ones stay fixed."""
+    return {key: sha(json.dumps([(r["id"], r["file"], r["split"]) for r in rows if r["split"] in splits]))
+            for key, splits in MILESTONES.items()}
 
 
 def assign(root, data):
-    projects = data["projects"]
-    counts = {}
-    seen = set()
-    for p in projects:
-        counts[p["repo"]] = len(scan(root, p["repo"], seen)[1])
-    projects = [p for p in projects if "split" not in p]
-    if not projects:
-        return
-    fresh = sorted({p["family"] for p in projects if not p["inspected"]}
-                   - {p["family"] for p in projects if p["inspected"]}, key=lambda f: sha(SALT + f))
-    total, held, chosen = sum(counts.values()), 0, set()
-    for family in fresh:
-        if held >= total / 5:
+    """Hold out new families, in the order of a hash, until they supply enough modules."""
+    projects = [p for p in data["projects"] if "split" not in p]
+    known = {p["family"] for p in data["projects"] if "split" in p}
+    if any(p["family"] in known for p in projects):
+        raise SystemExit("a new project belongs to a family that already has a split")
+    seen, held, chosen = set(), 0, set()
+    counts = {p["repo"]: len(scan(root, p["repo"], seen)[1]) for p in data["projects"]}
+    for family in sorted({p["family"] for p in projects}, key=lambda f: sha(SALT + f)):
+        if held >= SIZE:
             break
         chosen.add(family)
         held += sum(counts[p["repo"]] for p in projects if p["family"] == family)
     for p in projects:
-        p["split"] = "heldout" if p["family"] in chosen else "development"
+        p["split"] = LATEST[p["family"] in chosen]
 
 
 def main():
@@ -171,16 +172,15 @@ def main():
         assign(args.root, data)
     rows = index(args.root, data["projects"])
     if args.command == "pin":
-        if data.get("manifest_sha256", manifest(rows)) != manifest(rows):
-            raise SystemExit("new projects must not change the first milestone")
-        data["manifest_sha256"] = manifest(rows)
-        data["manifest_2_sha256"] = manifest(rows, True)
+        for key, value in manifests(rows).items():
+            if data.setdefault(key, value) != value:
+                raise SystemExit("new projects must not change an earlier milestone")
         PROJECTS.write_text(json.dumps(data, indent=1) + "\n")
-    elif (data["manifest_sha256"], data["manifest_2_sha256"]) != (manifest(rows), manifest(rows, True)):
+    elif {k: data[k] for k in MILESTONES} != manifests(rows):
         raise SystemExit("the indexed modules differ from the frozen manifest")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(rows, indent=1) + "\n")
-    for split in ("development", "heldout", "heldout-2"):
+    for split in SPLITS:
         part = [r for r in rows if r["split"] == split]
         print(split, len(part), "modules", len({r["repo"] for r in part}), "projects", len({r["family"] for r in part}), "families")
 

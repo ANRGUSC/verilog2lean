@@ -30,6 +30,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.setrecursionlimit(20000)
+from bench.corpus import SPLITS  # noqa: E402
 from bench.run import TIMEOUT  # noqa: E402
 from verilog2lean.automatic import automatic  # noqa: E402
 from verilog2lean.expr import Unsupported  # noqa: E402
@@ -248,7 +249,7 @@ def inject(seed, c, found):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--split", choices=["development", "heldout", "heldout-2"], required=True)
+    parser.add_argument("--split", choices=SPLITS, required=True)
     parser.add_argument("--corpus", type=Path, default=Path("build/bench/corpus.json"))
     parser.add_argument("--formal", action="store_true",
                         help="only modules with a FORMAL section: prove the authors' assertions, without faults")
@@ -264,7 +265,7 @@ def main():
     rows = []
     for row in supervise([(d, not args.formal) for d in designs], args.workers):
         rows.append(row)
-        if args.split == "development":
+        if args.split.startswith("development"):
             with (out/("formal.jsonl" if args.formal else "proofs.jsonl")).open("w" if len(rows) == 1 else "a") as f:
                 f.write(json.dumps(row) + "\n")
     sequential = [r for r in rows if r["grade"] not in ("not translated", "combinational", "no assertion")]
