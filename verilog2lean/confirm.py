@@ -129,12 +129,15 @@ def confirm(info, files, top, params, defines, incdirs, trace, bench=None, timeo
                 skipped |= bad      # Names that are no variables for the simulator.
             else:
                 return dict(status="the simulator rejects the test bench")
-            log = subprocess.run([play, "-n", str(tmp/"run")], capture_output=True, text=True, timeout=timeout).stdout
+            p = subprocess.run([play, "-n", str(tmp/"run")], capture_output=True, text=True, timeout=timeout)
+            log, unknown = p.stdout, sorted(set(re.findall(r"(\$\w+)[^\n]*(?:not defined|not implemented)", p.stdout + p.stderr)))
     except subprocess.TimeoutExpired:
         return dict(status="the simulator took too long")
     except Unsupported as e:
         return dict(status=f"not replayed: {e}")
     where = re.match(r"(.*?):(\d+)", trace["source"] or "")
+    if unknown:
+        return dict(status=f"the simulator does not know {', '.join(unknown)}")
     if DONE not in log or not where:
         return dict(status="the simulation did not end")
     differs = re.findall(r"^DIFFERS (\d+) (\S+) (\S+)", log, re.M)
