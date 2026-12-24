@@ -9,7 +9,7 @@ assumptions of the source hold. So the run is a counterexample whatever the
 values of all other wires are. -/
 
 namespace Verilog2Lean.Witness
-open Circuit Induct
+open Circuit Sweep Induct
 
 /-- Width, number and value of a wire. -/
 structure Row where
@@ -34,11 +34,31 @@ def Run.last (r : Run) : Nat := r.inputs.length - 1
 def Run.s (r : Run) : Env := env r.state
 def Run.u (r : Run) (t : Nat) : Env := env (r.inputs.getD t [])
 
-/-- Registers are registers, inputs are inputs, and nothing has two values. -/
+/-- No gate and no output has the number. -/
+def free (n : Netlist) (i : Nat) : Bool := n.gates.all (fun b => b.id != i) && n.outputs.all fun b => b.id != i
+
+theorem run_free (bs : List Binding) (e : Env) {w i : Nat} (h : ∀ b ∈ bs, b.id ≠ i) : run bs e w i = e w i := by
+  induction bs generalizing e with
+  | nil => rfl
+  | cons b bs ih =>
+    rw [run_cons, ih _ fun x m => h x (List.mem_cons_of_mem _ m)]
+    unfold write
+    rw [ite_eq_right]
+    intro q; cases q; exact h b List.mem_cons_self rfl
+
+theorem view_free {n : Netlist} {i : Nat} (h : free n i = true) (no : ∀ r ∈ n.next, r.id ≠ i) (s u : Env) (w : Nat) :
+    view n s u w i = u w i := by
+  simp only [free, Bool.and_eq_true, List.all_eq_true, bne_iff_ne] at h
+  rw [view, run_free _ _ h.2, run_free _ _ h.1, ports, loaded, ite_eq_right]
+  rintro ⟨r, m, e⟩
+  exact no r m (congrArg Prod.snd e)
+
+/-- Registers are registers, inputs are inputs, and nothing has two values.
+Open bits of the source are inputs too, with numbers among those of the gates. -/
 def Run.proper (r : Run) (n : Netlist) (lo : Nat) : Bool :=
   r.state.all (fun x => n.next.any (fun b => b.id == x.id && b.width == x.width) && value r.state x.id == x.value) &&
   r.inputs.all fun rows => rows.all fun x =>
-    decide (x.id < lo) && n.next.all (fun b => b.id != x.id) && value rows x.id == x.value
+    (decide (x.id < lo) || free n x.id) && n.next.all (fun b => b.id != x.id) && value rows x.id == x.value
 
 def Run.facts (r : Run) : List Fact :=
   r.state.map (Row.says 0) ++ (List.range r.inputs.length).flatMap fun f => (r.inputs.getD f []).map (Row.says f)
@@ -59,8 +79,7 @@ theorem says_holds {k f : Nat} {v : Nat → Env} {r : Row} (h : v f r.width r.id
 
 theorem Run.shows {r : Run} {n : Netlist} {lo top : Nat} (sh : shaped n lo top = true) (ok : r.proper n lo = true)
     (k : Nat) : ∀ q ∈ r.facts, q.Holds k (from_ n r.s r.u 0) := by
-  simp only [Run.proper, Bool.and_eq_true, List.all_eq_true, List.any_eq_true, beq_iff_eq, decide_eq_true_eq,
-    bne_iff_ne] at ok
+  simp only [Run.proper, Bool.and_eq_true, List.all_eq_true, List.any_eq_true, beq_iff_eq, bne_iff_ne] at ok
   intro q hq
   rcases List.mem_append.mp hq with m | m
   · obtain ⟨x, hx, rfl⟩ := List.mem_map.mp m
@@ -77,7 +96,10 @@ theorem Run.shows {r : Run} {n : Netlist} {lo top : Nat} (sh : shaped n lo top =
       rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hf]; exact List.getElem_mem hf
     obtain ⟨⟨low, no⟩, same⟩ := ok.2 _ inside x hx
     apply says_holds
-    have := view_input (shaped_sound sh) (n.compiledStateAt r.s r.u (0+f)) (r.u (0+f)) (w := x.width) low no
+    have : view n (n.compiledStateAt r.s r.u (0+f)) (r.u (0+f)) x.width x.id = r.u (0+f) x.width x.id := by
+      rcases Bool.or_eq_true _ _ ▸ low with low | low
+      · exact view_input (shaped_sound sh) _ _ (of_decide_eq_true low) no
+      · exact view_free low no _ _ _
     change view n (n.compiledStateAt r.s r.u (0+f)) (r.u (0+f)) x.width x.id = _
     rw [this, Nat.zero_add, Run.u, env, same]
 

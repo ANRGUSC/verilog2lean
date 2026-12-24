@@ -64,7 +64,7 @@ class Checker:
         self.lines, self.rules, self.found, self.taken = [], [], [], set()
         # Such an input may drop pending requests where only a convention holds them.
         self.flush = " || ".join(n for n, w in self.inputs.items() if w == 1 and
-                                 re.fullmatch(r"(.*_)?(flush|clear|clr|abort|kill|cancel|squash)\w{0,12}(_i)?", n, re.I)
+                                 re.fullmatch(r"(.*_)?(flush|clear|clr|abort|kill|cancel|squash|soft_?reset|soft_?rst|srst)\w{0,12}(_i)?", n, re.I)
                                  and n not in (self.reset or ""))
 
     def find_clock(self):
@@ -95,6 +95,12 @@ class Checker:
         if not best:
             return None
         return " || ".join(n if v else f"!{n}" for n, v in best)
+
+    def unruled(self, names):
+        """Inputs that no rule mentions, so that nothing is assumed about them."""
+        text = " ".join(self.lines + [r.must for r in self.rules])
+        used = {*re.findall(r"[A-Za-z_]\w*", text), self.clock}
+        return [n for n in names or () if n not in used]
 
     # Building blocks
 
@@ -158,6 +164,11 @@ class Checker:
                 payload = [p for p in map(get, (ch+x for x in AXI[ch].split())) if p and (p in self.outputs) == (valid in self.outputs)]
                 self.handshake(f"{label}_{ch}", valid, ready, payload, True, ch in ("aw", "w", "b", "ar", "r"))
             fire = lambda ch: "{} && {}".format(*channels[ch])
+            # The standard forbids paths without a register from inputs to outputs, so an
+            # answer follows its request. The design gets the benefit of the doubt: it may
+            # answer in the same cycle. From the surroundings the standard is assumed.
+            soon = lambda valid, x: f" || {x}" if valid in self.outputs else ""
+            late = lambda valid: ", at the latest in the same cycle" if valid in self.outputs else " in an earlier cycle"
             wlast, rlast = get("wlast"), get("rlast")
             if {"aw", "w", "b"} <= channels.keys():
                 a = self.count(f"{label}_writes", fire("aw"), fire("b"))
@@ -169,14 +180,14 @@ class Checker:
                 w = self.count(f"{label}_data", last, fire("b"))
                 valid = channels["b"][0]
                 if checked:
-                    self.rule(f"{label}_b_answers", f"!{valid} || ({a} != 0 || {fire('aw')}) && ({w} != 0 || {last})",
-                          f"{valid} only answers a write whose address and data were accepted, at the latest in the same cycle",
+                    self.rule(f"{label}_b_answers", f"!{valid} || ({a} != 0{soon(valid, fire('aw'))}) && ({w} != 0{soon(valid, last)})",
+                          f"{valid} only answers a write whose address and data were accepted{late(valid)}",
                           True, valid in self.outputs)
             if {"ar", "r"} <= channels.keys():
                 r = self.count(f"{label}_reads", fire("ar"), fire("r") + (f" && {rlast}" if rlast else ""))
                 valid = channels["r"][0]
-                self.rule(f"{label}_r_answers", f"!{valid} || {r} != 0 || {fire('ar')}",
-                          f"{valid} only answers a read whose address was accepted, at the latest in the same cycle", True, valid in self.outputs)
+                self.rule(f"{label}_r_answers", f"!{valid} || {r} != 0{soon(valid, fire('ar'))}",
+                          f"{valid} only answers a read whose address was accepted{late(valid)}", True, valid in self.outputs)
 
     def streams(self):
         for name in list(self.width):
@@ -237,7 +248,10 @@ class Checker:
             else:
                 wait = self.register(f"{label}_waits", f"{cyc} && {stb} && !({ends})")
                 self.rule(f"{label}_answers", f"!({ends}) || {cyc} && {stb} || {wait}", f"{ack} only answers a request", True, not master)
-                self.rule(f"{label}_stays", f"!{wait} || !{cyc} || {stb}", f"{stb} stays 1 until the answer", True, master)
+                if master:
+                    self.rule(f"{label}_stays", f"!{wait} || !{cyc} || {stb}", f"{stb} stays 1 until the answer, or {cyc} falls", True, True)
+                else:       # A slave may answer in a later cycle. Only pipelined slaves have to notice an abandoned request.
+                    self.rule(f"{label}_stays", f"!{wait} || {cyc} && {stb}", f"{cyc} and {stb} stay 1 until the answer", True, False)
             for p in request:
                 before = self.register(f"{label}_{p}_before", p, self.width[p], False)
                 self.rule(f"{label}_{p}_stable", f"!{wait} || !({cyc} && {stb}) || {p} == {before}", f"{p} does not change during a request", True, master)
@@ -369,6 +383,10 @@ def main():
             rows.append(dict(rule=r.name, says=r.says, standard=r.standard, status=state))
             print(f"  {state:7} {r.says}" + ("" if r.standard else " (convention)")
                   + (f", see sample {failed[key]['failing_sample']} of its run" if key in failed else ""))
+            if key in failed:
+                x, free = failed[key], checker.unruled(failed[key]["reads"])
+                print(f"          Icarus Verilog on the source: {x['simulator']['status']}, test bench {x['test_bench']}"
+                      + (f"\n          Nothing is assumed about: {', '.join(free)}" if free else ""))
     args.out.with_name(args.out.stem + "Rules.json").write_text(json.dumps(rows, indent=2) + "\n")
 
 

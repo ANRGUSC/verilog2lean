@@ -9,7 +9,7 @@ import time
 
 from .blast import Blaster, emit, lookup
 from .expr import Unsupported, numeral
-from .mine import ASSERTED, Fact, Miner, const, eq, no, shifted, wire
+from .mine import implies, ASSERTED, Fact, Miner, const, eq, no, shifted, wire
 from .queues import Finder, laws
 from .refute import Limit, SPARE, lean_steps, solve
 from .simulate import Coder, HELPERS, Simulator, named_wires
@@ -58,6 +58,9 @@ def weight(t):
     if op == "mul":
         return n + 3*w*(bin(t[4][2]).count("1") if t[4][0] == "lit" else w if w <= 10 else 1)
     return n + w*(3 if op in ("add", "sub") else 1)
+
+
+TRACE = False
 
 
 class Judge:
@@ -384,6 +387,100 @@ class Prover:
             stable = 0
         return live
 
+    def strengthen(self, invariant, goals, atoms, full, start, initial, deadline, rng, rounds=400):
+        """Look for the facts that some goals lack to be preserved by every cycle.
+
+        A counterexample to a step begins in a state that meets all facts so far. If no
+        sample of the random runs resembles it, a clause over the conditions `atoms`
+        excludes it: each condition has the set of samples where it holds, and `full` is
+        the set of all samples. Such a clause is a new guess, and has to be preserved in
+        turn. Returns the largest set with everything proved, or None."""
+        base = [*invariant, *goals]
+        if not atoms or self.cone([(1, f.term) for f in base], 2, 4*TOTAL) is None:
+            return None
+        a = [((n, f), f, g.term) for n, g in enumerate(base) for f in (0, 1)]
+        a += [(("atom", f, n), f, x.term) for f in (0, 1) for n, x in enumerate(atoms)]
+        a += [(("assume", f, n), f, t) for f in (0, 1) for n, t in enumerate(self.assumed)]
+        clauses, top, _, lits = self.encode(a, 2)
+        clauses = clauses + [(l,) for key, l in lits.items() if key[0] == "assume"]
+        at = [[lits["atom", f, n] for n in range(len(atoms))] for f in (0, 1)]
+        live = {n: (lits[n, 0], lits[n, 1]) for n in range(len(base))}      # Literals before and after the step.
+        lemmas, dead, known = {}, set(), {}
+        for _ in range(rounds):
+            if time.monotonic() > deadline:
+                break
+            units = [x for x, _ in live.values()]
+            model = attempt(self.ask, clauses, top, units, [y ^ 1 for _, y in live.values()], max(1, deadline-time.monotonic()))
+            if model is None:
+                break
+            state = [n if self.true(model, at[0][n]) else ~n for n in range(len(atoms))]
+            mask = lambda l: atoms[l].mask if l >= 0 else full ^ atoms[~l].mask
+            added, everything = 0, full
+            for l in state:
+                everything &= mask(l)
+            if not everything:
+                found = set()
+                for trial in range(6):
+                    order, cube, left = list(state), [], full
+                    rng.shuffle(order)
+                    # Take the condition that excludes most samples, among a random part of them.
+                    while left:
+                        part = order if trial == 0 else order[:max(8, len(order)//3)]
+                        best = min(part, key=lambda l: (left & mask(l)).bit_count())
+                        if left & mask(best) == left:
+                            best = min(order, key=lambda l: (left & mask(l)).bit_count())
+                        cube.append(best)
+                        left &= mask(best)
+                        rng.shuffle(order)
+                    for l in list(cube):
+                        rest = full
+                        for m in cube:
+                            rest &= mask(m) if m != l else full
+                        if not rest:
+                            cube.remove(l)
+                    found.add(tuple(sorted(cube)))
+                value = lambda f, l: at[f][l] if l >= 0 else at[f][~l] ^ 1
+                ready = []
+                for cube in sorted(found - set(known), key=len)[:4]:
+                    before, after, top = 2*top, 2*top+2, top+2
+                    # Each new variable is true exactly if the clause holds.
+                    for v, f in ((before, 0), (after, 1)):
+                        clauses.append((v ^ 1, *(value(f, l) ^ 1 for l in cube)))
+                        clauses += [(v, value(f, l)) for l in cube]
+                    known[cube] = len(base) + len(known)
+                    ready.append((known[cube], before, after, cube))
+                # A clause that the step preserves at once needs no others.
+                for key, before, after, cube in ready:
+                    try:
+                        if self.ask(clauses, top, units + [before], [after ^ 1], 2) is None:
+                            ready = [(key, before, after, cube)]
+                            break
+                    except Limit:
+                        break
+                for key, before, after, cube in ready[:2]:
+                    live[key], lemmas[key] = (before, after), cube
+                    added += 1
+            if not added:
+                # The state looks like one that a run reaches, so what fails after it is hopeless here.
+                bad = [n for n, (_, y) in live.items() if not self.true(model, y)]
+                for n in bad:
+                    del live[n]
+                    dead.add(n)
+                if all(n in dead for n in range(len(invariant), len(base))):
+                    return None
+        if TRACE:
+            print(f"strengthen: {goals[0].text}: {_} rounds, {len(lemmas)} clauses, {len(atoms)} conditions, closed: {model is None}")
+        term = lambda l: atoms[l].term if l >= 0 else no(atoms[~l].term)
+        said = lambda l: atoms[l].text if l >= 0 else f"not {atoms[~l].text}"
+        facts = [base[n] for n in live if n < len(base)]
+        for key, cube in lemmas.items():
+            if key in live:
+                facts.append(Fact(no(term(cube[0])) if len(cube) == 1 else implies([term(l) for l in cube[:-1]], no(term(cube[-1]))),
+                                  "not (" + " and ".join(map(said, cube)) + ")", rank=3))
+        facts += [f for n, f in enumerate(invariant) if n not in live]
+        facts = attempt(self.entered, facts, start, initial, deadline + 5, rng)
+        return facts and attempt(self.reachable, facts, deadline + 10, rng)
+
     def consequences(self, facts, invariant, deadline, rng):
         """Drop guesses about one or two samples that do not follow from the invariant.
 
@@ -633,6 +730,20 @@ def discover(circuit, starts, seconds=60, seed=1):
                                           time.monotonic() + (deadline-time.monotonic())*.5, rng)
             here = {id(f) for f in invariant}
             missing = [f for f in entered or [] if f.rank == ASSERTED and id(f) not in here]
+            end = time.monotonic() + (deadline-time.monotonic())*.45
+            for k, goal in enumerate(list(missing)):
+                left = end - time.monotonic()
+                if left < 2:
+                    break
+                if id(goal) in {id(f) for f in invariant}:
+                    continue
+                atoms, full = miner.conditions_for(prover, [goal])
+                more = attempt(prover.strengthen, invariant, [goal], atoms, full, start, initial,
+                               time.monotonic() + max(2, left/(len(missing)-k)), rng)
+                if more and any(f is goal for f in more):
+                    invariant = more
+            here = {id(f) for f in invariant}
+            missing = [f for f in missing if id(f) not in here]
             shallow = invariant
             for deeper in (3, 8):
                 if not missing or deadline-time.monotonic() < 4:

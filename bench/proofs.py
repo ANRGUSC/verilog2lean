@@ -35,14 +35,18 @@ from bench.run import TIMEOUT  # noqa: E402
 from verilog2lean.automatic import automatic  # noqa: E402
 from verilog2lean.expr import Unsupported  # noqa: E402
 from verilog2lean.frontend import Options  # noqa: E402
-from verilog2lean.induct import broken, observable, refuted, transfer  # noqa: E402
-from verilog2lean.invariants import Explorer, Findings, document  # noqa: E402
+from verilog2lean.confirm import confirm  # noqa: E402
+from verilog2lean.falsify import falsify, told  # noqa: E402
+from verilog2lean.induct import Prover, broken, observable, refuted, transfer  # noqa: E402
+from verilog2lean.interfaces import build  # noqa: E402
+from verilog2lean.invariants import Explorer, Findings, document, read  # noqa: E402
 from verilog2lean.known import audit_names  # noqa: E402
 from verilog2lean.lower import Circuit  # noqa: E402
 from verilog2lean.refute import Limit  # noqa: E402
 from verilog2lean.sweep import settled  # noqa: E402
 
 FAULTS = 12
+CHECKED = ("proved", "behaviour only", "reset only", "only failures")
 LIMIT = 600         # Seconds for one design with all its faults.
 MEMORY = 3500 << 10  # KiB for one design with its tools.
 LARGE = 6000 << 10  # The same for assertion suites, which need longer proofs.
@@ -50,10 +54,11 @@ SWAP = {"$eq": "$ne", "$ne": "$eq", "$add": "$sub", "$sub": "$add", "$and": "$or
         "$lt": "$le", "$le": "$lt", "$gt": "$ge", "$ge": "$gt", "$logic_and": "$logic_or", "$logic_or": "$logic_and"}
 
 
-def fault(module, rng):
+def fault(module, rng, inside=""):
     """One changed cell: an operator, a branch order, a constant bit or a reset."""
     m = copy.deepcopy(module)
-    names = [n for n, c in m["cells"].items() if c["type"] in SWAP or c["type"] == "$mux" or "SRST" in c["connections"]]
+    names = [n for n, c in m["cells"].items() if inside in n and
+             (c["type"] in SWAP or c["type"] == "$mux" or "SRST" in c["connections"])]
     if not names:
         return None
     c = m["cells"][rng.choice(sorted(names))]
@@ -129,9 +134,9 @@ def supervise(jobs, workers):
             except EOFError:
                 row = dict(id=d["id"], file=d["file"], grade="crashed")
             members = tree(p.pid)
-            if row is None and time.time()-since > (LIMIT if job[1] else 2*LIMIT):
+            if row is None and time.time()-since > (LIMIT if job[1] != "formal" else 2*LIMIT):
                 row = dict(id=d["id"], file=d["file"], grade="time limit")
-            if row is None and sum(members.values()) > (MEMORY if job[1] else LARGE):
+            if row is None and sum(members.values()) > (MEMORY if job[1] != "formal" else LARGE):
                 row = dict(id=d["id"], file=d["file"], grade="memory limit")
             if row is not None:
                 stop(entry, members)
@@ -151,25 +156,35 @@ def suite(d):
 
 
 def measure(job):
-    d, mutate = job
+    d, track = job
+    mutate = track == "faults"
     started, row = time.time(), dict(id=d["id"], file=d["file"])
     # By a common convention the module name selects assumptions on its inputs.
-    defines = [] if mutate else ["FORMAL", d["top"].upper()]
+    defines = ["FORMAL", d["top"].upper()] if track == "formal" else []
+    options, checker = Options(incdirs=tuple(d["incdirs"])), None
     try:
-        c, meta = automatic(d["files"], d["top"], {}, defines, options=Options(incdirs=tuple(d["incdirs"])), timeout=TIMEOUT)
+        if track == "rules":
+            with TemporaryDirectory() as directory:
+                c, meta, checker = build(d["files"], d["top"], {}, [], Path(directory)/"rules.sv", options, TIMEOUT)
+            row.update(interfaces=sorted({kind for kind, _, _ in checker.found}))
+            if c is None:
+                return dict(row, grade="no rule")
+        else:
+            c, meta = automatic(d["files"], d["top"], {}, defines, options=options, timeout=TIMEOUT)
     except (Unsupported, subprocess.TimeoutExpired, ValueError, KeyError, RecursionError):
         return dict(row, grade="not translated")
-    if not mutate and not any(x["flavor"] == "assert" for x in c.info["checks"]):
+    if track == "formal" and not any(x["flavor"] == "assert" for x in c.info["checks"]):
         return dict(row, grade="no assertion")
     if not c.info["registers"]:
         return dict(row, grade="combinational")
-    found = Findings(c, seconds=60 if mutate else 120, exact=12 if mutate else 0)
+    found = Findings(c, seconds=120 if track == "formal" else 60, exact=12 if mutate else 0)
     explorer, reset, b = found.explorer, found.reset, found.behaviour
     invariants = (len(b.invariant) if b else 0) + len(found.exact)
     row.update(gates=len(c.info["gates"]), registers=len(c.info["registers"]), invariants=invariants,
                transitions=sum(f.step for f in b.relations) if b else 0,
                samples=sum(not f.step for f in b.relations) if b else 0, queues=len(b.queues) if b else 0,
                assertions=len(found.assertions()), open_assertions=len(found.open),
+               failures=len(found.failures), checked_failures=sum(proof is not None for _, proof in found.failures),
                reset_registers=len(reset["values"]) if reset else 0, search=round(time.time()-started, 1),
                proof_hints={k: v[3] for k, v in found.proofs.items()})
     if found.trouble:
@@ -194,9 +209,16 @@ def measure(job):
         # A claim that the kernel evaluates to false would mean a wrong search.
         false = "evaluated" in p.stdout and "false" in p.stdout
         return dict(row, grade="claim false in Lean" if false else "other Lean error", detail=p.stdout[:600])
-    row["grade"] = "proved" if invariants or row["assertions"] else "behaviour only" if b else "reset only"
+    row["grade"] = "proved" if invariants or row["assertions"] else "behaviour only" if b else "reset only" if reset else "only failures"
     if mutate:
         row.update(inject(d["id"], c, found))
+    if checker:
+        proved, failed = set(found.assertions()), {r.name for r, _ in found.failures}
+        rules = [(f"assert:{r.name}", r.standard) for r in checker.rules if r.design]
+        row.update(rules=len(rules), rules_proved=sum(n in proved for n, _ in rules), rules_failed=sum(n in failed for n, _ in rules),
+                   standard=sum(s for _, s in rules), standard_proved=sum(s and n in proved for n, s in rules),
+                   standard_failed=sum(s and n in failed for n, s in rules), failed=sorted(failed),
+                   **confirmations(d, c, found, checker), **violate(d["id"], c, proved))
     return dict(row, seconds=round(time.time()-started, 1))
 
 
@@ -246,6 +268,41 @@ def inject(seed, c, found):
                 visible_caught=counts["visible_caught"])
 
 
+def confirmations(d, c, found, checker):
+    """Failures that Icarus Verilog shows on the source, and failures that read inputs without any rule."""
+    counts = Counter()
+    with TemporaryDirectory() as directory:
+        rules = Path(directory)/f"{d['top']}_rules.sv"
+        rules.write_text(checker.source())
+        for run, proof in found.failures:
+            says = confirm(c.info, [*d["files"], str(rules)], f"{d['top']}_rules", {}, [], d["incdirs"], told(found.searcher.sim, run))["status"]
+            counts["simulated"] += says in ("confirmed", "not confirmed")
+            counts["confirmed"] += says == "confirmed"
+            counts["unruled"] += bool(checker.unruled(read(c, proof)))
+    return dict(simulated=counts["simulated"], confirmed=counts["confirmed"], unruled=counts["unruled"])
+
+
+def violate(seed, c, proved):
+    """How many faults inside the design make a proved rule fail on some run."""
+    rng, counts = random.Random(seed), Counter()
+    begin = [s for s in Explorer(c).starts][:1]
+    for _ in range(FAULTS if proved else 0):
+        m = fault(c.module, rng, "dut")
+        if m is None:
+            break
+        try:
+            changed = Circuit(m, True, events=c.events, ports_only=c.ports_only, features=c.features).build()
+            counts["faults"] += 1
+            _, runs, _ = falsify(changed, Prover(changed), Explorer(changed).starts, proved, 6, certify=False)
+        except (Unsupported, KeyError, Limit):
+            continue
+        seen = observable(c, changed, begin[0] if begin else (), None)
+        counts["caught"] += bool(runs)
+        counts["visible"] += seen
+        counts["visible_caught"] += bool(runs) and seen
+    return dict(faults=counts["faults"], caught=counts["caught"], visible=counts["visible"], visible_caught=counts["visible_caught"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, required=True)
@@ -253,6 +310,8 @@ def main():
     parser.add_argument("--corpus", type=Path, default=Path("build/bench/corpus.json"))
     parser.add_argument("--formal", action="store_true",
                         help="only modules with a FORMAL section: prove the authors' assertions, without faults")
+    parser.add_argument("--rules", action="store_true",
+                        help="check the rules of recognized interfaces, with faults that break them")
     parser.add_argument("--every", type=int, default=1)
     parser.add_argument("--offset", type=int, default=0, help="first module to take with --every")
     parser.add_argument("--workers", type=int, default=2)
@@ -262,15 +321,17 @@ def main():
     os.chdir(args.root)
     if args.formal:
         designs = [d for d in designs if suite(d)]
+    track = "formal" if args.formal else "rules" if args.rules else "faults"
+    name = {"faults": "proofs"}.get(track, track)
     rows = []
-    for row in supervise([(d, not args.formal) for d in designs], args.workers):
+    for row in supervise([(d, track) for d in designs], args.workers):
         rows.append(row)
         if args.split.startswith("development"):
-            with (out/("formal.jsonl" if args.formal else "proofs.jsonl")).open("w" if len(rows) == 1 else "a") as f:
+            with (out/f"{name}.jsonl").open("w" if len(rows) == 1 else "a") as f:
                 f.write(json.dumps(row) + "\n")
-    sequential = [r for r in rows if r["grade"] not in ("not translated", "combinational", "no assertion")]
+    sequential = [r for r in rows if r["grade"] not in ("not translated", "combinational", "no assertion", "no rule")]
     for r in sequential:
-        for k in ("invariants", "transitions", "samples", "queues", "assertions", "open_assertions", "reset_registers"):
+        for k in ("invariants", "transitions", "samples", "queues", "assertions", "open_assertions", "failures", "checked_failures", "reset_registers"):
             r.setdefault(k, 0)
     summary = dict(split=args.split, modules=len(rows), grades=dict(Counter(r["grade"] for r in rows)),
                    sequential=len(sequential), proved=sum(r["grade"] == "proved" for r in sequential),
@@ -283,10 +344,17 @@ def main():
                    reset_theorems=sum(r["reset_registers"] > 0 for r in sequential if r["grade"] in ("proved", "behaviour only", "reset only")),
                    assertions=sum(r["assertions"] for r in sequential if r["grade"] == "proved"),
                    open_assertions=sum(r["open_assertions"] for r in sequential if r["grade"] == "proved"),
-                   all_assertions=sum(r["assertions"] + r["open_assertions"] for r in sequential),
+                   false_assertions=sum(r["checked_failures"] for r in sequential if r["grade"] in CHECKED),
+                   false_unchecked=sum(r["failures"] - r["checked_failures"]*(r["grade"] in CHECKED) for r in sequential),
+                   all_assertions=sum(r["assertions"] + r["open_assertions"] + r["failures"] for r in sequential),
                    complete=sum(r["grade"] == "proved" and r["assertions"] > 0 and not r["open_assertions"] for r in sequential),
                    **{k: sum(r.get(k, 0) for r in rows) for k in ("faults", "caught", "visible", "visible_caught")})
-    (out/f"{args.split}-{'formal' if args.formal else 'proofs'}.json").write_text(json.dumps(summary, indent=1) + "\n")
+    if args.rules:
+        summary.update({k: sum(r.get(k, 0) for r in rows) for k in ("rules", "rules_proved", "rules_failed", "standard", "standard_proved", "standard_failed", "simulated", "confirmed", "unruled")},
+                       recognized=sum(bool(r.get("interfaces")) for r in rows), checked_designs=sum(r["grade"] in CHECKED for r in sequential),
+                       designs_with_a_failure=sum(r.get("rules_failed", 0) > 0 for r in rows),
+                       interfaces=dict(Counter(k for r in rows for k in r.get("interfaces", ()))))
+    (out/f"{args.split}-{name}.json").write_text(json.dumps(summary, indent=1) + "\n")
     print(json.dumps(summary, indent=1))
 
 

@@ -4,6 +4,7 @@ Three kinds: invariants of the registers, facts that link the outputs of a
 sample to its registers and inputs, and transitions from one sample to the
 next. All of them are guesses for the prover in induct.py."""
 from collections import Counter
+import random
 import math
 import re
 import time
@@ -267,6 +268,77 @@ class Miner:
                             out.append(Fact(eq(cut(m, w), plus), f"{cutname(m, w)} = {self.name[i]} + {self.name[j]}"))
         return out
 
+    def counts(self, atoms, counters=12, parts=120, each=3):
+        """Registers that count: the sum of up to four conditions or small registers, and a constant.
+
+        A checker counts the open requests of a bus, and the design has them in valid bits and states."""
+        if self.n < 20:
+            return []
+        out, small = [], lambda i: max(self.columns[i]) < 64
+        # Flags and states come before the values of data.
+        atoms = sorted(atoms, key=lambda a: self.width[a.about[0]])
+        moving = [i for i in self.registers if self.width[i] > 1 and len(set(self.columns[i])) > 1 and small(i)]
+        # A column becomes its product with fixed random weights, so that sums of columns are sums of numbers.
+        rng, prime = random.Random(7), (1 << 89) - 1
+        weights = [rng.randrange(prime) for _ in range(self.n)]
+        pack = lambda col: sum(v*x for v, x in zip(col, weights) if v) % prime
+        ones, spread = pack([1]*self.n), lambda mask: sum(x for k, x in enumerate(weights) if mask >> k & 1) % prime
+        items, seen = [], set()
+        for t, text, about, col, first in [(self.w(i), self.name[i], i, pack(self.columns[i]), self.columns[i][0]) for i in moving] + \
+                [(a.term, a.text, a.about[0], spread(a.mask), a.mask & 1) for a in atoms]:
+            key = (col - first*ones) % prime
+            if key not in seen and -key % prime not in seen:
+                seen |= {key}
+                items.append((t, text, about, key, first))
+        items = items[:parts]
+        table = {}
+        for k, x in enumerate(items):
+            for s in (1, -1):
+                table.setdefault(s*x[3] % prime, ((s, k),))
+        pairs = {}
+        for k, x in enumerate(items):
+            for m, y in enumerate(items[k+1:], k+1):
+                for s, r in ((1, 1), (1, -1), (-1, 1)):
+                    pairs.setdefault((s*x[3] + r*y[3]) % prime, ((s, k), (r, m)))
+        # A counter moves by small steps, except in a reset. Two bits of data often look the same, so they come last.
+        steady = [i for i in moving if all(abs(self.columns[i][k+1] - self.columns[i][k]) < 3 or self.columns[i][k+1] == 0 for k in self.pairs)]
+        for i in sorted(steady, key=lambda i: (self.width[i] == 2, self.width[i]))[:counters]:
+            goal, w, found = pack(self.columns[i]), self.width[i], []
+            goal -= self.columns[i][0]*ones
+            fits = lambda way: len({k for _, k in way}) == len(way) and all(items[k][2] != i for _, k in way)
+            for one in [()] + [x for x in table.values()] + [x for x in pairs.values()]:
+                rest = (goal - sum(s*items[k][3] for s, k in one)) % prime
+                for more in (table.get(rest), pairs.get(rest)):
+                    way = tuple(sorted(one + (more or ()), key=lambda x: x[1]))
+                    if more and fits(way) and way not in found:
+                        found.append(way)
+                if len(found) > 40:
+                    break
+            if not found:       # Counters on both sides of a design differ by what the design holds.
+                for m, (_, _, about, key, _) in enumerate(items):
+                    if about in steady and about != i and self.width[about] == w:
+                        for one in pairs.values():
+                            more = pairs.get((goal - key - sum(s*items[k][3] for s, k in one)) % prime)
+                            way = tuple(sorted(((1, m), *one, *(more or ())), key=lambda x: x[1]))
+                            if more and fits(way) and way not in found:
+                                found.append(way)
+                                if len(found) > 5:
+                                    break
+            found.sort(key=lambda way: (len(way), sum(s < 0 for s, _ in way)))
+            for way in found[:each]:
+                if len(way) == 1 and items[way[0][1]][0][0] == "input" and self.width[items[way[0][1]][2]] == w:
+                    continue    # Two equal registers are a relation already.
+                base = (self.columns[i][0] - sum(s*items[k][4] for s, k in way)) % (1 << w)
+                t, said = None if base == 0 and way[0][0] > 0 else const(w, base), []
+                for s, k in way:
+                    x, text = items[k][:2]
+                    x = x if x[1] == w else ("zext", w, x) if x[1] < w else ("slice", w, 0, x)
+                    t = x if t is None else ("bin", w, "add" if s > 0 else "sub", t, x)
+                    said.append(("+ " if s > 0 else "- ") + (f"({text})" if " " in text else text))
+                left = " ".join(([number(base)] if 0 < base <= 1 << w-1 else []) + said + ([f"- {(1 << w)-base}"] if base > 1 << w-1 else []))
+                out.append(Fact(eq(self.w(i), t), f"{self.name[i]} = {left[2:] if left.startswith('+ ') else left}"))
+        return out
+
     def logic(self, atoms, limit, focus=None):
         """Equivalences and implications between conditions, the least expected first."""
         out, full, classes = [], (1 << self.n)-1, {}
@@ -307,8 +379,29 @@ class Miner:
             out += self.ranges(i)
         out += self.relations()
         atoms = self.atoms(self.registers)[:160]
+        out += self.counts(atoms)
         same, maybe = self.logic(atoms + self.equalities(self.registers), limit)
         return out + same + maybe
+
+    def conditions_for(self, prover, goals, limit=220):
+        """Conditions on the registers behind some goals, the nearest first, and the set of all samples."""
+        near, k = [], 3
+        for depth in range(1, k+1):
+            parts = prover.cone([(depth-1, f.term) for f in goals], depth)
+            near += [i for i, _ in parts[0]["free"] if i in self.kind and i in self.columns and i not in near]
+        near = [i for i in near if self.width[i] <= WIDE and len(set(self.columns[i])) > 1]
+        out, seen = [], set()
+        single = []
+        for i in near:
+            if 1 < self.width[i] <= 8 and len(set(self.columns[i])) > 8:
+                for j in range(self.width[i]):
+                    m = bits([v >> j & 1 for v in self.columns[i]])
+                    single.append(Atom(("slice", 1, j, self.w(i)), f"{self.name[i]}[{j}]", m, (i, -1-j)))
+        for a in self.atoms(near, 16) + self.equalities(near) + single:
+            if 0 < a.mask.bit_count() < self.n and a.mask not in seen:
+                seen.add(a.mask)
+                out.append(a)
+        return out[:limit], (1 << self.n)-1
 
     def assertions(self):
         """The assertions of the source."""

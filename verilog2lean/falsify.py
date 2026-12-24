@@ -179,7 +179,7 @@ def lean(falsifier, run, proof, n, name="failure"):
     return "\n".join(out + [f"#print axioms {x}" for x in names]) + "\n", names
 
 
-def falsify(circuit, prover, starts, names, seconds):
+def falsify(circuit, prover, starts, names, seconds, certify=True):
     """Failing runs for some of the named assertions, as (searcher, runs with proofs, depth)."""
     from .induct import beginnings, initial_values
     ids = {i: x for i, x in named(circuit).items() if x in names}
@@ -193,7 +193,7 @@ def falsify(circuit, prover, starts, names, seconds):
     for r in runs:
         proof = None
         try:
-            if time.monotonic() < stop:
+            if certify and time.monotonic() < stop:
                 proof = searcher.proof(r)
         except (Limit, Unsupported, RecursionError):
             pass

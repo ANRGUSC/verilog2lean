@@ -23,6 +23,7 @@ import subprocess
 import time
 
 from .expr import Unsupported, numeral
+from .confirm import replayed
 from .falsify import falsify, lean as lean_failure, told
 from .frontend import digest
 from .induct import Prover, discover, finish, follows, lean, lean_reset
@@ -517,6 +518,12 @@ def document(found):
     return "\n".join(head + ["end Generated"]) + "\n", names, rows
 
 
+def read(c, proof):
+    """Names of the inputs that a failure depends on, as far as the proof shows."""
+    names = {r["id"]: r["name"] for r in c.info["inputs"]}
+    return sorted({names[i] for row in proof[1] for _, i, _ in row if i in names}) if proof else None
+
+
 def check(model, dest, timeout=300):
     if dest.resolve() == model.resolve() or dest.suffix != ".lean" or model.suffix != ".lean":
         raise Unsupported("choose separate .lean model and proof paths")
@@ -540,8 +547,13 @@ def check(model, dest, timeout=300):
     dest.with_suffix(".log").write_text(p.stdout)
     names, extra = audit_names(p.stdout)
     ok = p.returncode == 0 and sorted(names) == sorted(expected) and not extra
+    def told_failure(n):
+        run, proof = found.failures[n]
+        trace = dict(told(found.searcher.sim, run), checked=bool(proof) and ok, reads=read(c, proof))
+        bench = dest.with_name(f"{dest.stem}_failure_{n+1}.sv")
+        return dict(trace, simulator=replayed(c, meta, trace, bench), test_bench=str(bench))
     result.update(status="checked" if ok else "unresolved", claims=rows, unproved_assertions=found.open,
-                  failures=[dict(told(found.searcher.sim, r), checked=bool(proof) and ok) for r, proof in found.failures],
+                  failures=[told_failure(n) for n in range(len(found.failures))],
                   open_assertions_hold_for=found.depth,
                   search_trouble=found.trouble,
                   unexpected_axioms=extra, model_sha256=meta["lean_sha256"], proof_sha256=digest(text.encode()),
@@ -571,7 +583,8 @@ def main():
         print(f"  {row['claim']}: " + (f"assertion {row['assertion']}" if row["assertion"] else row["fact"]))
     for x in result["failures"]:
         note = "Lean checked the run" if x["checked"] else "Lean did not check the run"
-        print(f"FALSE: {x['assertion']} ({x['source']}) fails in sample {x['failing_sample']} of a run in the report. {note}.")
+        print(f"FALSE: {x['assertion']} ({x['source']}) fails in sample {x['failing_sample']} of a run in the report. "
+              f"{note}. Icarus Verilog on the source: {x['simulator']['status']}.")
     for name in result["unproved_assertions"]:
         deep = result["open_assertions_hold_for"]
         print(f"open: {name}" + (f" (no failure within {deep} samples)" if deep else ""))
