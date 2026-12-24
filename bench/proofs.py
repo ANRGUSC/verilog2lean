@@ -277,7 +277,7 @@ def confirmations(d, c, found, checker):
     """Failures that Icarus Verilog shows on the source, and failures that read inputs without any rule."""
     counts = Counter()
     with TemporaryDirectory() as directory:
-        rules = Path(directory)/f"{d['top']}_rules.sv"
+        rules = Path(directory)/"rules.sv"      # The name that the messages of the run carry.
         rules.write_text(checker.source())
         for run, proof in found.failures:
             says = confirm(c.info, [*d["files"], str(rules)], f"{d['top']}_rules", {}, [], d["incdirs"], told(found.searcher.sim, run))["status"]
