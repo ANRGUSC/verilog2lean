@@ -664,7 +664,7 @@ class Result:
         self.prover, self.start, self.initial = prover, start, initial
         self.invariant, self.relations, self.groups, self.parts = invariant, relations, [], []
         self.queues = []    # Queues with their laws.
-        self.shallow = None # A smaller invariant for ordinary induction, if this one needs more.
+        self.shallow = []   # Smaller invariants with their depths, if this one needs more cycles.
         self.depth = 1      # Cycles in a row that the induction assumes.
         self.witness = 0    # Length of a random run that meets the start and all assumptions.
 
@@ -707,7 +707,7 @@ def discover(circuit, starts, seconds=60, seed=1):
         queues = [(q, screen(sim, laws(q), runs, first)) for q in Finder(miner).find()]
         queues = [(q, rows) for q, rows in queues if len(rows) == len(laws(q))]
         deadline += time.monotonic() - began    # Looking for queues does not shorten the rest.
-        depth, shallow = 1, None
+        depth, shallow = 1, []
         invariant, stop = [], time.monotonic() + (deadline-time.monotonic())*(.6 if n+1 == len(options) else .4)
         if start or initial is not None:
             guesses = prover.affordable(screen(sim, miner.assertions() + [f for q, rows in queues for f in [*(x for x in rows if not x.step), *q["extra"]]] + miner.invariants(), runs, first))
@@ -760,7 +760,7 @@ def discover(circuit, starts, seconds=60, seed=1):
                     invariant = more
             here = {id(f) for f in invariant}
             missing = [f for f in missing if id(f) not in here]
-            shallow = invariant
+            shallow = [(invariant, 1)]
             for deeper in (3, 8):
                 if not missing or deadline-time.monotonic() < 4:
                     break
@@ -770,6 +770,7 @@ def discover(circuit, starts, seconds=60, seed=1):
                 except Limit:
                     break
                 if more is not None and len(more) > len(invariant):
+                    shallow.append((more, deeper))
                     invariant, depth, here = more, deeper, {id(f) for f in more}
                     missing = [f for f in missing if id(f) not in here]
         held = []
@@ -787,7 +788,7 @@ def discover(circuit, starts, seconds=60, seed=1):
         result = Result(prover, start, initial, invariant, relations)
         score = 2*len(invariant) + len(relations) + 20*len(queues) + 50*sum(f.rank == ASSERTED for f in invariant)
         result.witness, result.depth, result.queues = max(map(len, runs)), depth, queues
-        result.shallow = shallow if depth > 1 else None
+        result.shallow = shallow[:-1]
         if best is None or score > best[0]:
             best = (score, result)
         if time.monotonic() > deadline:
@@ -887,9 +888,9 @@ def finish(result, seconds=60):
         """Ever smaller invariants for the case that the proof is too long."""
         yield result.invariant, result.depth
         yield attempt(essential, result, seconds), result.depth
-        if result.shallow:
-            yield result.shallow, 1
-            yield attempt(essential, result, seconds), 1
+        for facts, depth in reversed(result.shallow):
+            yield facts, depth
+            yield attempt(essential, result, seconds), depth
         rest = result.invariant
         for _ in range(8):
             # Leave out the facts with the longest proofs, and all that depends on them.

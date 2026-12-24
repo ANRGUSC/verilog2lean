@@ -42,11 +42,21 @@ python3 -m verilog2lean.invariants build/Fifo.lean --out build/FifoProof.lean
 
 The second command finds and proves facts about the [FIFO](examples/fifo.sv) without any hint, such as `count[2:0] = wptr - rptr`, `count <= 8`, `dout = mem[rptr]`, and when each pointer moves. It proves that the FIFO loses, repeats and reorders no word over any number of cycles. It also proves assertions in the source, as for this [arbiter](examples/arbiter.sv). A SAT solver finds each proof, and Lean's kernel replays it on clauses that it derives from the circuit. [Read how](docs/invariants.md).
 
+An assertion that is not proved may be false. Then the tool looks for a run on which it fails, Lean checks the run, and Icarus Verilog replays it on your source. Simple `assert property` statements work too.
+
+## Check the rules of an interface
+
+```sh
+python3 -m verilog2lean.interfaces tests/interfaces/lite.sv --top lite --out build/Lite.lean
+```
+
+This recognizes AXI, AXI-Stream, Wishbone, APB, valid/ready and FIFO ports by their names. It writes the rules of each interface as assertions around the design, and proves each rule or shows a run that breaks it. [Read what it checks](docs/interfaces.md).
+
 ## Use your own design
 
 `--auto` starts from strict settings and adds only the options that a design needs, such as several clocks, latches, bidirectional ports or open values for unknowns. It prints the reason for each and records it beside the model. [The translation guide](docs/translation.md) explains what every option assumes.
 
-The [benchmark](bench/) measures acceptance and simulation agreement on 2,136 modules from 130 public projects. Two sets of them, 856 modules from separate authors, are held out.
+The [benchmark](bench/) measures acceptance and simulation agreement on 3,342 modules from 177 public projects. Three sets of them, 1,410 modules from separate authors, are held out.
 
 ## Examples and checks
 

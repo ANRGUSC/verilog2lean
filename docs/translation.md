@@ -30,7 +30,7 @@ installed, and records each failure.
 | `--levels` | Clocks are ordinary level inputs. Edges come from comparing consecutive samples. Admits derived and gated clocks. Give each new input combination a few samples to settle. |
 | `--latches` | A latch is transparent within a sample and stores its value at the end of it. Beside clocked registers it needs `--events`, since inputs may change between two clock edges while the latch is open. |
 | `--tristate` | A bidirectional port `p` becomes an input for the outside drive, an output for the resolved value and an output `p$oe` for the drive enable. The outside drive is ignored on enabled bits, so contention is not modeled. |
-| `--assertions` | An RTL assertion becomes a one-bit output that is 1 when the assertion holds. An assumption is also only an output. It never restricts a theorem. |
+| `--assertions` | An RTL assertion becomes a one-bit output that is 1 when the assertion holds. An assumption is also only an output, and never restricts a theorem about the model. [Automatic proofs](invariants.md) take it as a premise. In an `initial` block either counts only in the first sample, and in a clocked process only at the edges of its clock. |
 | `--opaque` | Outputs of a cell without a body take any value at every sample. |
 | `--zero-delay` | `#` delays and specify blocks have no effect. |
 | `--pragmas` | `translate_off` text is skipped. |
