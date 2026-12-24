@@ -182,7 +182,9 @@ def lean(falsifier, run, proof, n, name="failure"):
 def falsify(circuit, prover, starts, names, seconds, certify=True):
     """Failing runs for some of the named assertions, as (searcher, runs with proofs, depth)."""
     from .induct import beginnings, initial_values
-    ids = {i: x for i, x in named(circuit).items() if x in names}
+    # An assertion with a trigger that the model lacks is claimed for all samples, which the source does not say.
+    strict = {x["output"] for x in circuit.info["checks"] if x.get("trigger_not_modeled")}
+    ids = {i: x for i, x in named(circuit).items() if x in names and x not in strict}
     begin = [b for b in beginnings(circuit, starts, prover.next) if b[0]]
     searcher = Falsifier(prover, begin[0][0] if begin else (), initial_values(circuit))
     if circuit.bindings["next"] and not searcher.start and not searcher.initial:

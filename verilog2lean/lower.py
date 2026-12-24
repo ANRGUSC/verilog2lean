@@ -412,8 +412,13 @@ class Circuit:
         """The condition that a clocked assertion looks now, or None if it always does,
         and whether the condition covers all its triggers."""
         pairs = self.triggers(c)
-        if not pairs or not (self.events or self.levels):
+        if not pairs:
             return None, True
+        if not (self.events or self.levels):
+            clock, same = self.info["clock"], [(self.clock_bits.get(b), "rising" if up else "falling") for b, up in pairs]
+            # Every sample is an edge of the only clock. Edges of other signals are not modeled.
+            seen = clock is None or (clock["name"], clock["edge"]) in same
+            return (None, True) if seen else (lit(1, 0), False)
         known = []
         for b, up in pairs:
             if self.levels:
@@ -439,8 +444,8 @@ class Circuit:
             rhs = gate.bin("and", rhs) if flavor == "cover" else gate.inv().bin("or", rhs)
         label = f"{flavor}:{name}"
         trigger = [self.clock_bits.get(b, str(b)) for b in c["connections"].get("TRG", [])]
-        self.info["checks"].append(dict(output=label, flavor=flavor, trigger=trigger,
-                                        src=c["attributes"].get("src")))
+        self.info["checks"].append(dict(output=label, flavor=flavor, trigger=trigger, src=c["attributes"].get("src"),
+                                        **({} if whole else {"trigger_not_modeled": True})))
         self.bindings["outputs"].append((self.allocate("outputs", label, 1), rhs))
 
     def classify(self):
@@ -562,7 +567,7 @@ class Circuit:
             if self.levels:
                 for b, _ in pairs:
                     self.remember([b])
-            elif len(pairs) == 1 and (self.events or self.info["clock"]):
+            elif self.events and len(pairs) == 1 and pairs[0][0] in self.clock_bits:
                 self.fires([pairs[0][0]], pairs[0][1])
         for name, c in self.constants.items():
             y = c["connections"].get("Y") or c["connections"]["Q"]

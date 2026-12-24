@@ -412,7 +412,9 @@ class Findings:
         self.c, self.explorer, self.behaviour, self.proofs = circuit, Explorer(circuit), None, {}
         self.trouble = None
         try:
-            self.behaviour = discover(circuit, self.explorer.starts, seconds*.6)
+            asserted = sum(x["flavor"] == "assert" for x in circuit.info["checks"])
+            # A large suite of assertions needs long proofs, and is worth the time.
+            self.behaviour = discover(circuit, self.explorer.starts, seconds*(.6 if asserted < 20 else 1.5))
             if self.behaviour:
                 self.proofs = finish(self.behaviour, seconds*.3)
         except (Limit, Unsupported, RecursionError, MemoryError) as e:

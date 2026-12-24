@@ -406,12 +406,15 @@ class Prover:
         at = [[lits["atom", f, n] for n in range(len(atoms))] for f in (0, 1)]
         live = {n: (lits[n, 0], lits[n, 1]) for n in range(len(base))}      # Literals before and after the step.
         lemmas, dead, known = {}, set(), {}
-        for _ in range(rounds):
+        closed = False
+        for turn in range(rounds):
             if time.monotonic() > deadline:
                 break
             units = [x for x, _ in live.values()]
-            model = attempt(self.ask, clauses, top, units, [y ^ 1 for _, y in live.values()], max(1, deadline-time.monotonic()))
+            # Without an answer in time the whole attempt ends, by Limit.
+            model = self.ask(clauses, top, units, [y ^ 1 for _, y in live.values()], max(1, deadline-time.monotonic()))
             if model is None:
+                closed = True
                 break
             state = [n if self.true(model, at[0][n]) else ~n for n in range(len(atoms))]
             mask = lambda l: atoms[l].mask if l >= 0 else full ^ atoms[~l].mask
@@ -469,7 +472,9 @@ class Prover:
                 if all(n in dead for n in range(len(invariant), len(base))):
                     return None
         if TRACE:
-            print(f"strengthen: {goals[0].text}: {_} rounds, {len(lemmas)} clauses, {len(atoms)} conditions, closed: {model is None}")
+            print(f"strengthen: {goals[0].text}: {turn} rounds, {len(lemmas)} clauses, {len(atoms)} conditions, closed: {closed}")
+        if not closed:
+            return None
         term = lambda l: atoms[l].term if l >= 0 else no(atoms[~l].term)
         said = lambda l: atoms[l].text if l >= 0 else f"not {atoms[~l].text}"
         facts = [base[n] for n in live if n < len(base)]
@@ -706,6 +711,15 @@ def discover(circuit, starts, seconds=60, seed=1):
         invariant, stop = [], time.monotonic() + (deadline-time.monotonic())*(.6 if n+1 == len(options) else .4)
         if start or initial is not None:
             guesses = prover.affordable(screen(sim, miner.assertions() + [f for q, rows in queues for f in [*(x for x in rows if not x.step), *q["extra"]]] + miner.invariants(), runs, first))
+            asserted, base, slow = [f for f in guesses if f.rank == ASSERTED], None, 0
+            if len(asserted) > 3 and len(guesses) > len(asserted):
+                # People often write assertions that carry each other. They need no guesses then.
+                began = time.monotonic()
+                limit = began + (deadline-began)*.4
+                base = attempt(prover.entered, asserted, start, initial, limit, rng)
+                base = base and attempt(prover.reachable, base, limit, rng)
+                slow = time.monotonic() - began
+                stop = max(stop, time.monotonic() + (deadline-time.monotonic())*.4)
             entered = attempt(prover.entered, guesses, start, initial, stop, rng)
             if entered is None:
                 entered = attempt(prover.entered, prover.light(guesses), start, initial, stop + 5, rng)
@@ -715,8 +729,8 @@ def discover(circuit, starts, seconds=60, seed=1):
                                   time.monotonic() + (deadline-time.monotonic())*.3, rng)
             pool = entered or []
             for smaller in (prover.simple, prover.light, None):
-                if not pool:
-                    break
+                if not pool or base and (stop - time.monotonic() < 2*slow or pool is not entered):
+                    break       # With all guesses the same search takes longer.
                 invariant = attempt(prover.reachable, pool, stop, rng)
                 if invariant is not None or smaller is None:
                     break
@@ -724,8 +738,10 @@ def discover(circuit, starts, seconds=60, seed=1):
                 pool = smaller(pool)
                 stop = time.monotonic() + (deadline-time.monotonic())*.4
             invariant, depth = invariant or [], 1
-            if entered and pool is not entered:
-                here = {id(f) for f in pool} | {id(f) for f in invariant}
+            if base and sum(f.rank == ASSERTED for f in invariant) < len(base):
+                invariant = base
+            if entered and (pool is not entered or invariant is base):
+                here = {id(f) for f in ([] if invariant is base else pool)} | {id(f) for f in invariant}
                 invariant = prover.extend(invariant, [f for f in entered if id(f) not in here],
                                           time.monotonic() + (deadline-time.monotonic())*.5, rng)
             here = {id(f) for f in invariant}
