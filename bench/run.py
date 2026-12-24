@@ -98,7 +98,10 @@ def grade(job):
         row["error"] = f"{type(e).__name__}: {e}"[-1500:]
         grade_name = "refused as required" if ref["conflict"] else "refused" if observable(d, ref) else "nothing to observe"
         return dict(row, grade=grade_name, seconds=round(time.time()-started, 1))
-    row["grade"] = "accepted despite a conflict" if ref["conflict"] else "accepted"
+    # The reference also reports a net with several tri-state drivers. The translator reads those,
+    # and refuses such a net if another driver is always on.
+    shared = ref["conflict"] and "tristate" in row["relaxations"]
+    row["grade"] = "accepted with a shared tri-state net" if shared else "accepted despite a conflict" if ref["conflict"] else "accepted"
     if args["simulate"] and n % args["simulate"] == 0:
         work = args["work"] / hashlib.sha256((d["id"]+d["file"]).encode()).hexdigest()[:16]
         try:
