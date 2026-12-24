@@ -78,6 +78,17 @@ class Soundness(unittest.TestCase):
         with self.assertRaisesRegex(Unsupported, "conflicting"):
             self.auto("module dut(input a, b, output y); assign y = a; assign y = b; endmodule")
 
+    def test_all_ones_in_a_constant(self):
+        """Yosys 0.52 takes '1 for 1 in parameters and enumerations."""
+        source = """module sub #(parameter logic [7:0] a = '1)(output [7:0] y); assign y = a; endmodule
+        module dut(output [7:0] p, q, r); localparam logic [7:0] ones = '1;
+          typedef enum logic [7:0] {none = 0, all = '1} e; assign p = ones, q = all; sub s(.y(r)); endmodule"""
+        c = self.auto(source)
+        self.assertEqual({e.tree for _, e in c.bindings["outputs"]}, {("lit", 8, 255)})
+        # Anywhere else the parser is right, and stays in use.
+        self.auto("module dut(input [7:0] a, output [7:0] y); assign y = a ^ '1; endmodule")
+        self.assertEqual(self.meta()["front_end"], "yosys")
+
     def test_real_arithmetic_avoids_yosys(self):
         """Yosys takes 8'hff for -1 next to a real number, and an MSB of a wide scale factor as a sign."""
         source = "module dut(output [15:0] y); localparam [15:0] p = 0.5 * 8'hf0; assign y = p; endmodule"

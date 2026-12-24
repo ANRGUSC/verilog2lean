@@ -497,6 +497,8 @@ class Circuit:
             elif kind == "$anyseq":
                 comb[name] = c
                 produce(name, wires["Y"])
+            elif kind in ("$specify2", "$specify3", "$specrule"):
+                raise Unsupported(f"path delay or timing check at {name}", need="zero_delay")
             elif not kind.startswith("$") or kind.startswith("$paramod"):
                 # A cell without a body. Its outputs may do anything at any time.
                 if "inout" in c["port_directions"].values():

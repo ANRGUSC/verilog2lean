@@ -1,5 +1,6 @@
 """Elaborate the synthesis subset. Reject ambiguous interfaces and tool failures."""
 from dataclasses import asdict, dataclass, fields
+import functools
 import hashlib
 import json
 import os
@@ -108,15 +109,14 @@ REAL = re.compile(r"\breal(?:time)?\b|\$(?:rtoi|itor|ln|log10|exp|sqrt|pow|floor
                   r"|(?<![\w.'])\d[\d_]*(?:\.\d[\d_]*(?:e[+-]?\d+)?|e[+-]?\d+)\b", re.I)
 
 
-def real_numbers(texts, top):
-    """The first use of real arithmetic in the modules below the top or outside all modules,
-    apart from delays. Yosys reads an unsigned constant with a leading one, such as 8'hff,
-    as negative next to a real number."""
-    noise = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|`timescale[^\n]*|\bspecify\b.*?\bendspecify\b', re.S)
-    delay = re.compile(r"#\s*[\d_.]+(?:e[+-]?\d+)?\s*(?:[munpf]?s)?\b|'s?[hbod]\s*[\w?]+", re.I)
+NOISE = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|`timescale[^\n]*|\bspecify\b.*?\bendspecify\b', re.S)
+
+
+def reached(texts, top, clean):
+    """The text of the modules below the top and outside all modules, as (file, text)."""
     bodies, outside = {}, []
     for path, source in texts.items():
-        plain = delay.sub(" 0", noise.sub(" ", source.decode(errors="replace")))
+        plain = clean(NOISE.sub(" ", source.decode(errors="replace")))
         whole = r"\bmodule\s+(?:automatic\s+|static\s+)?([A-Za-z_][\w$]*)(.*?)\bendmodule\b"
         for m in re.finditer(whole, plain, re.S):
             bodies.setdefault(m[1], []).append((path, m[2]))
@@ -130,6 +130,36 @@ def real_numbers(texts, top):
         for path, body in bodies.get(name, ()):
             outside.append((path, body))
             todo += set(re.findall(r"[A-Za-z_][\w$]*", body)) & bodies.keys()
+    return outside
+
+
+def constant_ones(texts, top):
+    """The first '1 that may give a parameter or an enumeration member its value, or None."""
+    for path, body in reached(texts, top, lambda x: x):
+        for m in re.finditer(r"(?<![\w)'])'1(?!\w)", body):
+            start = max(body.rfind(x, 0, m.start()) for x in (";", "`define"))
+            if re.search(r"\b(?:parameter|localparam|enum)\b|#\s*\(|`define", body[max(start, 0):m.start()]):
+                return f"{path}: {' '.join(body[max(start+1, m.start()-40, 0):m.end()].split())}"
+    return None
+
+
+@functools.lru_cache(maxsize=None)
+def drops_ones():
+    """Whether this Yosys reads `localparam logic [7:0] x = '1` as 1. Version 0.52 does, 0.72 does not."""
+    with TemporaryDirectory(dir=".") as td:
+        path = Path(td)/"probe.sv"
+        path.write_text("module probe(output [7:0] y); localparam logic [7:0] x = '1; assign y = x; endmodule\n")
+        out = path.with_suffix(".json")
+        subprocess.run([executable(False), "-q", "-p", f"read_verilog -sv {path}; proc; write_json {out}"], check=True, capture_output=True, timeout=120)
+        return json.loads(out.read_text())["modules"]["probe"]["ports"]["y"]["bits"] != ["1"]*8
+
+
+def real_numbers(texts, top):
+    """The first use of real arithmetic in the modules below the top or outside all modules,
+    apart from delays. Yosys reads an unsigned constant with a leading one, such as 8'hff,
+    as negative next to a real number."""
+    delay = re.compile(r"#\s*[\d_.]+(?:e[+-]?\d+)?\s*(?:[munpf]?s)?\b|'s?[hbod]\s*[\w?]+", re.I)
+    outside = reached(texts, top, lambda x: delay.sub(" 0", x))
     for path, body in outside:
         m = REAL.search(body)
         if m:
@@ -205,6 +235,8 @@ def passes(options, asserted=False):
     leaves unknown. Memory lowering retains bypass logic. No setundef, forced
     resets, assume constraints, or ALTOPS rewriting."""
     steps = ["proc", "flatten"]
+    if options.zero_delay:
+        steps.append("delete t:$specify2 t:$specify3 t:$specrule")
     if asserted:
         # Otherwise two assertions of the same condition become one, and a name is lost.
         steps.append("setattr -set keep 1 t:$check")
@@ -242,6 +274,9 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
     number = None if options.slang else real_numbers(texts, top)
     if number:
         raise Unsupported(f"Yosys may misread arithmetic with real numbers ({number}); use the slang front end")
+    ones = None if options.slang or options.sv2v else constant_ones(texts, top)
+    if ones and drops_ones():
+        raise Unsupported(f"this Yosys reads '1 as 1 in a constant ({ones}); use the slang front end or a newer Yosys")
     # Concurrent assertions become immediate ones in a copy of the file.
     rewritten, reworded = {}, []
     for path in args:
