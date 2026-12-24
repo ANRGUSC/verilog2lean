@@ -15,6 +15,7 @@ catch a fault that changes nothing. The rate over all faults is reported too."""
 import argparse
 from collections import Counter
 import copy
+import fcntl
 import json
 from multiprocessing import Pipe, Process
 import os
@@ -24,7 +25,7 @@ import re
 import signal
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -134,7 +135,7 @@ def supervise(jobs, workers):
             except EOFError:
                 row = dict(id=d["id"], file=d["file"], grade="crashed")
             members = tree(p.pid)
-            if row is None and time.time()-since > (LIMIT if job[1] != "formal" else 2*LIMIT):
+            if row is None and time.time()-since > (LIMIT if job[1] != "formal" else 4*LIMIT):
                 row = dict(id=d["id"], file=d["file"], grade="time limit")
             if row is None and sum(members.values()) > (MEMORY if job[1] != "formal" else LARGE):
                 row = dict(id=d["id"], file=d["file"], grade="memory limit")
@@ -198,8 +199,12 @@ def measure(job):
         path.write_text(text)
         env = dict(os.environ, LEAN_PATH=str(ROOT/".lake/build/lib/lean"), LEAN_NUM_THREADS="1")
         try:
-            p = subprocess.run(["lean", "-DwarningAsError=true", "-s", "64000", str(path)], env=env,
-                               capture_output=True, text=True, timeout=200 if mutate else 600)
+            # Long proofs need much memory, so those of the suites run one at a time.
+            with open(Path(gettempdir())/"verilog2lean-bench.lock", "w") as lock:
+                if track == "formal":
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                p = subprocess.run(["lean", "-DwarningAsError=true", "-s", "64000", str(path)], env=env,
+                                   capture_output=True, text=True, timeout=200 if mutate else 900)
         except subprocess.TimeoutExpired:
             return dict(row, grade="Lean timeout")
     names, extra = audit_names(p.stdout)

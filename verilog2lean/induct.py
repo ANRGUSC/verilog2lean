@@ -797,7 +797,7 @@ def discover(circuit, starts, seconds=60, seed=1):
 
 WORK = 90000        # Longest proof about samples that the kernel should replay in one theorem.
 PART = 240000       # The same for a part of the induction step.
-ALL = 1500000       # For all parts of the step together.
+ALL = 4000000       # For all parts of the step together.
 GROUP = 48          # Facts about one or two samples in one theorem.
 
 
@@ -853,7 +853,7 @@ def finish_invariant(result, seconds):
     while todo:
         group = todo.pop(0)
         proof = step(group)
-        if proof[3] <= PART:
+        if proof[3] <= (PART if len(group) == 1 else PART//3):     # Short ones need less memory at a time.
             parts.append((group, proof))
             total += proof[3]
         elif len(group) > 1:

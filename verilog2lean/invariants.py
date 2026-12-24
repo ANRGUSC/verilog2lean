@@ -416,7 +416,7 @@ class Findings:
             # A large suite of assertions needs long proofs, and is worth the time.
             self.behaviour = discover(circuit, self.explorer.starts, seconds*(.6 if asserted < 20 else 1.5))
             if self.behaviour:
-                self.proofs = finish(self.behaviour, seconds*.3)
+                self.proofs = finish(self.behaviour, seconds*(.3 if asserted < 20 else 1.5))
         except (Limit, Unsupported, RecursionError, MemoryError) as e:
             # The exact method below still works without the solver.
             self.behaviour, self.trouble = None, f"{type(e).__name__}: {e}"[:300]
@@ -526,7 +526,7 @@ def read(c, proof):
     return sorted({names[i] for row in proof[1] for _, i, _ in row if i in names}) if proof else None
 
 
-def check(model, dest, timeout=300):
+def check(model, dest, timeout=900):
     if dest.resolve() == model.resolve() or dest.suffix != ".lean" or model.suffix != ".lean":
         raise Unsupported("choose separate .lean model and proof paths")
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -571,7 +571,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("model", type=Path)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--timeout", type=int, default=300)
+    parser.add_argument("--timeout", type=int, default=900)
     args = parser.parse_args()
     try:
         result = check(args.model, args.out, args.timeout)
