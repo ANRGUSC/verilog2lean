@@ -103,6 +103,9 @@ def grade(job):
         work = args["work"] / hashlib.sha256((d["id"]+d["file"]).encode()).hexdigest()[:16]
         try:
             row["simulation"] = compare(d, c, work, meta["dependencies"], meta["readings"])
+            if row["simulation"]["status"] == "mismatch" and "pragmas" in row["relaxations"]:
+                # The simulators also run text between translate_off and translate_on.
+                row["simulation"]["status"] = "differs under a declared reading"
         except (ValueError, OSError, KeyError) as e:
             row["simulation"] = dict(status="harness error", detail=repr(e)[:300])
         if row["simulation"]["status"] .startswith(("agree", "skipped")):

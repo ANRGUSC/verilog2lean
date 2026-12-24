@@ -152,8 +152,8 @@ def told(sim, run):
     pick = lambda view, banks: {r["name"]: show(view[sim.place[r["id"]]]) for k in banks for r in info[k]}
     return dict(assertion=run.name, failing_sample=run.last,
                 source=next((x.get("src") for x in info["checks"] if x["output"] == run.name), None),
-                unspecified=[r["name"] for r in info["choices"]],
-                samples=[dict(inputs=pick(v, ("inputs", "events", "choices")), registers=pick(v, ("registers",))) for v in run.views])
+                samples=[dict(inputs=pick(v, ("inputs", "events")), registers=pick(v, ("registers",)),
+                              **({"unspecified_values": pick(v, ("choices",))} if info["choices"] else {})) for v in run.views])
 
 
 def lean(falsifier, run, proof, n, name="failure"):

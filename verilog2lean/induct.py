@@ -9,7 +9,8 @@ import time
 
 from .blast import Blaster, emit, lookup
 from .expr import Unsupported, numeral
-from .mine import laws, ASSERTED, Fact, Miner, const, eq, no, shifted, wire
+from .mine import ASSERTED, Fact, Miner, const, eq, no, shifted, wire
+from .queues import Finder, laws
 from .refute import Limit, SPARE, lean_steps, solve
 from .simulate import Coder, HELPERS, Simulator, named_wires
 from .sweep import settled
@@ -601,13 +602,13 @@ def discover(circuit, starts, seconds=60, seed=1):
             continue
         miner = Miner(circuit, sim, runs, first, start)
         began = time.monotonic()
-        queues = [(q, screen(sim, laws(q), runs, first)) for q in miner.queues()]
+        queues = [(q, screen(sim, laws(q), runs, first)) for q in Finder(miner).find()]
         queues = [(q, rows) for q, rows in queues if len(rows) == len(laws(q))]
         deadline += time.monotonic() - began    # Looking for queues does not shorten the rest.
         depth, shallow = 1, None
         invariant, stop = [], time.monotonic() + (deadline-time.monotonic())*(.6 if n+1 == len(options) else .4)
         if start or initial is not None:
-            guesses = prover.affordable(screen(sim, miner.assertions() + [f for q, rows in queues for f in [*rows[:2], *([q["back"]] if q["back"] else [])]] + miner.invariants(), runs, first))
+            guesses = prover.affordable(screen(sim, miner.assertions() + [f for q, rows in queues for f in [*(x for x in rows if not x.step), *q["extra"]]] + miner.invariants(), runs, first))
             entered = attempt(prover.entered, guesses, start, initial, stop, rng)
             if entered is None:
                 entered = attempt(prover.entered, prover.light(guesses), start, initial, stop + 5, rng)
@@ -645,9 +646,9 @@ def discover(circuit, starts, seconds=60, seed=1):
                     invariant, depth, here = more, deeper, {id(f) for f in more}
                     missing = [f for f in missing if id(f) not in here]
         held = []
-        for q, rows in queues if invariant else ():
+        for q, rows in queues:
             while q and not prover.queue(rows, invariant, time.monotonic() + (deadline-time.monotonic())*.3, rng):
-                q = q["again"] and q["again"]()
+                q = q.get("inner") or q["again"] and q["again"]()
                 rows = laws(q) if q else []
             if q:
                 held.append((q, rows))
@@ -802,7 +803,7 @@ def finish(result, seconds=60):
         return out
     queues, result.queues = result.queues, []
     for q, rows in queues:
-        proved = proofs([rows], WORK, True) if result.invariant else None
+        proved = proofs([rows], WORK, True)
         if proved and sum(proof[3] for _, proof in proved) <= ALL:
             q["groups"] = [group for group, _ in proved]
             for k, (_, proof) in enumerate(proved):
@@ -1037,27 +1038,28 @@ def lean(result, done, name="behaviour"):
             rows.append(dict(claim=names[-1], fact=f.text, premise=premise, kind="step" if f.step else "sample"))
             count += 1
     for n, (q, _) in enumerate(result.queues):
-        text, mine = lean_queue(name, n, q, f"{context}{late}")
+        text, mine = lean_queue(name, n, q, f"{context} (late : {name}.first ≤ t)", bool(result.invariant))
         out += text
         names += mine
         rows.append(dict(claim=mine[-2], fact=q["text"], premise=premise, kind="queue"))
     return "\n".join(out + [f"#print axioms {n}" for n in names]) + "\n", names, rows
 
 
-def lean_queue(name, n, q, context):
+def lean_queue(name, n, q, context, late=True):
     """The laws of a queue at every cycle, and what follows for any number of cycles."""
     mine = f"{name}_queue_{n}"
     widths = " ".join(str(q[key][1]) for key in ("out", "count", "front"))
     out = [comment(q["text"]), f"def {mine} : Verilog2Lean.Queue.Queue {widths} where"]
     out += [f"  {key} := {term(q[key])}" for key in ("live", "count", "front", "put", "take", "data", "out")]
-    out += [f"  delay := {q['delay']}", f"  cells := {listed(map(term, q['cells']))}"]
+    out += [f"  ring := {str(q['ring']).lower()}", f"  delay := {q['delay']}", f"  cells := {listed(map(term, q['cells']))}"]
     names, given = [], []
     for k, group in enumerate(q["groups"]):
         facts = [f"(.over {term(f.term)})" if f.step else f"(.at 0 {term(f.term)})" for f in group]
         out += [f"def {mine}_{k} : List Fact :=\n  {listed(facts)}",
                 f"theorem {mine}_{k}_given : {name}.gives design {mine}_{k}_proof {mine}_{k} = true := by decide +kernel"]
         names.append(f"{mine}_{k}_given")
-        given.append(f"Claim.follows {name}_shape {name}_base {name}_step {mine}_{k}_given s u h t late")
+        given.append(f"Claim.follows {name}_shape {name}_base {name}_step {mine}_{k}_given s u h t late" if late else
+                     f"Claim.frees {name}_shape rfl {mine}_{k}_given s u h t")
     whole, proof = f"{mine}_{len(given)-1}", given[-1]
     for k in range(len(given)-2, -1, -1):
         whole, proof = f"({mine}_{k} ++ {whole})", f"(List.forall_mem_append.mpr ⟨{given[k]}, {proof}⟩)"
@@ -1066,7 +1068,7 @@ def lean_queue(name, n, q, context):
     out += [f"theorem {mine}_same : {mine}.laws = {whole} := by with_unfolding_all rfl",
             f"theorem {mine}_laws {where} :",
             f"    ∀ t, {name}.first ≤ t → ∀ f ∈ {mine}.laws, f.Holds 2 (from_ design s u t) :=",
-            f"  fun t late f m => {proof} f ({mine}_same ▸ m)",
+            f"  fun t {'late' if late else '_'} f m => {proof} f ({mine}_same ▸ m)",
             "/-- The words that left in k samples, and those inside, are those inside at first and those that entered. -/",
             f"theorem {mine}_order {context} (k : Nat)",
             f"    (live : ∀ i, i < k → {mine}.live.eval (trace design s u (t+i)) = 1) :",

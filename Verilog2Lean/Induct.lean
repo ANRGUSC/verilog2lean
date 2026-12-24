@@ -687,6 +687,15 @@ theorem Claim.free {c : Claim} {n : Netlist} {lo top : Nat} {r : Proof} {post : 
   rw [none_, List.append_nil] at he
   exact h.2 _ e he
 
+/-- The same for all listed facts at once. -/
+theorem Claim.frees {c : Claim} {n : Netlist} {lo top : Nat} {r : Proof} {post : List Fact}
+    (sh : shaped n lo top = true) (none_ : c.invariant = []) (gives : c.gives n r post = true) (s : Env)
+    (u : Nat → Env) (h : c.Assumed n s u) (t : Nat) : ∀ f ∈ post, f.Holds r.uses.length (from_ n s u t) := by
+  refine check_sound sh gives s u t (spread_holds.mpr ?_)
+  intro f _ e he
+  rw [none_, List.append_nil] at he
+  exact h.2 _ e he
+
 /-- What holds one cycle after a sample with some property, usually an active reset. -/
 theorem after {n : Netlist} {lo top : Nat} {p : Proof} {pre post : List (Expr 1)} (sh : shaped n lo top = true)
     (ok : check n p (pre.map (.at 0)) (post.map (.at 1)) = true) (s : Env) (u : Nat → Env) (t : Nat)

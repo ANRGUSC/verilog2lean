@@ -16,8 +16,10 @@ structure Queue (w c a : Nat) where
   live : Expr 1
   /-- Number of words inside. -/
   count : Expr c
-  /-- The cells of a circular buffer, and the number of the cell with the first word. -/
+  /-- In a ring, the cells of the buffer. Otherwise the words themselves, first one first. -/
   cells : List (Expr w)
+  ring : Bool
+  /-- In a ring, the number of the cell with the first word. -/
   front : Expr a
   /-- A word enters or leaves. -/
   put : Expr 1
@@ -33,7 +35,7 @@ def Queue.cell (i : Nat) : Expr w := q.cells.getD i (.lit 0)
 
 /-- The word j places behind the front. -/
 def Queue.word (v : Env) (j : Nat) : BitVec w :=
-  (q.cell (((q.front.eval v).toNat + j) % q.cells.length)).eval v
+  (q.cell (if q.ring then ((q.front.eval v).toNat + j) % q.cells.length else j)).eval v
 
 /-- The words inside, front first. -/
 def Queue.words (v : Env) : List (BitVec w) :=
@@ -71,24 +73,39 @@ def Queue.keeps (i : Nat) : Fact :=
 
 /-- If the first word is in cell i and leaves, it shows at the output. -/
 def Queue.shows (i : Nat) : Fact :=
-  .over (implies (place 0 q.live) (implies (place 0 q.take)
+  .over (implies (place 0 q.live) (implies (place 0 q.take) (implies (.inv (.cmp .eq (place 0 q.count) (.lit 0)))
     (implies (.cmp .eq (wide (c := c) (a := a) (place 0 q.front)) (lit i))
-      (.cmp .eq (place q.delay q.out) (place 0 (q.cell i))))))
+      (.cmp .eq (place q.delay q.out) (place 0 (q.cell i)))))))
 
-/-- What the solver has to show. -/
+/-- Outside a ring, word j comes from this place or the next, or it has just entered. -/
+def Queue.follows (j : Nat) : Fact :=
+  .over (implies (place 0 q.live) (implies (.cmp .ult (lit (c := c) (a := a) j) (wide (place 1 q.count)))
+    (.cmp .eq (place 1 (q.cell j))
+      (.mux (.cmp .eq (wide (c := c) (a := a) (place 0 q.count)) (.mux (place 0 q.take) (lit (j+1)) (lit j)))
+        (place 0 q.data) (.mux (place 0 q.take) (place 0 (q.cell (j+1))) (place 0 (q.cell j)))))))
+
+/-- What the solver has to show, first for both kinds. A word may pass through an empty
+queue. Then it enters and leaves in the same sample. -/
 def Queue.laws : List Fact :=
   .at 0 (.cmp .ule (wide (c := c) (a := a) q.count) (lit q.cells.length)) ::
-  .at 0 (.cmp .ult (wide (c := c) (a := a) q.front) (lit q.cells.length)) ::
-  .at 0 (implies q.live (implies q.take (.inv (.cmp .eq q.count (.lit 0))))) ::
   .over (implies (place 0 q.live) (.cmp .eq
     (.bin .add (wide (c := c) (a := a) (place 1 q.count)) (wide (place 0 q.take)))
     (.bin .add (wide (place 0 q.count)) (wide (place 0 q.put))))) ::
-  .over (implies (place 0 q.live) (.bin .or
-    (.cmp .eq (wide (c := c) (a := a) (place 1 q.front)) (.bin .add (wide (place 0 q.front)) (wide (place 0 q.take))))
-    (.cmp .eq (.bin .add (wide (c := c) (a := a) (place 1 q.front)) (lit q.cells.length))
-      (.bin .add (wide (place 0 q.front)) (wide (place 0 q.take)))))) ::
   .over (.bin .or (place 0 q.live) (.cmp .eq (place 1 q.count) (.lit 0))) ::
-  ((List.range q.cells.length).map q.keeps ++ (List.range q.cells.length).map q.shows)
+  .over (implies (place 0 q.live) (implies (place 0 q.take) (implies (.cmp .eq (place 0 q.count) (.lit 0))
+    (.cmp .eq (place q.delay q.out) (place 0 q.data))))) ::
+  (match q.ring with
+  | true =>
+    .at 0 (.cmp .ult (wide (c := c) (a := a) q.front) (lit q.cells.length)) ::
+    .over (implies (place 0 q.live) (.bin .or
+      (.cmp .eq (wide (c := c) (a := a) (place 1 q.front)) (.bin .add (wide (place 0 q.front)) (wide (place 0 q.take))))
+      (.cmp .eq (.bin .add (wide (c := c) (a := a) (place 1 q.front)) (lit q.cells.length))
+        (.bin .add (wide (place 0 q.front)) (wide (place 0 q.take)))))) ::
+    ((List.range q.cells.length).map q.keeps ++ (List.range q.cells.length).map q.shows)
+  | false =>
+    .over (implies (place 0 q.live) (implies (place 0 q.take) (implies (.inv (.cmp .eq (place 0 q.count) (.lit 0)))
+      (.cmp .eq (place q.delay q.out) (place 0 (q.cell 0)))))) ::
+    (List.range q.cells.length).map q.follows)
 
 theorem bit (x : BitVec 1) : x = 0 ∨ x = 1 := by
   have : ∀ x : BitVec 1, x = 0 ∨ x = 1 := by decide
@@ -111,33 +128,33 @@ theorem ult_eval {n : Nat} {a b : Expr n} {v : Env} :
     (Expr.cmp .ult a b).eval v = 1 ↔ (a.eval v).toNat < (b.eval v).toNat := by
   simp only [Expr.eval, Cmp.apply, ofBool_one, BitVec.ult, decide_eq_true_eq]
 
-theorem shift_words {α : Type} {f g : Nat → α} {l m a b : Nat} {d : α} (size : m + a = l + b) (ha : a ≤ 1) (hb : b ≤ 1)
-    (some_ : a = 1 → 0 < l) (cell : ∀ j, j < m → g j = if l = j + a then d else f (j + a)) :
-    (List.range m).map g = ((List.range l).map f).drop a ++ (if b = 1 then [d] else []) := by
+theorem shift_words {α : Type} {f g : Nat → α} {l m a b : Nat} {d : α} (size : m + a = l + b) (_ : a ≤ 1) (hb : b ≤ 1)
+    (cell : ∀ j, j < m → g j = if l = j + a then d else f (j + a)) :
+    (List.range m).map g = ((List.range l).map f ++ (if b = 1 then [d] else [])).drop a := by
   apply List.ext_getElem?
   intro j
-  rw [List.getElem?_append]
-  simp only [List.getElem?_map, List.getElem?_drop, List.length_drop, List.length_map, List.length_range]
+  rw [List.getElem?_drop, List.getElem?_append]
+  simp only [List.getElem?_map, List.length_map, List.length_range]
   by_cases h : j < m
   · rw [List.getElem?_range h, Option.map_some, cell j h]
     by_cases e : l = j + a
     · have : b = 1 := by omega
-      rw [ite_eq_left e, ite_eq_right (by omega), ite_eq_left this, show j - (l - a) = 0 by omega]; rfl
+      rw [ite_eq_left e, ite_eq_right (by omega), ite_eq_left this, show a + j - l = 0 by omega]; rfl
     · rw [ite_eq_right e, ite_eq_left (by omega), List.getElem?_range (by omega), Nat.add_comm a j]; rfl
-  · rw [List.getElem?_eq_none (by simpa using h)]
-    by_cases e : j < l - a
-    · omega
-    · rw [ite_eq_right e]
-      by_cases k : b = 1
-      · rw [ite_eq_left k, List.getElem?_eq_none (by simp; omega)]; rfl
-      · rw [ite_eq_right k]; rfl
+  · rw [List.getElem?_eq_none (by simpa using h), ite_eq_right (by omega)]
+    by_cases k : b = 1
+    · rw [ite_eq_left k, List.getElem?_eq_none (by simp; omega)]; rfl
+    · rw [ite_eq_right k]; rfl
+
+/-- The words inside and a word that enters in this sample. -/
+def Queue.offered (v : Env) : List (BitVec w) :=
+  q.words v ++ (if q.put.eval v = 1 then [q.data.eval v] else [])
 
 /-- What the laws say about the two samples from i on. -/
 structure Queue.Step (v : Nat → Env) (i : Nat) : Prop where
-  words : q.live.eval (v i) = 1 → q.words (v (i+1)) =
-    (q.words (v i)).drop (q.take.eval (v i)).toNat ++ (if q.put.eval (v i) = 1 then [q.data.eval (v i)] else [])
+  words : q.live.eval (v i) = 1 → q.words (v (i+1)) = (q.offered (v i)).drop (q.take.eval (v i)).toNat
   front : q.live.eval (v i) = 1 → q.take.eval (v i) = 1 →
-    q.words (v i) = q.out.eval (v (i + q.delay)) :: (q.words (v i)).drop 1
+    q.offered (v i) = q.out.eval (v (i + q.delay)) :: (q.offered (v i)).drop 1
   empty : q.live.eval (v i) ≠ 1 → q.words (v (i+1)) = []
 
 theorem small_bit (x : BitVec 1) : x.toNat ≤ 1 := by have := x.isLt; omega
@@ -159,8 +176,8 @@ theorem toNat_wide {n m : Nat} (h : n ≤ m) (x : BitVec n) : (x.zeroExtend m).t
 
 theorem Queue.step (delay : q.delay < 2) (size : 2 * q.cells.length < 2^(c+a+2)) {v : Nat → Env}
     (h : ∀ f ∈ q.laws, f.Holds 2 v) (h' : (q.laws.head (by simp [Queue.laws])).Holds 2 fun f => v (1+f)) : q.Step v 0 := by
-  simp only [Queue.laws, List.forall_mem_cons, List.forall_mem_append, List.forall_mem_map, List.mem_range] at h
-  obtain ⟨h0, hf, h1, h2, h6, h3, h5, h4⟩ := h
+  simp only [Queue.laws, List.forall_mem_cons] at h
+  obtain ⟨h0, h2, h3, hp, h⟩ := h
   have two : (0 : Nat) < 2 := by decide
   have one : (1 : Nat) < 2 := by decide
   have cl : ∀ x : BitVec c, (x.zeroExtend (c+a+2)).toNat = x.toNat := toNat_wide (by omega)
@@ -188,20 +205,6 @@ theorem Queue.step (delay : q.delay < 2) (size : 2 * q.cells.length < 2^(c+a+2))
     have := ule_eval.mp (show (Expr.cmp .ule _ _).eval (v 1) = 1 from h')
     simp only [Expr.eval, wide, lit] at this
     rwa [cl, number _ (by omega)] at this
-  have front : (q.front.eval (v 0)).toNat < q.cells.length := by
-    have := ult_eval.mp (show (Expr.cmp .ult _ _).eval (v 0) = 1 from hf)
-    simp only [Expr.eval, wide, lit] at this
-    rwa [al, number _ (by omega)] at this
-  have some_ : q.live.eval (v 0) = 1 → q.take.eval (v 0) = 1 → 0 < (q.count.eval (v 0)).toNat := by
-    intro live take
-    have := implies_eval.mp (implies_eval.mp h1 live) take
-    apply Nat.pos_of_ne_zero
-    intro zero
-    have z : q.count.eval (v 0) = 0 := BitVec.eq_of_toNat_eq (by simpa using zero)
-    have e : (Expr.cmp .eq q.count (.lit 0)).eval (v 0) = 1 := eq_eval.mpr z
-    simp only [Expr.eval] at this e
-    rw [e] at this
-    exact absurd this (by decide)
   have sum : q.live.eval (v 0) = 1 → (q.count.eval (v 1)).toNat + (q.take.eval (v 0)).toNat =
       (q.count.eval (v 0)).toNat + (q.put.eval (v 0)).toNat := by
     intro live
@@ -209,79 +212,149 @@ theorem Queue.step (delay : q.delay < 2) (size : 2 * q.cells.length < 2^(c+a+2))
     have := congrArg BitVec.toNat (eq_eval.mp this)
     simp only [Expr.eval, wide, Binary.apply, place_eval two, place_eval one] at this
     rwa [BitVec.toNat_add, BitVec.toNat_add, cl, cl, bl, bl, Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)] at this
-  have moves : q.live.eval (v 0) = 1 →
-      (q.front.eval (v 1)).toNat = (q.front.eval (v 0)).toNat + (q.take.eval (v 0)).toNat ∨
-      (q.front.eval (v 1)).toNat + q.cells.length = (q.front.eval (v 0)).toNat + (q.take.eval (v 0)).toNat := by
+  have e0 : q.count.eval (v 0) = 0 ↔ (q.count.eval (v 0)).toNat = 0 := by
+    rw [← BitVec.toNat_inj]; simp
+  have pt : q.put.eval (v 0) = 1 ↔ (q.put.eval (v 0)).toNat = 1 := by rw [← BitVec.toNat_inj]; rfl
+  have some_ : ∀ {e : Expr 1}, (implies (.inv (.cmp .eq (place 0 q.count) (.lit 0))) e).eval (window 2 v) = 1 →
+      (q.count.eval (v 0)).toNat ≠ 0 → e.eval (window 2 v) = 1 := by
+    intro e he ne
+    refine implies_eval.mp he ?_
+    have : ¬ (Expr.cmp .eq (place 0 q.count) (.lit 0)).eval (window 2 v) = 1 := by
+      rw [eq_eval, place_eval two]; exact fun z => ne (e0.mp z)
+    have := (bit _).resolve_right this
+    simp only [Expr.eval] at this ⊢
+    rw [this]; decide
+  -- The two kinds differ in how a word is found.
+  have both : q.live.eval (v 0) = 1 →
+      (∀ j, j < (q.count.eval (v 1)).toNat → q.word (v 1) j =
+        if (q.count.eval (v 0)).toNat = j + (q.take.eval (v 0)).toNat then q.data.eval (v 0)
+        else q.word (v 0) (j + (q.take.eval (v 0)).toNat)) ∧
+      (q.take.eval (v 0) = 1 → (q.count.eval (v 0)).toNat ≠ 0 → q.word (v 0) 0 = q.out.eval (v (0 + q.delay))) := by
     intro live
-    have := or_one.mp (implies_eval.mp h6 (by rw [place_eval two]; exact live))
-    rcases this with this | this
-    · have := congrArg BitVec.toNat (eq_eval.mp this)
-      simp only [Expr.eval, wide, Binary.apply, place_eval two, place_eval one] at this
-      rw [BitVec.toNat_add, al, al, bl, Nat.mod_eq_of_lt (by omega)] at this
-      exact .inl this
-    · have := congrArg BitVec.toNat (eq_eval.mp this)
-      simp only [Expr.eval, wide, lit, Binary.apply, place_eval two, place_eval one] at this
-      rw [BitVec.toNat_add, BitVec.toNat_add, al, al, bl, number _ (by omega), Nat.mod_eq_of_lt (by omega),
-        Nat.mod_eq_of_lt (by omega)] at this
-      exact .inr this
-  have keeps : q.live.eval (v 0) = 1 → ∀ i, i < q.cells.length → (q.cell i).eval (v 1) =
-      if q.put.eval (v 0) = 1 ∧ ((q.front.eval (v 0)).toNat + (q.count.eval (v 0)).toNat = i ∨
-        (q.front.eval (v 0)).toNat + (q.count.eval (v 0)).toNat = i + q.cells.length)
-      then q.data.eval (v 0) else (q.cell i).eval (v 0) := by
-    intro live i hi
-    have := eq_eval.mp (implies_eval.mp (h5 i hi) (by rw [place_eval two]; exact live))
-    rw [place_eval one] at this
-    rw [this]
-    have e : ∀ n, n < 2^(c+a+2) → (((q.front.eval (v 0)).zeroExtend (c+a+2) + (q.count.eval (v 0)).zeroExtend (c+a+2) =
-        BitVec.ofNat (c+a+2) n) ↔ (q.front.eval (v 0)).toNat + (q.count.eval (v 0)).toNat = n) := by
-      intro n hn
-      rw [← BitVec.toNat_inj, BitVec.toNat_add, al, cl, number _ hn, Nat.mod_eq_of_lt (by omega)]
-    simp only [Expr.eval, Cmp.apply, Binary.apply, ofBool_one, beq_iff_eq, and_one, or_one, wide, lit, place_eval two,
-      e i (by omega), e (i + q.cells.length) (by omega)]
+    cases kind : q.ring with
+    | true =>
+      simp only [kind, List.forall_mem_cons, List.forall_mem_append, List.forall_mem_map, List.mem_range] at h
+      obtain ⟨hf, h6, h5, h4⟩ := h
+      have front : (q.front.eval (v 0)).toNat < q.cells.length := by
+        have := ult_eval.mp (show (Expr.cmp .ult _ _).eval (v 0) = 1 from hf)
+        simp only [Expr.eval, wide, lit] at this
+        rwa [al, number _ (by omega)] at this
+      have moves : q.live.eval (v 0) = 1 →
+          (q.front.eval (v 1)).toNat = (q.front.eval (v 0)).toNat + (q.take.eval (v 0)).toNat ∨
+          (q.front.eval (v 1)).toNat + q.cells.length = (q.front.eval (v 0)).toNat + (q.take.eval (v 0)).toNat := by
+        intro live
+        have := or_one.mp (implies_eval.mp h6 (by rw [place_eval two]; exact live))
+        rcases this with this | this
+        · have := congrArg BitVec.toNat (eq_eval.mp this)
+          simp only [Expr.eval, wide, Binary.apply, place_eval two, place_eval one] at this
+          rw [BitVec.toNat_add, al, al, bl, Nat.mod_eq_of_lt (by omega)] at this
+          exact .inl this
+        · have := congrArg BitVec.toNat (eq_eval.mp this)
+          simp only [Expr.eval, wide, lit, Binary.apply, place_eval two, place_eval one] at this
+          rw [BitVec.toNat_add, BitVec.toNat_add, al, al, bl, number _ (by omega), Nat.mod_eq_of_lt (by omega),
+            Nat.mod_eq_of_lt (by omega)] at this
+          exact .inr this
+      have keeps : q.live.eval (v 0) = 1 → ∀ i, i < q.cells.length → (q.cell i).eval (v 1) =
+          if q.put.eval (v 0) = 1 ∧ ((q.front.eval (v 0)).toNat + (q.count.eval (v 0)).toNat = i ∨
+            (q.front.eval (v 0)).toNat + (q.count.eval (v 0)).toNat = i + q.cells.length)
+          then q.data.eval (v 0) else (q.cell i).eval (v 0) := by
+        intro live i hi
+        have := eq_eval.mp (implies_eval.mp (h5 i hi) (by rw [place_eval two]; exact live))
+        rw [place_eval one] at this
+        rw [this]
+        have e : ∀ n, n < 2^(c+a+2) → (((q.front.eval (v 0)).zeroExtend (c+a+2) + (q.count.eval (v 0)).zeroExtend (c+a+2) =
+            BitVec.ofNat (c+a+2) n) ↔ (q.front.eval (v 0)).toNat + (q.count.eval (v 0)).toNat = n) := by
+          intro n hn
+          rw [← BitVec.toNat_inj, BitVec.toNat_add, al, cl, number _ hn, Nat.mod_eq_of_lt (by omega)]
+        simp only [Expr.eval, Cmp.apply, Binary.apply, ofBool_one, beq_iff_eq, and_one, or_one, wide, lit, place_eval two,
+          e i (by omega), e (i + q.cells.length) (by omega)]
+      have sum := sum live
+      have moves := moves live
+      constructor
+      · intro j hj
+        have at_ : ((q.front.eval (v 1)).toNat + j) % q.cells.length =
+            ((q.front.eval (v 0)).toNat + (j + (q.take.eval (v 0)).toNat)) % q.cells.length := by
+          rcases moves with m | m
+          · congr 1; omega
+          · rw [← Nat.add_mod_right ((q.front.eval (v 1)).toNat + j)]; congr 1; omega
+        have w := wrap (n := q.cells.length) (x := (q.front.eval (v 0)).toNat + (j + (q.take.eval (v 0)).toNat)) (by omega)
+        have lt := Nat.mod_lt ((q.front.eval (v 0)).toNat + (j + (q.take.eval (v 0)).toNat)) (show 0 < q.cells.length by omega)
+        simp only [Queue.word, kind, ite_true]
+        rw [at_, keeps live _ lt]
+        generalize ((q.front.eval (v 0)).toNat + (j + (q.take.eval (v 0)).toNat)) % q.cells.length = i at w lt
+        by_cases full : (q.count.eval (v 0)).toNat = j + (q.take.eval (v 0)).toNat
+        · rw [ite_eq_left full, ite_eq_left]
+          refine ⟨pt.mpr (by omega), ?_⟩
+          split at w <;> omega
+        · rw [ite_eq_right full, ite_eq_right]
+          rintro ⟨p, e⟩
+          have p := pt.mp p
+          split at w <;> omega
+      · intro take ne
+        have shown := some_ (implies_eval.mp (implies_eval.mp (h4 _ front) (by rw [place_eval two]; exact live))
+          (by rw [place_eval two]; exact take)) ne
+        have shown := eq_eval.mp (implies_eval.mp shown (eq_eval.mpr (by
+          simp only [wide, lit, Expr.eval, place_eval two]
+          exact BitVec.eq_of_toNat_eq (by rw [al, number _ (by omega)]))))
+        rw [place_eval two, place_eval delay] at shown
+        simp only [Queue.word, kind, ite_true, Nat.zero_add, Nat.add_zero]
+        rw [shown, Nat.mod_eq_of_lt front]
+    | false =>
+      simp only [kind, List.forall_mem_cons, List.forall_mem_map, List.mem_range] at h
+      obtain ⟨h4, h5⟩ := h
+      have sum := sum live
+      constructor
+      · intro j hj
+        have := implies_eval.mp (implies_eval.mp (h5 j (by omega)) (by rw [place_eval two]; exact live)) (by
+          refine ult_eval.mpr ?_
+          simp only [Expr.eval, wide, lit, place_eval one]
+          rw [cl, number _ (by omega)]
+          exact hj)
+        have := eq_eval.mp this
+        rw [place_eval one] at this
+        have e : ∀ n, n ≤ q.cells.length → (((q.count.eval (v 0)).zeroExtend (c+a+2) = BitVec.ofNat (c+a+2) n) ↔
+            (q.count.eval (v 0)).toNat = n) := by
+          intro n hn
+          rw [← BitVec.toNat_inj, cl, number _ (by omega)]
+        have e0 := e j (by omega)
+        have e1 := e (j+1) (by omega)
+        have ne : (0 : BitVec 1) ≠ 1 := by decide
+        have z : (0 : BitVec 1).toNat = 0 := rfl
+        have o : (1 : BitVec 1).toNat = 1 := rfl
+        simp only [Queue.word, kind]
+        simp only [Bool.false_eq_true, ite_false]
+        rw [this]
+        rcases bit (q.take.eval (v 0)) with t | t
+        · simp only [Expr.eval, Cmp.apply, ofBool_one, beq_iff_eq, wide, lit, place_eval two, t, z, ne, ite_false, Nat.add_zero, e0]
+        · simp only [Expr.eval, Cmp.apply, ofBool_one, beq_iff_eq, wide, lit, place_eval two, t, o, ite_true, e1]
+      · intro take ne
+        have shown := eq_eval.mp (some_ (implies_eval.mp (implies_eval.mp h4 (by rw [place_eval two]; exact live))
+          (by rw [place_eval two]; exact take)) ne)
+        rw [place_eval two, place_eval delay] at shown
+        simp only [Queue.word, kind]
+        simp only [Bool.false_eq_true, ite_false, Nat.zero_add]
+        exact shown.symm
   constructor
   · intro live
-    have some_ := some_ live
-    have sum := sum live
-    have moves := moves live
-    have cell : ∀ j, j < (q.count.eval (v 1)).toNat → q.word (v 1) j =
-        if (q.count.eval (v 0)).toNat = j + (q.take.eval (v 0)).toNat then q.data.eval (v 0)
-        else q.word (v 0) (j + (q.take.eval (v 0)).toNat) := by
-      intro j hj
-      have at_ : ((q.front.eval (v 1)).toNat + j) % q.cells.length =
-          ((q.front.eval (v 0)).toNat + (j + (q.take.eval (v 0)).toNat)) % q.cells.length := by
-        rcases moves with m | m
-        · congr 1; omega
-        · rw [← Nat.add_mod_right ((q.front.eval (v 1)).toNat + j)]; congr 1; omega
-      have w := wrap (n := q.cells.length) (x := (q.front.eval (v 0)).toNat + (j + (q.take.eval (v 0)).toNat)) (by omega)
-      have lt := Nat.mod_lt ((q.front.eval (v 0)).toNat + (j + (q.take.eval (v 0)).toNat)) (show 0 < q.cells.length by omega)
-      rw [Queue.word, Queue.word, at_, keeps live _ lt]
-      generalize ((q.front.eval (v 0)).toNat + (j + (q.take.eval (v 0)).toNat)) % q.cells.length = i at w lt
-      have pt : q.put.eval (v 0) = 1 ↔ (q.put.eval (v 0)).toNat = 1 := by rw [← BitVec.toNat_inj]; rfl
-      by_cases full : (q.count.eval (v 0)).toNat = j + (q.take.eval (v 0)).toNat
-      · rw [ite_eq_left full, ite_eq_left]
-        refine ⟨pt.mpr (by omega), ?_⟩
-        split at w <;> omega
-      · rw [ite_eq_right full, ite_eq_right]
-        rintro ⟨p, e⟩
-        have p := pt.mp p
-        split at w <;> omega
-    have r := shift_words (f := q.word (v 0)) (g := q.word (v 1)) sum
-      (small_bit _) (small_bit _) (fun t => some_ (BitVec.eq_of_toNat_eq t)) cell
-    have e : ((q.put.eval (v 0)).toNat = 1) ↔ q.put.eval (v 0) = 1 := by rw [← BitVec.toNat_inj]; rfl
-    simp only [e] at r
+    have r := shift_words (f := q.word (v 0)) (g := q.word (v 1)) (sum live) (small_bit _) (small_bit _) (both live).1
+    simp only [← pt] at r
     exact r
   · intro live take
-    have shown := implies_eval.mp (implies_eval.mp (implies_eval.mp (h4 _ front) (by rw [place_eval two]; exact live))
-      (by rw [place_eval two]; exact take)) (eq_eval.mpr (by
-        simp only [wide, lit, Expr.eval, place_eval two]
-        exact BitVec.eq_of_toNat_eq (by rw [al, number _ (by omega)])))
-    have shown := eq_eval.mp shown
-    rw [place_eval two, place_eval delay] at shown
-    obtain ⟨m, hm⟩ : ∃ m, (q.count.eval (v 0)).toNat = m + 1 := ⟨_, (Nat.succ_pred_eq_of_pos (some_ live take)).symm⟩
-    have e : q.word (v 0) 0 = q.out.eval (v (0 + q.delay)) := by
-      rw [Nat.zero_add, shown, Queue.word, Nat.add_zero, Nat.mod_eq_of_lt front]
-    rw [← e, Queue.words, hm, List.range_succ_eq_map]
-    rfl
+    rw [Queue.offered, Queue.words]
+    cases hm : (q.count.eval (v 0)).toNat with
+    | zero =>
+      have sum := sum live
+      have o : (1 : BitVec 1).toNat = 1 := rfl
+      rw [take, o, hm] at sum
+      have p : q.put.eval (v 0) = 1 := pt.mpr (by omega)
+      have shown := implies_eval.mp (implies_eval.mp (implies_eval.mp hp (by rw [place_eval two]; exact live))
+        (by rw [place_eval two]; exact take)) (eq_eval.mpr (by rw [place_eval two]; exact e0.mpr hm))
+      have shown := eq_eval.mp shown
+      rw [place_eval two, place_eval delay] at shown
+      rw [ite_eq_left p, Nat.zero_add, shown]; rfl
+    | succ m =>
+      rw [← (both live).2 take (by omega), List.range_succ_eq_map]
+      rfl
   · intro dead
     have zero : q.live.eval (v 0) = 0 := (bit _).resolve_right dead
     have r := (or_one.mp h3).resolve_left (by rw [place_eval two, zero]; decide)
@@ -300,7 +373,7 @@ theorem Queue.order {v : Nat → Env} (n : Nat) (step : ∀ i, i < n → q.Step 
     have s := step n (by omega)
     have l := live n (by omega)
     have front : (if q.take.eval (v n) = 1 then [q.out.eval (v (n + q.delay))] else []) ++
-        (q.words (v n)).drop (q.take.eval (v n)).toNat = q.words (v n) := by
+        (q.offered (v n)).drop (q.take.eval (v n)).toNat = q.offered (v n) := by
       rcases bit (q.take.eval (v n)) with t | t
       · rw [t]; rfl
       · rw [ite_eq_left t, t]; exact (s.front l t).symm
@@ -308,9 +381,7 @@ theorem Queue.order {v : Nat → Env} (n : Nat) (step : ∀ i, i < n → q.Step 
       simp [Queue.left, List.range_succ]
     have b : q.entered v (n+1) = q.entered v n ++ (if q.put.eval (v n) = 1 then [q.data.eval (v n)] else []) := by
       simp [Queue.entered, List.range_succ]
-    rw [a, b, s.words l, ← List.append_assoc (q.words (v 0)), ← ih]
-    simp only [List.append_assoc]
-    rw [← List.append_assoc _ ((q.words (v n)).drop _), front]
+    rw [a, b, s.words l, List.append_assoc, front, Queue.offered, ← List.append_assoc, ih, List.append_assoc]
 
 section
 variable {n : Netlist}

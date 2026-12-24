@@ -259,7 +259,7 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
         with TemporaryDirectory(dir=".") as td:
             copies = place_copies(rewritten, td)
             places = incdirs + [str(Path(path).parent) for path in rewritten]
-            converted, converter = convert_sv([copies.get(path, path) for path in args], defines, places, timeout)
+            converted, converter = convert_sv([copies.get(path, path) for path in originals], defines, places, timeout)
         args, flags = ["converted.v"], ""
     check = f"hierarchy -check -top {top}"
     if options.slang:
