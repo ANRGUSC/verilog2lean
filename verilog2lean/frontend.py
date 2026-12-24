@@ -1,5 +1,6 @@
 """Elaborate the synthesis subset. Reject ambiguous interfaces and tool failures."""
 from dataclasses import asdict, dataclass, fields
+import functools
 import hashlib
 import json
 import os
@@ -10,6 +11,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from .expr import Unsupported
 from .processes import scan
+from .sva import convert
 from .sources import active, audit_source, dependencies, simple
 
 
@@ -35,6 +37,7 @@ class Options:
     zero_delay: bool = False
     pragmas: bool = False
     implicit_nets: bool = False
+    late_declarations: bool = False
     edge_order: bool = False
     full_sensitivity: bool = False
     undriven: bool = False
@@ -53,6 +56,7 @@ class Options:
 # Diagnostics are rejected unless one of these patterns explains them.
 BENIGN = [
     r"Encountered `(?:full_case|parallel_case)' comment",  # Removed before synthesis.
+    r'Selection "t:\$check" did not match any object',
     r"Replacing memory \S+ with list of registers",
     r"Resizing cell port \S+ from \d+ bits to \d+ bits",
     r"reg '[^']*' is assigned in a continuous assignment",
@@ -61,6 +65,13 @@ BENIGN = [
     # and refuses every cycle that remains.
     r"found logic loop in module",
     r"Async reset value .* is not constant",  # Becomes $aldff, whose load data is modeled.
+    r"converting real value",  # Only in modules out of use, see real_numbers.
+    r"\[-W[\w-]+\]\s*$",  # Remarks of slang on code whose meaning the standard fixes.
+    r"asynchronous load value missing for variable",  # The register keeps its value during reset.
+    r"non-edge sensitivity on a signal will be synthesized as @\*",  # See judge_processes.
+    r"select out of bounds on signal|select \[[^\]]*\] out of bounds on signal",  # Unknown bits, which need --nondet.
+    r"Ignoring assignment to constant bits",  # A write out of range has no effect.
+    r'does not allow "restrict" without "property"',
     r"Complex async reset for dff",  # Set and clear on one flop, see differential/hardware.
 ]
 ALLOWED = dict(
@@ -82,7 +93,7 @@ def triage(stderr, options):
     misread(stderr)
     allowed = BENIGN + [p for key, ps in ALLOWED.items() if getattr(options, key) for p in ps]
     for line in stderr.splitlines():
-        if not re.match(r"\s*(?:Warning|warning)\b|.*\b(?:warning|error):", line):
+        if not re.match(r"\s*warning\b|.*\b(?:warning|error):", line, re.I):
             continue
         if re.search(r"^\s*Warning: found \d+ problems|^\s*\d+ warning", line, re.I):
             continue
@@ -92,6 +103,68 @@ def triage(stderr, options):
             if any(re.search(p, line) for p in ps):
                 raise Unsupported("unsafe Yosys diagnostic: " + stderr[-1800:], need=key)
         raise Unsupported("unsafe Yosys diagnostic: " + line + "\n" + stderr[-1800:])
+
+
+REAL = re.compile(r"\breal(?:time)?\b|\$(?:rtoi|itor|ln|log10|exp|sqrt|pow|floor|ceil|bitstoreal)\b"
+                  r"|(?<![\w.'])\d[\d_]*(?:\.\d[\d_]*(?:e[+-]?\d+)?|e[+-]?\d+)\b", re.I)
+
+
+NOISE = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|`timescale[^\n]*|\bspecify\b.*?\bendspecify\b', re.S)
+
+
+def reached(texts, top, clean):
+    """The text of the modules below the top and outside all modules, as (file, text)."""
+    bodies, outside = {}, []
+    for path, source in texts.items():
+        plain = clean(NOISE.sub(" ", source.decode(errors="replace")))
+        whole = r"\bmodule\s+(?:automatic\s+|static\s+)?([A-Za-z_][\w$]*)(.*?)\bendmodule\b"
+        for m in re.finditer(whole, plain, re.S):
+            bodies.setdefault(m[1], []).append((path, m[2]))
+        outside.append((path, re.sub(whole, " ", plain, flags=re.S)))
+    seen, todo = set(), [top]
+    while todo:
+        name = todo.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        for path, body in bodies.get(name, ()):
+            outside.append((path, body))
+            todo += set(re.findall(r"[A-Za-z_][\w$]*", body)) & bodies.keys()
+    return outside
+
+
+def constant_ones(texts, top):
+    """The first '1 that may give a parameter or an enumeration member its value, or None."""
+    for path, body in reached(texts, top, lambda x: x):
+        for m in re.finditer(r"(?<![\w)'])'1(?!\w)", body):
+            start = max(body.rfind(x, 0, m.start()) for x in (";", "`define"))
+            if re.search(r"\b(?:parameter|localparam|enum)\b|#\s*\(|`define", body[max(start, 0):m.start()]):
+                return f"{path}: {' '.join(body[max(start+1, m.start()-40, 0):m.end()].split())}"
+    return None
+
+
+@functools.lru_cache(maxsize=None)
+def drops_ones():
+    """Whether this Yosys reads `localparam logic [7:0] x = '1` as 1. Version 0.52 does, 0.72 does not."""
+    with TemporaryDirectory(dir=".") as td:
+        path = Path(td)/"probe.sv"
+        path.write_text("module probe(output [7:0] y); localparam logic [7:0] x = '1; assign y = x; endmodule\n")
+        out = path.with_suffix(".json")
+        subprocess.run([executable(False), "-q", "-p", f"read_verilog -sv {path}; proc; write_json {out}"], check=True, capture_output=True, timeout=120)
+        return json.loads(out.read_text())["modules"]["probe"]["ports"]["y"]["bits"] != ["1"]*8
+
+
+def real_numbers(texts, top):
+    """The first use of real arithmetic in the modules below the top or outside all modules,
+    apart from delays. Yosys reads an unsigned constant with a leading one, such as 8'hff,
+    as negative next to a real number."""
+    delay = re.compile(r"#\s*[\d_.]+(?:e[+-]?\d+)?\s*(?:[munpf]?s)?\b|'s?[hbod]\s*[\w?]+", re.I)
+    outside = reached(texts, top, lambda x: delay.sub(" 0", x))
+    for path, body in outside:
+        m = REAL.search(body)
+        if m:
+            return f"{path}: {m[0]}"
+    return None
 
 
 def judge_processes(source, path, top, options):
@@ -106,6 +179,17 @@ def judge_processes(source, path, top, options):
     rows = [dict(path=path, reading="edge_order", module=m, name=v) for m, v in races]
     rows += [dict(path=path, reading="full_sensitivity", module=m, name=v) for m, v in missing]
     return rows + [dict(path=path, reading="not scanned", module=m) for m in unread]
+
+
+def place_copies(rewritten, folder):
+    """Write changed sources below a directory. The base names stay."""
+    copies = {}
+    for n, (path, text) in enumerate(rewritten.items()):
+        copy = Path(folder)/f"sva{n}"/Path(path).name
+        copy.parent.mkdir()
+        copy.write_text(text, errors="surrogateescape")
+        copies[path] = str(copy)
+    return copies
 
 
 def convert_sv(args, defines, incdirs, timeout):
@@ -142,7 +226,7 @@ def hinted(sources, options):
     return options.slang or any(re.search(words, s) for s in sources)
 
 
-def passes(options):
+def passes(options, asserted=False):
     """Netlist passes shared by all front ends.
 
     `check` precedes every optimization, which could resolve a multiply driven
@@ -151,6 +235,11 @@ def passes(options):
     leaves unknown. Memory lowering retains bypass logic. No setundef, forced
     resets, assume constraints, or ALTOPS rewriting."""
     steps = ["proc", "flatten"]
+    if options.zero_delay:
+        steps.append("delete t:$specify2 t:$specify3 t:$specrule")
+    if asserted:
+        # Otherwise two assertions of the same condition become one, and a name is lost.
+        steps.append("setattr -set keep 1 t:$check")
     if options.tristate:
         steps.append("tribuf -merge -logic")
     # Removing logic that nothing reads cannot hide a conflict on a live net.
@@ -182,17 +271,37 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
         readings += judge_processes(source, path, top, options)
         if notes:
             source_notes.append({"path": path, "occurrences": notes})
+    number = None if options.slang else real_numbers(texts, top)
+    if number:
+        raise Unsupported(f"Yosys may misread arithmetic with real numbers ({number}); use the slang front end")
+    ones = None if options.slang or options.sv2v else constant_ones(texts, top)
+    if ones and drops_ones():
+        raise Unsupported(f"this Yosys reads '1 as 1 in a constant ({ones}); use the slang front end or a newer Yosys")
+    # Concurrent assertions become immediate ones in a copy of the file.
+    rewritten, reworded = {}, []
+    for path in args:
+        if re.search(rb"\bproperty\b", texts.get(path, b"")):
+            text, rows = convert(Path(path).read_text(errors="surrogateescape"))
+            reworded += [dict(path=path, **row) for row in rows]
+            if not any("refused" in row for row in rows):
+                rewritten[path] = text
     sources = [{"path": path, "sha256": digest(Path(path).read_bytes())} for path in args]
-    flags = " ".join(["-D"+ident(name) for name in defines] + ["-I"+d for d in incdirs])
+    flags = " ".join(["-D"+ident(name) for name in defines] + ["-I"+d for d in [*incdirs, *(str(Path(p).parent) for p in rewritten)]])
+    originals = args
+    args = [f"@{n}@/{Path(path).name}" if path in rewritten else path for n, path in enumerate(args)]
     converted = converter = None
     if options.sv2v:
-        converted, converter = convert_sv(args, defines, incdirs, timeout)
+        with TemporaryDirectory(dir=".") as td:
+            copies = place_copies(rewritten, td)
+            places = incdirs + [str(Path(path).parent) for path in rewritten]
+            converted, converter = convert_sv([copies.get(path, path) for path in originals], defines, places, timeout)
         args, flags = ["converted.v"], ""
     check = f"hierarchy -check -top {top}"
     if options.slang:
         generics = "".join(f" -G {ident(k)}={int(v)}" for k, v in sorted(params.items()))
         # Macros and compilation-unit items stay in their file unless asked otherwise.
         unit = (" --single-unit" if options.single_unit else "") + (" --ignore-timing" if options.zero_delay else "")
+        unit += " --allow-use-before-declare" if options.late_declarations else ""
         read = (f"read_slang --no-proc -j 1 --unroll-limit 65536{unit} --top {top} -D SYNTHESIS=1 -D YOSYS=1 {flags}{generics} {' '.join(args)}")
         config = check
     else:
@@ -206,7 +315,7 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
             config = (f"chparam {config} {top}; " if config else "") + check
         read = f"read_verilog -sv{implicit} {flags} {' '.join(args)}"
     staged = hinted(texts.values(), options)
-    begin, rest = f"{read}; {config}", passes(options)
+    begin, rest = f"{read}; {config}", passes(options, any(re.search(rb"\bassert\b", t) for t in texts.values()))
     # A simulator takes the first matching branch, also under `unique` and
     # `parallel_case`. Synthesis may drop that order, so the hints go first.
     script = f"{begin}; [remove full_case and parallel_case]; {rest}" if staged else f"{begin}; {rest}"
@@ -217,6 +326,13 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
             tool = str(Path(tool).resolve())
         elif not shutil.which(tool):
             raise Unsupported(f"{tool} was not found")
+        copies = {} if options.sv2v else place_copies(rewritten, td)
+        def settled(text, back=False):
+            """Commands name a copy by a mark, so that they do not depend on the directory."""
+            for n, path in enumerate(originals):
+                if path in copies:
+                    text = text.replace(copies[path], path) if back else text.replace(f"@{n}@/{Path(path).name}", copies[path])
+            return text
         if converted is not None:
             # A stable relative name keeps Yosys source annotations reproducible.
             (Path(td)/"converted.v").write_bytes(converted)
@@ -228,7 +344,7 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
                     image.write_bytes(Path(row["path"]).read_bytes())
         place = lambda name: name if options.sv2v else str(Path(td)/name)
         def yosys(commands):
-            command = [tool, "-q", "-p", commands]
+            command = [tool, "-q", "-p", settled(commands)]
             mib = options.yosys_memory_mib
             if mib is not None:
                 if mib <= 0:
@@ -236,6 +352,7 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
                 command = ["prlimit", f"--as={mib * 1024**2}", "--", *command]
             p = subprocess.run(command, cwd=td if options.sv2v else None, capture_output=True,
                                timeout=timeout, text=True, errors="replace")
+            p.stderr = settled(p.stderr, True)
             if p.returncode:
                 need = None
                 misread(p.stderr)
@@ -243,7 +360,10 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
                     need = "implicit_nets"
                 elif re.search(r"unsynthesizable timing control", p.stderr) and not options.zero_delay:
                     need = "zero_delay"
-                raise Unsupported("Yosys failed: "+p.stderr[-1800:], need=need)
+                elif options.slang and re.search(r"used before its declaration", p.stderr) and not options.late_declarations:
+                    need = "late_declarations"
+                left = "; ".join(f"{r['path']}:{r['line']}: concurrent assertion with {r['refused']}" for r in reworded if "refused" in r)
+                raise Unsupported("Yosys failed: "+p.stderr[-1800:]+(f"\nNot supported: {left}"[:600] if left else ""), need=need)
             return p.stderr
         if staged:
             log = yosys(f"{begin}; write_rtlil {place('raw.il')}")
@@ -254,6 +374,8 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
             log = yosys(f"{script}; write_json {place(dst.name)}")
         triage(log, options)
         data = dst.read_bytes()
+        if copies:
+            data = settled(data.decode(), True).encode()
         design = json.loads(data)
         if top not in design["modules"]:
             raise Unsupported("missing top after elaboration")
@@ -261,7 +383,7 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
         if m.get("attributes", {}).get("blackbox") or m.get("memories") or m.get("processes"):
             raise Unsupported("opaque top, residual memories or processes")
         return m, dict(sources=sources, dependencies=deps, missing_includes=missing,
-                       source_notes=source_notes, readings=readings, top=top, parameters=params, defines=list(defines),
+                       source_notes=source_notes, readings=readings, concurrent_assertions=reworded, top=top, parameters=params, defines=list(defines),
                        elaboration=json.loads(json.dumps(asdict(options))),
                        creator=design["creator"], netlist_sha256=digest(data),
                        sv2v=converter, synthesis=script, diagnostics=log.splitlines())

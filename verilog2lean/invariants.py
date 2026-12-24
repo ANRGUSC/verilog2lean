@@ -9,6 +9,8 @@ derives theorems for every later cycle.
 
 A separate claim lists every register that the reset sets to a constant.
 
+For an assertion without a proof, falsify.py looks for a run on which it fails.
+
 RTL assertions exposed by --assertions are guesses for the first method and
 goals for the second, under the invariant of the registers that they read."""
 import argparse
@@ -21,6 +23,8 @@ import subprocess
 import time
 
 from .expr import Unsupported, numeral
+from .confirm import replayed
+from .falsify import falsify, lean as lean_failure, told
 from .frontend import digest
 from .induct import Prover, discover, finish, follows, lean, lean_reset
 from .known import audit_names
@@ -408,9 +412,11 @@ class Findings:
         self.c, self.explorer, self.behaviour, self.proofs = circuit, Explorer(circuit), None, {}
         self.trouble = None
         try:
-            self.behaviour = discover(circuit, self.explorer.starts, seconds*.6)
+            asserted = sum(x["flavor"] == "assert" for x in circuit.info["checks"])
+            # A large suite of assertions needs long proofs, and is worth the time.
+            self.behaviour = discover(circuit, self.explorer.starts, seconds*(.6 if asserted < 20 else 1.5))
             if self.behaviour:
-                self.proofs = finish(self.behaviour, seconds*.3)
+                self.proofs = finish(self.behaviour, seconds*(.3 if asserted < 20 else 1.5))
         except (Limit, Unsupported, RecursionError, MemoryError) as e:
             # The exact method below still works without the solver.
             self.behaviour, self.trouble = None, f"{type(e).__name__}: {e}"[:300]
@@ -429,6 +435,15 @@ class Findings:
         self.exact = [r for r in self.explorer.discover(exact, left*.6) if not self.known(r)]
         asserted = {f.text for f in self.behaviour.invariant} if self.behaviour else set()
         self.goals, self.open = self.explorer.goals(left*.4, asserted)
+        self.searcher, self.failures, self.depth = None, [], 0
+        if self.open:
+            prover = self.behaviour.prover if self.behaviour else Prover(circuit)
+            try:
+                self.searcher, self.failures, self.depth = falsify(circuit, prover, self.explorer.starts, set(self.open), seconds*.5)
+            except (Limit, Unsupported, RecursionError, MemoryError) as e:
+                self.trouble = self.trouble or f"counterexample search: {type(e).__name__}: {e}"[:300]
+            failed = {r.name for r, _ in self.failures}
+            self.open = [x for x in self.open if x not in failed]
 
     def known(self, r):
         """Whether the behaviour already implies a reachable set."""
@@ -443,7 +458,7 @@ class Findings:
             return False
 
     def __bool__(self):
-        return bool(self.behaviour or self.reset or self.exact or self.goals)
+        return bool(self.behaviour or self.reset or self.exact or self.goals or self.failures)
 
     def assertions(self):
         """Names of the proved assertions of the source."""
@@ -455,7 +470,7 @@ class Findings:
 def document(found):
     """A Lean file with the model and all claims, the theorem names, and a row for each claim."""
     c, explorer = found.c, found.explorer
-    head = ["import Verilog2Lean.Sweep\nimport Verilog2Lean.Queue\n" + c.emit(), "namespace Generated"]
+    head = ["import Verilog2Lean.Sweep\nimport Verilog2Lean.Queue\nimport Verilog2Lean.Witness\n" + c.emit(), "namespace Generated"]
     names, rows = ["compiled_trace"], []
     if found.behaviour:
         text, mine, rows = lean(found.behaviour, found.proofs)
@@ -492,10 +507,26 @@ def document(found):
                          kind="reset" if r["kind"] == "reset" else "assertion" if r.get("name") else "invariant"))
     if results:
         head.append("end")
+    checked = [(r, proof) for r, proof in found.failures if proof]
+    if checked:
+        head += ["section", "set_option maxRecDepth 1000000", "open Verilog2Lean.Induct Verilog2Lean.Refute Verilog2Lean.Witness"]
+        for k, (r, proof) in enumerate(checked, 1):
+            text, mine = lean_failure(found.searcher, r, proof, k)
+            head.append(text)
+            names += mine
+            rows.append(dict(claim=mine[-1], fact=f"{r.name} fails in sample {r.last} of a run", assertion=r.name, kind="failure",
+                             premise="none: the run is in the report"))
+        head.append("end")
     return "\n".join(head + ["end Generated"]) + "\n", names, rows
 
 
-def check(model, dest, timeout=300):
+def read(c, proof):
+    """Names of the inputs that a failure depends on, as far as the proof shows."""
+    names = {r["id"]: r["name"] for r in c.info["inputs"]}
+    return sorted({names[i] for row in proof[1] for _, i, _ in row if i in names}) if proof else None
+
+
+def check(model, dest, timeout=900):
     if dest.resolve() == model.resolve() or dest.suffix != ".lean" or model.suffix != ".lean":
         raise Unsupported("choose separate .lean model and proof paths")
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -518,7 +549,14 @@ def check(model, dest, timeout=300):
     dest.with_suffix(".log").write_text(p.stdout)
     names, extra = audit_names(p.stdout)
     ok = p.returncode == 0 and sorted(names) == sorted(expected) and not extra
+    def told_failure(n):
+        run, proof = found.failures[n]
+        trace = dict(told(found.searcher.sim, run), checked=bool(proof) and ok, reads=read(c, proof))
+        bench = dest.with_name(f"{dest.stem}_failure_{n+1}.sv")
+        return dict(trace, simulator=replayed(c, meta, trace, bench), test_bench=str(bench))
     result.update(status="checked" if ok else "unresolved", claims=rows, unproved_assertions=found.open,
+                  failures=[told_failure(n) for n in range(len(found.failures))],
+                  open_assertions_hold_for=found.depth,
                   search_trouble=found.trouble,
                   unexpected_axioms=extra, model_sha256=meta["lean_sha256"], proof_sha256=digest(text.encode()),
                   search_seconds=round(searched, 3), lean_seconds=round(time.monotonic()-started-searched, 3),
@@ -533,20 +571,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("model", type=Path)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--timeout", type=int, default=300)
+    parser.add_argument("--timeout", type=int, default=900)
     args = parser.parse_args()
     try:
         result = check(args.model, args.out, args.timeout)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
         parser.exit(1, f"Invariant search failed: {e}\n")
     premise = None
-    for row in sorted(result["claims"], key=lambda r: r["kind"] == "reset"):
+    for row in sorted((r for r in result["claims"] if r["kind"] != "failure"), key=lambda r: r["kind"] == "reset"):
         if row["premise"] != premise:
             premise = row["premise"]
             print(f"Premise: {premise}")
         print(f"  {row['claim']}: " + (f"assertion {row['assertion']}" if row["assertion"] else row["fact"]))
+    for x in result["failures"]:
+        note = "Lean checked the run" if x["checked"] else "Lean did not check the run"
+        print(f"FALSE: {x['assertion']} ({x['source']}) fails in sample {x['failing_sample']} of a run in the report. "
+              f"{note}. Icarus Verilog on the source: {x['simulator']['status']}.")
     for name in result["unproved_assertions"]:
-        print(f"open: {name}")
+        deep = result["open_assertions_hold_for"]
+        print(f"open: {name}" + (f" (no failure within {deep} samples)" if deep else ""))
 
 
 if __name__ == "__main__":

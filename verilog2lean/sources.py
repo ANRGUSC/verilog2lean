@@ -27,6 +27,7 @@ def audit_source(source, path, zero_delay=False, pragmas=False):
     tokens = COMMENTS.sub(b" ", source)
     # `module m import p::*; #(parameter ...)` is a header, not a delay.
     timed = re.sub(rb"\bimport\b[^;]*;(?=\s*#\s*\()", b" ", tokens)
+    timed = timed.replace(b"##", b"  ")     # A delay of a property counts clock edges.
     if re.search(rb"\b(?:force|release|fork|join_any|join_none|tranif[01])\b", timed):
         raise Unsupported(f"unsynthesized behavior in {path}")
     if not zero_delay and re.search(

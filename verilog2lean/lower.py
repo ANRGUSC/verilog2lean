@@ -25,6 +25,30 @@ def largest(bits):
     return sum(1 << i for i, b in enumerate(bits) if b != "0")
 
 
+def begun(module):
+    """An assertion or assumption in an initial block counts only in the first sample.
+
+    Yosys marks it with a trigger that has no signal."""
+    once = [n for n, c in module["cells"].items() if c["type"] == "$check" and param(c, "TRG_ENABLE", "0")
+            and not param(c, "TRG_WIDTH", "0")]
+    if not once:
+        return module
+    cells = dict(module["cells"])
+    fresh = 1 + max((b for wires in [c["connections"].values() for c in cells.values()] +
+                     [[w["bits"] for w in module["netnames"].values()]] + [[p["bits"] for p in module.get("ports", {}).values()]]
+                     for bits in wires for b in bits if type(b) is int), default=1)
+    gate = lambda kind, **wires: dict(hide_name=1, type=kind, parameters={}, attributes={}, connections=wires,
+                                      port_directions={k: "output" if k == "Y" else "input" for k in wires})
+    cells["$first_sample"] = gate("$initstate", Y=[fresh])
+    for n in once:
+        fresh += 1
+        enable = dict(gate("$and", A=cells[n]["connections"]["EN"], B=[cells["$first_sample"]["connections"]["Y"][0]], Y=[fresh]),
+                      parameters=dict(A_SIGNED="0", B_SIGNED="0", A_WIDTH="1", B_WIDTH="1", Y_WIDTH="1"))
+        cells[f"{n}$enable"] = enable
+        cells[n] = dict(cells[n], parameters=dict(cells[n]["parameters"], TRG_ENABLE="0"), connections=dict(cells[n]["connections"], EN=[fresh]))
+    return dict(module, cells=cells)
+
+
 class Circuit:
     def __init__(self, module, nondet=False, *, events=False, ports_only=False, features=(), witness=None):
         # Only for tests. A witness picks one selected branch instead of a fresh
@@ -42,7 +66,7 @@ class Circuit:
         self.domains = {}
         self.previous = {}
         self.nondet = nondet
-        self.module = module = simplify(dict(module, ports=module.get("ports", {})))
+        self.module = module = simplify(begun(dict(module, ports=module.get("ports", {}))))
         self.facts = Facts(module["cells"])
         self.drivers = {}
         self.external = {}
@@ -377,6 +401,35 @@ class Circuit:
         return all("1" not in p and self.facts.exclusive(list(p)) for p in pairs if p[0] != p[1]) and \
             all(a != b for a, b in pairs)
 
+    def triggers(self, c):
+        """Pairs of a signal and an edge that a clocked assertion waits for."""
+        bits = c["connections"].get("TRG", [])
+        if not bits or not param(c, "TRG_ENABLE", "0"):
+            return []
+        return [(b, up == "1") for b, up in zip(bits, reversed(c["parameters"]["TRG_POLARITY"]))]
+
+    def triggered(self, c):
+        """The condition that a clocked assertion looks now, or None if it always does,
+        and whether the condition covers all its triggers."""
+        pairs = self.triggers(c)
+        if not pairs:
+            return None, True
+        if not (self.events or self.levels):
+            clock, same = self.info["clock"], [(self.clock_bits.get(b), "rising" if up else "falling") for b, up in pairs]
+            # Every sample is an edge of the only clock. Edges of other signals are not modeled.
+            seen = clock is None or (clock["name"], clock["edge"]) in same
+            return (None, True) if seen else (lit(1, 0), False)
+        known = []
+        for b, up in pairs:
+            if self.levels:
+                known.append(self.fires([b], up))
+            elif (self.clock_bits.get(b), "rising" if up else "falling") in self.domains:
+                known.append(self.fires([b], up))
+        gate = known[0] if known else lit(1, 0)
+        for x in known[1:]:
+            gate = gate.bin("or", x)
+        return gate, len(known) == len(pairs)
+
     def checked(self, name, c):
         """Expose an assertion as an output, never as an assumption."""
         flavor = c["parameters"].get("FLAVOR", c["type"].removeprefix("$"))
@@ -384,10 +437,15 @@ class Circuit:
             raise Unsupported(f"unsupported {flavor} obligation")
         enable, value = self.read(c["connections"]["EN"]), self.read(c["connections"]["A"])
         rhs = enable.bin("and", value) if flavor == "cover" else enable.inv().bin("or", value)
+        gate, whole = self.triggered(c)
+        if gate is not None and (whole or flavor != "assert"):
+            # Between the edges of its clock the source demands nothing. If some trigger is
+            # not modeled, an assumption counts for less, and an assertion for more.
+            rhs = gate.bin("and", rhs) if flavor == "cover" else gate.inv().bin("or", rhs)
         label = f"{flavor}:{name}"
         trigger = [self.clock_bits.get(b, str(b)) for b in c["connections"].get("TRG", [])]
-        self.info["checks"].append(dict(output=label, flavor=flavor, trigger=trigger,
-                                        src=c["attributes"].get("src")))
+        self.info["checks"].append(dict(output=label, flavor=flavor, trigger=trigger, src=c["attributes"].get("src"),
+                                        **({} if whole else {"trigger_not_modeled": True})))
         self.bindings["outputs"].append((self.allocate("outputs", label, 1), rhs))
 
     def classify(self):
@@ -439,6 +497,8 @@ class Circuit:
             elif kind == "$anyseq":
                 comb[name] = c
                 produce(name, wires["Y"])
+            elif kind in ("$specify2", "$specify3", "$specrule"):
+                raise Unsupported(f"path delay or timing check at {name}", need="zero_delay")
             elif not kind.startswith("$") or kind.startswith("$paramod"):
                 # A cell without a body. Its outputs may do anything at any time.
                 if "inout" in c["port_directions"].values():
@@ -503,6 +563,14 @@ class Circuit:
                 key = (self.clock_bits[clk[0]], "rising" if rising else "falling")
                 self.edge_for[idx] = self.domains[key]
                 self.info["registers"][-1]["event"] = self.domains[key]
+        for name, c in checks.items():
+            pairs = self.triggers(c)
+            self.label = name
+            if self.levels:
+                for b, _ in pairs:
+                    self.remember([b])
+            elif self.events and len(pairs) == 1 and pairs[0][0] in self.clock_bits:
+                self.fires([pairs[0][0]], pairs[0][1])
         for name, c in self.constants.items():
             y = c["connections"].get("Y") or c["connections"]["Q"]
             known = dict(init="1") if c["type"] == "$initstate" else initial(y)
@@ -634,6 +702,10 @@ class Circuit:
         self.info["clock_as_data"] = both
         if both and latches and not self.levels:
             raise Unsupported("latch and clock level interact", need="levels")
+        if clocks and latches and not (self.levels or self.events):
+            # Inputs may change between two clock edges while the latch is open. A model
+            # with one sample for each edge would miss the value that it catches then.
+            raise Unsupported("latch beside clocked registers needs samples between clock edges", need="events")
 
     def emit(self):
         code = ["import Verilog2Lean.Validate", "open Verilog2Lean.Circuit", "namespace Generated",

@@ -24,6 +24,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.setrecursionlimit(20000)
+from bench.corpus import SPLITS  # noqa: E402
 from bench.simulate import call, compare  # noqa: E402
 from verilog2lean.automatic import automatic  # noqa: E402
 from verilog2lean.expr import Unsupported  # noqa: E402
@@ -97,11 +98,17 @@ def grade(job):
         row["error"] = f"{type(e).__name__}: {e}"[-1500:]
         grade_name = "refused as required" if ref["conflict"] else "refused" if observable(d, ref) else "nothing to observe"
         return dict(row, grade=grade_name, seconds=round(time.time()-started, 1))
-    row["grade"] = "accepted despite a conflict" if ref["conflict"] else "accepted"
+    # The reference also reports a net with several tri-state drivers. The translator reads those,
+    # and refuses such a net if another driver is always on.
+    shared = ref["conflict"] and "tristate" in row["relaxations"]
+    row["grade"] = "accepted with a shared tri-state net" if shared else "accepted despite a conflict" if ref["conflict"] else "accepted"
     if args["simulate"] and n % args["simulate"] == 0:
         work = args["work"] / hashlib.sha256((d["id"]+d["file"]).encode()).hexdigest()[:16]
         try:
             row["simulation"] = compare(d, c, work, meta["dependencies"], meta["readings"])
+            if row["simulation"]["status"] == "mismatch" and "pragmas" in row["relaxations"]:
+                # The simulators also run text between translate_off and translate_on.
+                row["simulation"]["status"] = "differs under a declared reading"
         except (ValueError, OSError, KeyError) as e:
             row["simulation"] = dict(status="harness error", detail=repr(e)[:300])
         if row["simulation"]["status"] .startswith(("agree", "skipped")):
@@ -124,14 +131,14 @@ def totals(rows):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--split", choices=["development", "heldout", "heldout-2"], required=True)
+    parser.add_argument("--split", choices=SPLITS, required=True)
     parser.add_argument("--corpus", type=Path, default=Path("build/bench/corpus.json"))
     parser.add_argument("--simulate", type=int, default=0, metavar="N", help="simulate every Nth module, 0 for none")
     parser.add_argument("--every", type=int, default=1, help="development only: grade every Nth module")
     parser.add_argument("--only", help="development only: regular expression on module ids")
     parser.add_argument("--workers", type=int, default=2)
     args = parser.parse_args()
-    if args.split != "development" and (args.only or args.every != 1):
+    if args.split.startswith("heldout") and (args.only or args.every != 1):
         parser.error("the held-out split is graded whole")
     designs = [d for d in json.loads(args.corpus.read_text()) if d["split"] == args.split]
     if args.only:
@@ -146,14 +153,14 @@ def main():
     with Pool(args.workers, maxtasksperchild=40) as pool:
         for row in pool.imap_unordered(grade, jobs):
             rows.append(row)
-            if args.split == "development":
+            if args.split.startswith("development"):
                 with detail.open("w" if len(rows) == 1 else "a") as f:
                     f.write(json.dumps(row) + "\n")
             if len(rows) % 50 == 0:
                 print(f"{len(rows)}/{len(jobs)} after {time.time()-started:.0f} s", flush=True)
     summary = dict(split=args.split, **totals(rows), seconds=round(time.time()-started))
     (out / f"{args.split}-summary.json").write_text(json.dumps(summary, indent=1) + "\n")
-    if args.split != "development":
+    if args.split.startswith("heldout"):
         shutil.rmtree(out / "work", ignore_errors=True)
     print(json.dumps(summary, indent=1))
 

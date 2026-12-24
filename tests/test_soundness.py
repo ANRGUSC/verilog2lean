@@ -9,6 +9,7 @@ import unittest
 from verilog2lean.__main__ import translate, translate_auto
 from verilog2lean.expr import Unsupported
 from verilog2lean.frontend import Options, executable
+from verilog2lean.invariants import Findings
 from verilog2lean.prove import check
 
 
@@ -40,6 +41,35 @@ class Soundness(unittest.TestCase):
         with self.assertRaisesRegex(Unsupported, "unresolved"):
             check(self.out, [dict(kind="equation", port="y", op="xor", args=["a", "b"])], self.dir/"P.lean")
 
+    def verdicts(self, source):
+        """Names of the proved, open and false assertions."""
+        found = Findings(self.auto(source), seconds=20)
+        short = lambda names: {n.rsplit(":", 1)[-1] for n in names}
+        return short(found.assertions()), short(found.open), short(r.name for r, _ in found.failures)
+
+    def test_an_initial_assumption_holds_only_at_first(self):
+        """It once held in every cycle, which left a design in reset for ever."""
+        source = """module dut(input clk, rst, output reg [3:0] n);
+          initial n = 0;
+          initial assume (rst);
+          always @(posedge clk) n <= rst ? 0 : n + 1;
+          always @(posedge clk) small: assert (n < 9);
+          always @(*) begin : first if ($initstate) begin zero: assert (n == 0); end end
+        endmodule"""
+        proved, left, failed = self.verdicts(source)
+        self.assertEqual((left, failed), (set(), {"small"}))
+        self.assertEqual(len(proved), 1)
+
+    def test_a_clocked_assumption_holds_only_at_edges(self):
+        source = """module dut(input clk, rst_n, go, output reg [2:0] n);
+          always @(posedge clk or negedge rst_n) if (!rst_n) n <= 0; else if (go && n != 5) n <= n + 1;
+          always @(posedge clk) assume (!(go && n == 5));
+          always @(posedge clk) at_edges: assert (!(go && n == 5));
+          always @(*) always_so: assert (!(go && n == 5));
+        endmodule"""
+        proved, left, failed = self.verdicts(source)
+        self.assertEqual((proved, left, failed), ({"at_edges"}, set(), {"always_so"}))
+
     def test_conflicting_drivers(self):
         for body in ("always @(posedge clk) q <= 0; always @(negedge clk) q <= 1;",
                      "always @(posedge clk) q <= d; always @(posedge clk) q <= !d;"):
@@ -47,6 +77,38 @@ class Soundness(unittest.TestCase):
                 self.auto("module dut(input clk, d, output reg q); initial q = 0; " + body + " endmodule")
         with self.assertRaisesRegex(Unsupported, "conflicting"):
             self.auto("module dut(input a, b, output y); assign y = a; assign y = b; endmodule")
+
+    def test_all_ones_in_a_constant(self):
+        """Yosys 0.52 takes '1 for 1 in parameters and enumerations."""
+        source = """module sub #(parameter logic [7:0] a = '1)(output [7:0] y); assign y = a; endmodule
+        module dut(output [7:0] p, q, r); localparam logic [7:0] ones = '1;
+          typedef enum logic [7:0] {none = 0, all = '1} e; assign p = ones, q = all; sub s(.y(r)); endmodule"""
+        c = self.auto(source)
+        self.assertEqual({e.tree for _, e in c.bindings["outputs"]}, {("lit", 8, 255)})
+        # Anywhere else the parser is right, and stays in use.
+        self.auto("module dut(input [7:0] a, output [7:0] y); assign y = a ^ '1; endmodule")
+        self.assertEqual(self.meta()["front_end"], "yosys")
+
+    def test_real_arithmetic_avoids_yosys(self):
+        """Yosys takes 8'hff for -1 next to a real number, and an MSB of a wide scale factor as a sign."""
+        source = "module dut(output [15:0] y); localparam [15:0] p = 0.5 * 8'hf0; assign y = p; endmodule"
+        with self.assertRaisesRegex(Unsupported, "real numbers"):
+            translate([self.write(source)], "dut", {}, [], False, self.out)
+        # Delays and modules out of use do not matter.
+        translate([self.write("`timescale 1.0ns/1ps\nmodule dut(input a, output y); assign y = a; endmodule\n"
+                              "module other(output [7:0] y); assign y = 2.5; endmodule")], "dut", {}, [], False, self.out)
+        if shutil.which(executable(True)):
+            c = self.auto(source)
+            self.assertEqual(self.meta()["front_end"], "slang")
+            self.assertIn(("lit", 16, 120), [e.tree for _, e in c.bindings["outputs"]])
+
+    def test_latch_beside_registers_sees_time_between_edges(self):
+        """The latch is open after the edge that clears the state, and before new inputs arrive."""
+        self.auto("module dut(input clk, d, input [3:0] a, output reg [3:0] q); reg s; always @(posedge clk) s <= d;"
+                  "always @* if (s) q = a; endmodule")
+        self.assertTrue(self.meta()["event_mode"])
+        with self.assertRaisesRegex(Unsupported, "between clock edges"):
+            translate([self.dir/"dut.sv"], "dut", {}, [], False, self.out, features=["latches"])
 
     def test_first_sample_is_not_the_constant(self):
         c = self.auto("module dut(input clk, output reg q); always @(posedge clk) q <= 1; endmodule")

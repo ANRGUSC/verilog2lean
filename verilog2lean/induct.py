@@ -9,7 +9,8 @@ import time
 
 from .blast import Blaster, emit, lookup
 from .expr import Unsupported, numeral
-from .mine import laws, ASSERTED, Fact, Miner, const, eq, no, shifted, wire
+from .mine import implies, ASSERTED, Fact, Miner, const, eq, no, shifted, wire
+from .queues import Finder, laws
 from .refute import Limit, SPARE, lean_steps, solve
 from .simulate import Coder, HELPERS, Simulator, named_wires
 from .sweep import settled
@@ -57,6 +58,9 @@ def weight(t):
     if op == "mul":
         return n + 3*w*(bin(t[4][2]).count("1") if t[4][0] == "lit" else w if w <= 10 else 1)
     return n + w*(3 if op in ("add", "sub") else 1)
+
+
+TRACE = False
 
 
 class Judge:
@@ -383,6 +387,105 @@ class Prover:
             stable = 0
         return live
 
+    def strengthen(self, invariant, goals, atoms, full, start, initial, deadline, rng, rounds=400):
+        """Look for the facts that some goals lack to be preserved by every cycle.
+
+        A counterexample to a step begins in a state that meets all facts so far. If no
+        sample of the random runs resembles it, a clause over the conditions `atoms`
+        excludes it: each condition has the set of samples where it holds, and `full` is
+        the set of all samples. Such a clause is a new guess, and has to be preserved in
+        turn. Returns the largest set with everything proved, or None."""
+        base = [*invariant, *goals]
+        if not atoms or self.cone([(1, f.term) for f in base], 2, 4*TOTAL) is None:
+            return None
+        a = [((n, f), f, g.term) for n, g in enumerate(base) for f in (0, 1)]
+        a += [(("atom", f, n), f, x.term) for f in (0, 1) for n, x in enumerate(atoms)]
+        a += [(("assume", f, n), f, t) for f in (0, 1) for n, t in enumerate(self.assumed)]
+        clauses, top, _, lits = self.encode(a, 2)
+        clauses = clauses + [(l,) for key, l in lits.items() if key[0] == "assume"]
+        at = [[lits["atom", f, n] for n in range(len(atoms))] for f in (0, 1)]
+        live = {n: (lits[n, 0], lits[n, 1]) for n in range(len(base))}      # Literals before and after the step.
+        lemmas, dead, known = {}, set(), {}
+        closed = False
+        for turn in range(rounds):
+            if time.monotonic() > deadline:
+                break
+            units = [x for x, _ in live.values()]
+            # Without an answer in time the whole attempt ends, by Limit.
+            model = self.ask(clauses, top, units, [y ^ 1 for _, y in live.values()], max(1, deadline-time.monotonic()))
+            if model is None:
+                closed = True
+                break
+            state = [n if self.true(model, at[0][n]) else ~n for n in range(len(atoms))]
+            mask = lambda l: atoms[l].mask if l >= 0 else full ^ atoms[~l].mask
+            added, everything = 0, full
+            for l in state:
+                everything &= mask(l)
+            if not everything:
+                found = set()
+                for trial in range(6):
+                    order, cube, left = list(state), [], full
+                    rng.shuffle(order)
+                    # Take the condition that excludes most samples, among a random part of them.
+                    while left:
+                        part = order if trial == 0 else order[:max(8, len(order)//3)]
+                        best = min(part, key=lambda l: (left & mask(l)).bit_count())
+                        if left & mask(best) == left:
+                            best = min(order, key=lambda l: (left & mask(l)).bit_count())
+                        cube.append(best)
+                        left &= mask(best)
+                        rng.shuffle(order)
+                    for l in list(cube):
+                        rest = full
+                        for m in cube:
+                            rest &= mask(m) if m != l else full
+                        if not rest:
+                            cube.remove(l)
+                    found.add(tuple(sorted(cube)))
+                value = lambda f, l: at[f][l] if l >= 0 else at[f][~l] ^ 1
+                ready = []
+                for cube in sorted(found - set(known), key=len)[:4]:
+                    before, after, top = 2*top, 2*top+2, top+2
+                    # Each new variable is true exactly if the clause holds.
+                    for v, f in ((before, 0), (after, 1)):
+                        clauses.append((v ^ 1, *(value(f, l) ^ 1 for l in cube)))
+                        clauses += [(v, value(f, l)) for l in cube]
+                    known[cube] = len(base) + len(known)
+                    ready.append((known[cube], before, after, cube))
+                # A clause that the step preserves at once needs no others.
+                for key, before, after, cube in ready:
+                    try:
+                        if self.ask(clauses, top, units + [before], [after ^ 1], 2) is None:
+                            ready = [(key, before, after, cube)]
+                            break
+                    except Limit:
+                        break
+                for key, before, after, cube in ready[:2]:
+                    live[key], lemmas[key] = (before, after), cube
+                    added += 1
+            if not added:
+                # The state looks like one that a run reaches, so what fails after it is hopeless here.
+                bad = [n for n, (_, y) in live.items() if not self.true(model, y)]
+                for n in bad:
+                    del live[n]
+                    dead.add(n)
+                if all(n in dead for n in range(len(invariant), len(base))):
+                    return None
+        if TRACE:
+            print(f"strengthen: {goals[0].text}: {turn} rounds, {len(lemmas)} clauses, {len(atoms)} conditions, closed: {closed}")
+        if not closed:
+            return None
+        term = lambda l: atoms[l].term if l >= 0 else no(atoms[~l].term)
+        said = lambda l: atoms[l].text if l >= 0 else f"not {atoms[~l].text}"
+        facts = [base[n] for n in live if n < len(base)]
+        for key, cube in lemmas.items():
+            if key in live:
+                facts.append(Fact(no(term(cube[0])) if len(cube) == 1 else implies([term(l) for l in cube[:-1]], no(term(cube[-1]))),
+                                  "not (" + " and ".join(map(said, cube)) + ")", rank=3))
+        facts += [f for n, f in enumerate(invariant) if n not in live]
+        facts = attempt(self.entered, facts, start, initial, deadline + 5, rng)
+        return facts and attempt(self.reachable, facts, deadline + 10, rng)
+
     def consequences(self, facts, invariant, deadline, rng):
         """Drop guesses about one or two samples that do not follow from the invariant.
 
@@ -561,7 +664,7 @@ class Result:
         self.prover, self.start, self.initial = prover, start, initial
         self.invariant, self.relations, self.groups, self.parts = invariant, relations, [], []
         self.queues = []    # Queues with their laws.
-        self.shallow = None # A smaller invariant for ordinary induction, if this one needs more.
+        self.shallow = []   # Smaller invariants with their depths, if this one needs more cycles.
         self.depth = 1      # Cycles in a row that the induction assumes.
         self.witness = 0    # Length of a random run that meets the start and all assumptions.
 
@@ -601,13 +704,22 @@ def discover(circuit, starts, seconds=60, seed=1):
             continue
         miner = Miner(circuit, sim, runs, first, start)
         began = time.monotonic()
-        queues = [(q, screen(sim, laws(q), runs, first)) for q in miner.queues()]
+        queues = [(q, screen(sim, laws(q), runs, first)) for q in Finder(miner).find()]
         queues = [(q, rows) for q, rows in queues if len(rows) == len(laws(q))]
         deadline += time.monotonic() - began    # Looking for queues does not shorten the rest.
-        depth, shallow = 1, None
+        depth, shallow = 1, []
         invariant, stop = [], time.monotonic() + (deadline-time.monotonic())*(.6 if n+1 == len(options) else .4)
         if start or initial is not None:
-            guesses = prover.affordable(screen(sim, miner.assertions() + [f for q, rows in queues for f in [*rows[:2], *([q["back"]] if q["back"] else [])]] + miner.invariants(), runs, first))
+            guesses = prover.affordable(screen(sim, miner.assertions() + [f for q, rows in queues for f in [*(x for x in rows if not x.step), *q["extra"]]] + miner.invariants(), runs, first))
+            asserted, base, slow = [f for f in guesses if f.rank == ASSERTED], None, 0
+            if len(asserted) > 3 and len(guesses) > len(asserted):
+                # People often write assertions that carry each other. They need no guesses then.
+                began = time.monotonic()
+                limit = began + (deadline-began)*.4
+                base = attempt(prover.entered, asserted, start, initial, limit, rng)
+                base = base and attempt(prover.reachable, base, limit, rng)
+                slow = time.monotonic() - began
+                stop = max(stop, time.monotonic() + (deadline-time.monotonic())*.4)
             entered = attempt(prover.entered, guesses, start, initial, stop, rng)
             if entered is None:
                 entered = attempt(prover.entered, prover.light(guesses), start, initial, stop + 5, rng)
@@ -617,8 +729,8 @@ def discover(circuit, starts, seconds=60, seed=1):
                                   time.monotonic() + (deadline-time.monotonic())*.3, rng)
             pool = entered or []
             for smaller in (prover.simple, prover.light, None):
-                if not pool:
-                    break
+                if not pool or base and (stop - time.monotonic() < 2*slow or pool is not entered):
+                    break       # With all guesses the same search takes longer.
                 invariant = attempt(prover.reachable, pool, stop, rng)
                 if invariant is not None or smaller is None:
                     break
@@ -626,13 +738,29 @@ def discover(circuit, starts, seconds=60, seed=1):
                 pool = smaller(pool)
                 stop = time.monotonic() + (deadline-time.monotonic())*.4
             invariant, depth = invariant or [], 1
-            if entered and pool is not entered:
-                here = {id(f) for f in pool} | {id(f) for f in invariant}
+            if base and sum(f.rank == ASSERTED for f in invariant) < len(base):
+                invariant = base
+            if entered and (pool is not entered or invariant is base):
+                here = {id(f) for f in ([] if invariant is base else pool)} | {id(f) for f in invariant}
                 invariant = prover.extend(invariant, [f for f in entered if id(f) not in here],
                                           time.monotonic() + (deadline-time.monotonic())*.5, rng)
             here = {id(f) for f in invariant}
             missing = [f for f in entered or [] if f.rank == ASSERTED and id(f) not in here]
-            shallow = invariant
+            end = time.monotonic() + (deadline-time.monotonic())*.45
+            for k, goal in enumerate(list(missing)):
+                left = end - time.monotonic()
+                if left < 2:
+                    break
+                if id(goal) in {id(f) for f in invariant}:
+                    continue
+                atoms, full = miner.conditions_for(prover, [goal])
+                more = attempt(prover.strengthen, invariant, [goal], atoms, full, start, initial,
+                               time.monotonic() + max(2, left/(len(missing)-k)), rng)
+                if more and any(f is goal for f in more):
+                    invariant = more
+            here = {id(f) for f in invariant}
+            missing = [f for f in missing if id(f) not in here]
+            shallow = [(invariant, 1)]
             for deeper in (3, 8):
                 if not missing or deadline-time.monotonic() < 4:
                     break
@@ -642,12 +770,13 @@ def discover(circuit, starts, seconds=60, seed=1):
                 except Limit:
                     break
                 if more is not None and len(more) > len(invariant):
+                    shallow.append((more, deeper))
                     invariant, depth, here = more, deeper, {id(f) for f in more}
                     missing = [f for f in missing if id(f) not in here]
         held = []
-        for q, rows in queues if invariant else ():
+        for q, rows in queues:
             while q and not prover.queue(rows, invariant, time.monotonic() + (deadline-time.monotonic())*.3, rng):
-                q = q["again"] and q["again"]()
+                q = q.get("inner") or q["again"] and q["again"]()
                 rows = laws(q) if q else []
             if q:
                 held.append((q, rows))
@@ -659,7 +788,7 @@ def discover(circuit, starts, seconds=60, seed=1):
         result = Result(prover, start, initial, invariant, relations)
         score = 2*len(invariant) + len(relations) + 20*len(queues) + 50*sum(f.rank == ASSERTED for f in invariant)
         result.witness, result.depth, result.queues = max(map(len, runs)), depth, queues
-        result.shallow = shallow if depth > 1 else None
+        result.shallow = shallow[:-1]
         if best is None or score > best[0]:
             best = (score, result)
         if time.monotonic() > deadline:
@@ -669,7 +798,7 @@ def discover(circuit, starts, seconds=60, seed=1):
 
 WORK = 90000        # Longest proof about samples that the kernel should replay in one theorem.
 PART = 240000       # The same for a part of the induction step.
-ALL = 1500000       # For all parts of the step together.
+ALL = 4000000       # For all parts of the step together.
 GROUP = 48          # Facts about one or two samples in one theorem.
 
 
@@ -725,7 +854,7 @@ def finish_invariant(result, seconds):
     while todo:
         group = todo.pop(0)
         proof = step(group)
-        if proof[3] <= PART:
+        if proof[3] <= (PART if len(group) == 1 else PART//3):     # Short ones need less memory at a time.
             parts.append((group, proof))
             total += proof[3]
         elif len(group) > 1:
@@ -759,9 +888,9 @@ def finish(result, seconds=60):
         """Ever smaller invariants for the case that the proof is too long."""
         yield result.invariant, result.depth
         yield attempt(essential, result, seconds), result.depth
-        if result.shallow:
-            yield result.shallow, 1
-            yield attempt(essential, result, seconds), 1
+        for facts, depth in reversed(result.shallow):
+            yield facts, depth
+            yield attempt(essential, result, seconds), depth
         rest = result.invariant
         for _ in range(8):
             # Leave out the facts with the longest proofs, and all that depends on them.
@@ -802,7 +931,7 @@ def finish(result, seconds=60):
         return out
     queues, result.queues = result.queues, []
     for q, rows in queues:
-        proved = proofs([rows], WORK, True) if result.invariant else None
+        proved = proofs([rows], WORK, True)
         if proved and sum(proof[3] for _, proof in proved) <= ALL:
             q["groups"] = [group for group, _ in proved]
             for k, (_, proof) in enumerate(proved):
@@ -1037,27 +1166,28 @@ def lean(result, done, name="behaviour"):
             rows.append(dict(claim=names[-1], fact=f.text, premise=premise, kind="step" if f.step else "sample"))
             count += 1
     for n, (q, _) in enumerate(result.queues):
-        text, mine = lean_queue(name, n, q, f"{context}{late}")
+        text, mine = lean_queue(name, n, q, f"{context} (late : {name}.first ≤ t)", bool(result.invariant))
         out += text
         names += mine
         rows.append(dict(claim=mine[-2], fact=q["text"], premise=premise, kind="queue"))
     return "\n".join(out + [f"#print axioms {n}" for n in names]) + "\n", names, rows
 
 
-def lean_queue(name, n, q, context):
+def lean_queue(name, n, q, context, late=True):
     """The laws of a queue at every cycle, and what follows for any number of cycles."""
     mine = f"{name}_queue_{n}"
     widths = " ".join(str(q[key][1]) for key in ("out", "count", "front"))
     out = [comment(q["text"]), f"def {mine} : Verilog2Lean.Queue.Queue {widths} where"]
     out += [f"  {key} := {term(q[key])}" for key in ("live", "count", "front", "put", "take", "data", "out")]
-    out += [f"  delay := {q['delay']}", f"  cells := {listed(map(term, q['cells']))}"]
+    out += [f"  ring := {str(q['ring']).lower()}", f"  delay := {q['delay']}", f"  cells := {listed(map(term, q['cells']))}"]
     names, given = [], []
     for k, group in enumerate(q["groups"]):
         facts = [f"(.over {term(f.term)})" if f.step else f"(.at 0 {term(f.term)})" for f in group]
         out += [f"def {mine}_{k} : List Fact :=\n  {listed(facts)}",
                 f"theorem {mine}_{k}_given : {name}.gives design {mine}_{k}_proof {mine}_{k} = true := by decide +kernel"]
         names.append(f"{mine}_{k}_given")
-        given.append(f"Claim.follows {name}_shape {name}_base {name}_step {mine}_{k}_given s u h t late")
+        given.append(f"Claim.follows {name}_shape {name}_base {name}_step {mine}_{k}_given s u h t late" if late else
+                     f"Claim.frees {name}_shape rfl {mine}_{k}_given s u h t")
     whole, proof = f"{mine}_{len(given)-1}", given[-1]
     for k in range(len(given)-2, -1, -1):
         whole, proof = f"({mine}_{k} ++ {whole})", f"(List.forall_mem_append.mpr ⟨{given[k]}, {proof}⟩)"
@@ -1066,7 +1196,7 @@ def lean_queue(name, n, q, context):
     out += [f"theorem {mine}_same : {mine}.laws = {whole} := by with_unfolding_all rfl",
             f"theorem {mine}_laws {where} :",
             f"    ∀ t, {name}.first ≤ t → ∀ f ∈ {mine}.laws, f.Holds 2 (from_ design s u t) :=",
-            f"  fun t late f m => {proof} f ({mine}_same ▸ m)",
+            f"  fun t {'late' if late else '_'} f m => {proof} f ({mine}_same ▸ m)",
             "/-- The words that left in k samples, and those inside, are those inside at first and those that entered. -/",
             f"theorem {mine}_order {context} (k : Nat)",
             f"    (live : ∀ i, i < k → {mine}.live.eval (trace design s u (t+i)) = 1) :",

@@ -2,6 +2,7 @@
 
 The circuit terms become one Python function that computes a whole sample.
 Samples only suggest facts and refute wrong ones early. Nothing here is trusted."""
+import functools
 import random
 
 
@@ -178,6 +179,13 @@ def named_wires(circuit, limit=60):
     return dict(sorted(out.items(), key=lambda x: (x[1].count("."), x[0]))[:limit])
 
 
+def leaves(t):
+    """The wires that a term reads."""
+    if t[0] == "input":
+        return [t]
+    return [x for u in t if type(u) is tuple for x in leaves(u)]
+
+
 class Simulator:
     def __init__(self, circuit):
         self.c, info = circuit, circuit.info
@@ -189,6 +197,12 @@ class Simulator:
         self.assumed = {r["id"] for r in info["outputs"] if r["name"] in
                         {x["output"] for x in info["checks"] if x["flavor"] == "assume"}}
         self.wires = [*self.registers, *self.inputs, *self.outputs, *((i, widths[i]) for i in self.named)]
+        # Assertions also become facts about the wires that they read.
+        here = {i for i, _ in self.wires}
+        asked = {x["output"] for x in info["checks"] if x["flavor"] == "assert"}
+        ids = {r["id"] for r in info["outputs"] if r["name"] in asked}
+        self.wires += [(i, widths[i]) for i in sorted({x[2] for i, e in circuit.bindings["outputs"] if i in ids for x in leaves(e.tree)} - here)
+                       if i in widths]
         self.place = {i: k for k, (i, _) in enumerate(self.wires)}
         coder = Coder()
         tup = lambda names: "(" + "".join(n + ", " for n in names) + ")"
@@ -245,35 +259,80 @@ class Simulator:
         start, resets, out = dict(start), dict(start), []
         cost = len(self.wires) + sum(len(b) for b in self.c.bindings.values())
         length = max(12, min(length, budget*10 // (cost*max(1, count))))
-        for _ in range(count):
-            state = tuple(rng.getrandbits(w) for _, w in self.registers)
-            if initial is not None:
-                state = tuple(initial.get(i, x) for (i, _), x in zip(self.registers, state))
+        inputs = range(len(self.inputs))
+        small = [self.place[i] for i, w in self.registers if w <= 6]
+        seen = {}       # Runs and samples in which a small register has a value, and how often.
+        for n in range(2*count):
+            run, u, prefix = [], None, 0
+            if n >= count and out:
+                # Go on from a state in which some small register has a rare value.
+                rare = sorted(seen.values(), key=lambda x: x[0])[:12]
+                if not rare:
+                    break
+                _, r, t = rng.choice(rare)
+                run, state, u = list(out[r][0][:t]), out[r][1][t], out[r][2][t]
+                prefix = len(run)
+            else:
+                state = tuple(rng.getrandbits(w) for _, w in self.registers)
+                if initial is not None:
+                    state = tuple(initial.get(i, x) for (i, _), x in zip(self.registers, state))
+            states, words = ([], []) if not prefix else (list(out[r][1][:t]), list(out[r][2][:t]))
             odds = {i: rng.choice((.05, .3, .5, .7, .95)) for i, w in self.inputs if w == 1}
-            stay = rng.choice((0, .3, .8))
-            run, u, again = [], None, rng.choice((0, 0, .03))
-            for t in range(length):
-                for _ in range(30):
-                    new = []
-                    for k, (i, w) in enumerate(self.inputs):
+            slow, again = rng.choice((0, .3, .8, .95)), rng.choice((0, 0, .03))
+            stay = {i: rng.choice((slow, slow, .3, .95)) if slow > .5 else slow for i, _ in self.inputs}
+            def fresh(k):
+                i, w = self.inputs[k]
+                if i in resets:
+                    on = not run or rng.random() < again
+                    return resets[i] if on else 1-resets[i] if i not in self.events else rng.getrandbits(1)
+                if u is not None and rng.random() < stay[i]:
+                    return u[k]
+                return int(rng.random() < odds[i]) if w == 1 else self.word(rng, w, state, i)
+            for _ in range(length):
+                for trial in range(60):
+                    if trial % 20 == 0:
+                        new = [fresh(k) for k in inputs]
+                    else:       # Change one input that a violated assumption reads.
+                        k = rng.choice(self.support[rng.choice(broken)] or inputs)
+                        i, w = self.inputs[k]
                         if i in resets:
-                            on = t == 0 or rng.random() < again
-                            new.append(resets[i] if on else 1-resets[i] if i not in self.events else rng.getrandbits(1))
-                        elif u is not None and rng.random() < stay:
-                            new.append(u[k])
-                        elif w == 1:
-                            new.append(int(rng.random() < odds[i]))
+                            new[k] = fresh(k)
+                        elif u is not None and rng.random() < .5:
+                            new[k] = u[k]
                         else:
-                            new.append(self.word(rng, w, state, i))
+                            new[k] = 1-new[k] if w == 1 else self.word(rng, w, state, i)
                     view, after = self.cycle(state, tuple(new))
-                    if all(view[self.place[i]] for i in self.assumed):
+                    broken = [i for i in self.assumed if not view[self.place[i]]]
+                    if not broken:
                         break
                 else:
                     break
                 run.append(view)
+                states.append(state)
+                words.append(u)
                 state, u = after, new
-            if len(run) > 1:
-                out.append(run)
+            if len(run) > max(1, prefix):
+                for t in range(prefix, len(run)):
+                    for k in small:
+                        at = seen.setdefault((k, run[t][k]), [0, len(out), t])
+                        at[0] += 1
+                out.append((run, states, words))
+        return [r for r, _, _ in out]
+
+    @functools.cached_property
+    def support(self):
+        """Positions of the inputs that each assumption reads, without the way through registers."""
+        trees = {i: e.tree for bank in ("gates", "outputs") for i, e in self.c.bindings[bank]}
+        position, out = {i: k for k, (i, _) in enumerate(self.inputs)}, {}
+        for a in self.assumed:
+            todo, seen = [a], set()
+            while todo:
+                i = todo.pop()
+                if i not in seen:
+                    seen.add(i)
+                    if i in trees:
+                        todo += [x[2] for x in leaves(trees[i])]
+            out[a] = sorted(position[i] for i in seen if i in position)
         return out
 
     @property

@@ -910,8 +910,471 @@
    "inspected": false,
    "split": "heldout-2",
    "commit": "b255c567dd5f242a3edad7746a7c20c5820510c2"
+  },
+  {
+   "repo": "B-Lang-org/bsc",
+   "family": "bluespec",
+   "inspected": false,
+   "commit": "d0ecddfd19e5b39f9d27427b7f865fbcdb14642e",
+   "split": "development-2"
+  },
+  {
+   "repo": "analogdevicesinc/hdl",
+   "family": "analogdevicesinc",
+   "inspected": false,
+   "commit": "2dd9c5a3ff1b345802d7127418b066b104b82931",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "EttusResearch/uhd",
+   "family": "EttusResearch",
+   "inspected": false,
+   "commit": "3b2706a3631a17e1548b7266c73f39cbe626b789",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "azonenberg/antikernel-ipcores",
+   "family": "azonenberg",
+   "inspected": false,
+   "commit": "d52c0bc4f9454456928ab97b8ee0391ac81d5ba7",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "NetFPGA/netfpga",
+   "family": "NetFPGA",
+   "inspected": false,
+   "commit": "be75ff79052c4cc7d3dd0387ea1252d79a22d9e8",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "NetFPGA/NetFPGA-PLUS",
+   "family": "NetFPGA",
+   "inspected": false,
+   "commit": "70b333fa269cc6db9bbffc231386c10f4914d020",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "jamesbowman/j1",
+   "family": "jamesbowman",
+   "inspected": false,
+   "commit": "fc30901a637be8208b83bc2b05b06c11ced61bb9",
+   "split": "development-2"
+  },
+  {
+   "repo": "jamesbowman/swapforth",
+   "family": "jamesbowman",
+   "inspected": false,
+   "commit": "0c520f06ea88f971b2aeb323fbe18687ce6b1bb6",
+   "split": "development-2"
+  },
+  {
+   "repo": "m-labs/milkymist",
+   "family": "m-labs",
+   "inspected": false,
+   "commit": "7d944d3dcffb5e528a44937b10123ff65a0aecbc",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "Featherweight-IP/fwrisc",
+   "family": "Featherweight-IP",
+   "inspected": false,
+   "commit": "0e21466336c9d611c2b465dcb0de04572b6ebbcf",
+   "split": "development-2"
+  },
+  {
+   "repo": "olgirard/openmsp430",
+   "family": "olgirard",
+   "inspected": false,
+   "commit": "92c883abb4518dbc35b027e6cad5ffef5b2fbb81",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "alfikpl/ao486",
+   "family": "alfikpl",
+   "inspected": false,
+   "commit": "df6eba123654fdf3e3058c6129d605ce1393e0db",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "alfikpl/aoOCS",
+   "family": "alfikpl",
+   "inspected": false,
+   "commit": "b064b86c27c15512e3e7d2dd11416a4b48f589ea",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "betrusted-io/gateware",
+   "family": "betrusted-io",
+   "inspected": false,
+   "commit": "b713130446c75da7a139014ccc5dd9016ac16f84",
+   "split": "development-2"
+  },
+  {
+   "repo": "IObundle/iob-soc",
+   "family": "IObundle",
+   "inspected": false,
+   "commit": "e6f3ee1a8ea44986cd494d8a77e76d86e13dc29f",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "IObundle/iob-cache",
+   "family": "IObundle",
+   "inspected": false,
+   "commit": "4082d0ea2c19d5d3226ec81653c4250fb851c6dc",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "Xilinx/finn",
+   "family": "Xilinx",
+   "inspected": false,
+   "commit": "893210c3918371cde59fdb58731393e77e5b6042",
+   "split": "development-2"
+  },
+  {
+   "repo": "Xilinx/open-nic-shell",
+   "family": "Xilinx",
+   "inspected": false,
+   "commit": "940907fc99fc8d73dbea0028b3a23095a660a42a",
+   "split": "development-2"
+  },
+  {
+   "repo": "trivialmips/nontrivial-mips",
+   "family": "trivialmips",
+   "inspected": false,
+   "commit": "8e83643c22a3ba7612a9bb9cec93292dad618ab5",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "trivialmips/TrivialMIPS",
+   "family": "trivialmips",
+   "inspected": false,
+   "commit": "c029e7ee60246700c24cc9413580f6f79f550717",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "hughperkins/VeriGPU",
+   "family": "hughperkins",
+   "inspected": false,
+   "commit": "301c7cec9d5598d9c6854fac2314d7009f714760",
+   "split": "development-2"
+  },
+  {
+   "repo": "adam-maj/tiny-gpu",
+   "family": "adam-maj",
+   "inspected": false,
+   "commit": "02b6c2ce223f606051a6d3a35ca942fbb1dffde2",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "rafaelcalcada/rvx",
+   "family": "rafaelcalcada",
+   "inspected": false,
+   "commit": "80e9e171b0c26bc5a3296e5dedf4dde04af9ef81",
+   "split": "development-2"
+  },
+  {
+   "repo": "onchipuis/mriscv",
+   "family": "onchipuis",
+   "inspected": false,
+   "commit": "62c09e4e21058ad5315865df84b57baaabdefb58",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "rkrajnc/minimig-mist",
+   "family": "rkrajnc",
+   "inspected": false,
+   "commit": "da69f6ec45f9956f1df56f0a9a7f4a062c9b726e",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "ljgibbslf/SM3_core",
+   "family": "ljgibbslf",
+   "inspected": false,
+   "commit": "42827c6acd36d8d00e94415c09f4ecc88ae8c07a",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "ufrisk/pcileech-fpga",
+   "family": "ufrisk",
+   "inspected": false,
+   "commit": "fc3dbbe1317e3805a74a0ad25dba54fa2adb73ff",
+   "split": "development-2"
+  },
+  {
+   "repo": "asicguy/gplgpu",
+   "family": "asicguy",
+   "inspected": false,
+   "commit": "35a79805f5eb4c9da4d5928c2941ed09ca29fa47",
+   "split": "development-2"
+  },
+  {
+   "repo": "combinatorylogic/soc",
+   "family": "combinatorylogic",
+   "inspected": false,
+   "commit": "72a1d4be5e7ae3eff69cc768032b5a339f660c5d",
+   "split": "development-2"
+  },
+  {
+   "repo": "name1e5s/Sirius",
+   "family": "name1e5s",
+   "inspected": false,
+   "commit": "22eb3aa1ec01710b6e8598a225909d05048a2dbf",
+   "split": "development-2"
+  },
+  {
+   "repo": "jeras/rp32",
+   "family": "jeras",
+   "inspected": false,
+   "commit": "4173e83e5c4646a16fc6183be7b43a58b5d836fa",
+   "split": "development-2"
+  },
+  {
+   "repo": "avakar/usbcorev",
+   "family": "avakar",
+   "inspected": false,
+   "commit": "8f799bb9f188f0266ff7926fdc93fad0fc754eae",
+   "split": "development-2"
+  },
+  {
+   "repo": "Obijuan/open-fpga-verilog-tutorial",
+   "family": "Obijuan",
+   "inspected": false,
+   "commit": "b13890217359e1e1153501c1be278347ee5e7e24",
+   "split": "development-2"
+  },
+  {
+   "repo": "FPGAwars/apio-examples",
+   "family": "FPGAwars",
+   "inspected": false,
+   "commit": "cbd123fc4122e249fe5268522cc299d705d9a5ae",
+   "split": "development-2"
+  },
+  {
+   "repo": "bluespec/Piccolo",
+   "family": "bluespec",
+   "inspected": false,
+   "commit": "8a80b63af7e0036833836c91fc95f18f74c5fafa",
+   "split": "development-2"
+  },
+  {
+   "repo": "bluespec/Flute",
+   "family": "bluespec",
+   "inspected": false,
+   "commit": "9b2b056527429e509c719c417a588b3ea594949b",
+   "split": "development-2"
+  },
+  {
+   "repo": "cambridgehackers/connectal",
+   "family": "cambridgehackers",
+   "inspected": false,
+   "commit": "f182656bfe21160b8b263f3261b041d708adafe8",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "fpgasystems/fpga-network-stack",
+   "family": "fpgasystems",
+   "inspected": false,
+   "commit": "75c32bae73f5c336b5c46c9de35ae0cb9cb7cc1c",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "lewiz-support/LMAC_CORE1",
+   "family": "lewiz-support",
+   "inspected": false,
+   "commit": "8a381a09954368bd0c86a7dcdda5ab2fbdd7c138",
+   "split": "development-2"
+  },
+  {
+   "repo": "WalkerLau/Accelerating-CNN-with-FPGA",
+   "family": "WalkerLau",
+   "inspected": false,
+   "commit": "52e99529c0c62d6807b1d4e21d6fb274105bd87f",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "doonny/PipeCNN",
+   "family": "doonny",
+   "inspected": false,
+   "commit": "392692b86747096e4324098deb38d8e93159809e",
+   "split": "development-2"
+  },
+  {
+   "repo": "OPAE/ofs-platform-afu-bbb",
+   "family": "OPAE",
+   "inspected": false,
+   "commit": "3c21189e728009d4c492fa2be54c0ab1008b06dc",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "OPAE/intel-fpga-bbb",
+   "family": "OPAE",
+   "inspected": false,
+   "commit": "26241a7ecb314f843ed63a819e1a0a781dcd2d0f",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "aws/aws-fpga",
+   "family": "aws",
+   "inspected": false,
+   "commit": "c0671419010779e0ebcc136987ba2c8fd167b063",
+   "split": "development-2"
+  },
+  {
+   "repo": "Elphel/eddr3",
+   "family": "Elphel",
+   "inspected": false,
+   "commit": "444ce3df65fd1564d57aa52e835e69af2a579247",
+   "split": "development-2"
+  },
+  {
+   "repo": "waviousllc/wav-lpddr-hw",
+   "family": "waviousllc",
+   "inspected": false,
+   "commit": "1323f7ff7e88ba565b13d27228b0d2dc84bc28cc",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "eugene-tarassov/vivado-risc-v",
+   "family": "eugene-tarassov",
+   "inspected": false,
+   "commit": "f87e85f7e17d921b7890a066990fef8e9d4ef98b",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "tmeissner/formal_hw_verification",
+   "family": "tmeissner",
+   "inspected": false,
+   "commit": "db5a7c3c56f713bd0b479361131018a094859a07",
+   "split": "development-2"
+  },
+  {
+   "repo": "mist-devel/mist-board",
+   "family": "mist-devel",
+   "inspected": false,
+   "commit": "ef88f77e4069f0cef8a4bcb7ccb7b1f1f6710470",
+   "split": "development-2"
+  },
+  {
+   "repo": "kazkojima/colorlight-i5-tips",
+   "family": "kazkojima",
+   "inspected": false,
+   "commit": "840964c04b22502d2ceb80d3845e0e11a7163f07",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "gyurco/apple2efpga",
+   "family": "gyurco",
+   "inspected": false,
+   "commit": "518f05fba289fa7effe9d7a46a38a856d01c06e0",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "sparcians/map",
+   "family": "sparcians",
+   "inspected": false,
+   "commit": "9c92288b43d1fff4ccab4fe12831ba504e0e05ab",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "michaelriri/16-bit-risc-processor",
+   "family": "michaelriri",
+   "inspected": false,
+   "commit": "6dc089b6f50f5f680fec15f461befd5ae914d113",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "merledu/caravan",
+   "family": "merledu",
+   "inspected": false,
+   "commit": "af20c3f98797e10b1b67ed46f907c33297e04f82",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "tishi43/h264_decoder",
+   "family": "tishi43",
+   "inspected": false,
+   "commit": "89dd672788ccaf4a0617fc9c996df58f9573251e",
+   "split": "development-2"
+  },
+  {
+   "repo": "bxinquan/zynqmp_cam_isp_demo",
+   "family": "bxinquan",
+   "inspected": false,
+   "commit": "cf3c8b8c0e89b4ae8331f9a9797f5371027a8886",
+   "split": "development-2"
+  },
+  {
+   "repo": "bxinquan/zynq_cam_isp_demo",
+   "family": "bxinquan",
+   "inspected": false,
+   "commit": "eb9415305deb70c2faf78087dc0257b9325fb396",
+   "split": "development-2"
+  },
+  {
+   "repo": "aappleby/metron",
+   "family": "aappleby",
+   "inspected": false,
+   "commit": "4ef5607b05c59053319da7c7fc64f56fba14692e",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "mhyousefi/MIPS-pipeline-processor",
+   "family": "mhyousefi",
+   "inspected": false,
+   "commit": "0410b0fc0bc97a2cefb9f16eb74772c3145113e3",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "ashishrana160796/verilog-starter-tutorials",
+   "family": "ashishrana160796",
+   "inspected": false,
+   "commit": "b0acb26be7defcecd5c53c813157a95ba5613363",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "sumukhathrey/Verilog_ASIC_Design",
+   "family": "sumukhathrey",
+   "inspected": false,
+   "commit": "77dff213c25c8d4228254d4eb3d9e0e349b2a420",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "snbk001/Verilog-Design-Examples",
+   "family": "snbk001",
+   "inspected": false,
+   "commit": "1be810af1ffed7eacd497111808d2b5274bb67d6",
+   "split": "development-2"
+  },
+  {
+   "repo": "mntmn/amiga2000-gfxcard",
+   "family": "mntmn",
+   "inspected": false,
+   "commit": "a512aabb95d28c2b844760b6c8536440c317a4c6",
+   "split": "heldout-3"
+  },
+  {
+   "repo": "FPGA-Research-Manchester/FABulous",
+   "family": "FPGA-Research-Manchester",
+   "inspected": false,
+   "commit": "245e1cab7aec5387ad876543af8cbd48ab1d1ec9",
+   "split": "development-2"
+  },
+  {
+   "repo": "ptracton/Picoblaze",
+   "family": "ptracton",
+   "inspected": false,
+   "commit": "636e2b93b191cea19dc653e6d50cb3b49ee6e37f",
+   "split": "development-2"
+  },
+  {
+   "repo": "rprinz08/hBPF",
+   "family": "rprinz08",
+   "inspected": false,
+   "commit": "23cccc72436102483c493467d6c961979f559315",
+   "split": "heldout-3"
   }
  ],
  "manifest_sha256": "e505fca0660bd40e181c1458cdab6cec522b3ac90731463fe3cf55880cad6cbd",
- "manifest_2_sha256": "3c110601294f6c68aa88de2e91c2c39557745a02b8a13ce60617c1c1c6f72b66"
+ "manifest_2_sha256": "3c110601294f6c68aa88de2e91c2c39557745a02b8a13ce60617c1c1c6f72b66",
+ "manifest_3_sha256": "776df7cf82590f5c4d7e6e6458fed1cd491f2c503377c1aae0fab56027c9dc3f"
 }
