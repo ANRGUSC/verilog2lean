@@ -12,7 +12,7 @@ from .expr import Unsupported
 from .frontend import Options, elaborate, executable
 from .lower import Circuit, FEATURES
 
-ELABORATION = {"zero_delay", "pragmas", "implicit_nets", "undriven", "tristate",
+ELABORATION = {"zero_delay", "pragmas", "late_declarations", "implicit_nets", "undriven", "tristate",
                "edge_order", "full_sensitivity"}
 
 

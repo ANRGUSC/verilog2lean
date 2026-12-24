@@ -634,6 +634,10 @@ class Circuit:
         self.info["clock_as_data"] = both
         if both and latches and not self.levels:
             raise Unsupported("latch and clock level interact", need="levels")
+        if clocks and latches and not (self.levels or self.events):
+            # Inputs may change between two clock edges while the latch is open. A model
+            # with one sample for each edge would miss the value that it catches then.
+            raise Unsupported("latch beside clocked registers needs samples between clock edges", need="events")
 
     def emit(self):
         code = ["import Verilog2Lean.Validate", "open Verilog2Lean.Circuit", "namespace Generated",

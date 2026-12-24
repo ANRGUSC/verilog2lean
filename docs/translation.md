@@ -28,7 +28,7 @@ installed, and records each failure.
 | `--nondet` | Each value that the source leaves open becomes a fresh input. Theorems hold for every value. |
 | `--events` | One edge input for each clock and polarity. Admits several clocks and asynchronous resets. |
 | `--levels` | Clocks are ordinary level inputs. Edges come from comparing consecutive samples. Admits derived and gated clocks. Give each new input combination a few samples to settle. |
-| `--latches` | A latch is transparent within a sample and stores its value at the end of it. |
+| `--latches` | A latch is transparent within a sample and stores its value at the end of it. Beside clocked registers it needs `--events`, since inputs may change between two clock edges while the latch is open. |
 | `--tristate` | A bidirectional port `p` becomes an input for the outside drive, an output for the resolved value and an output `p$oe` for the drive enable. The outside drive is ignored on enabled bits, so contention is not modeled. |
 | `--assertions` | An RTL assertion becomes a one-bit output that is 1 when the assertion holds. An assumption is also only an output. It never restricts a theorem. |
 | `--opaque` | Outputs of a cell without a body take any value at every sample. |
@@ -38,6 +38,7 @@ installed, and records each failure.
 | `--full-sensitivity` | A level-sensitive process reacts to every signal that it reads, as in synthesis. A simulator reacts only to the listed ones. |
 | `--undriven` | A net without a driver takes any value. Needs `--nondet`. |
 | `--implicit-nets` | An undeclared identifier is a one-bit net. |
+| `--late-declarations` | With `--slang`, a name may be declared after its first use. |
 | `--ports-only` | Display statements are dropped and listed. |
 
 ## Reading an output

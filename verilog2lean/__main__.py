@@ -51,6 +51,7 @@ def main():
     p.add_argument("--zero-delay", action="store_true", help="ignore # delays and specify blocks")
     p.add_argument("--pragmas", action="store_true", help="honor translate_off regions as synthesis does")
     p.add_argument("--implicit-nets", action="store_true", help="accept undeclared one-bit nets")
+    p.add_argument("--late-declarations", action="store_true", help="with --slang, accept a use before its declaration")
     p.add_argument("--edge-order", action="store_true",
                    help="read values from before the edge, also where a blocking assignment leaves the order open")
     p.add_argument("--full-sensitivity", action="store_true", help="complete each sensitivity list, as synthesis does")
@@ -76,6 +77,7 @@ def main():
         options = Options(sv2v=args.sv2v, slang=args.slang, single_unit=args.single_unit, defer=args.defer,
                           yosys_memory_mib=args.yosys_memory_mib, incdirs=tuple(args.incdir),
                           zero_delay=args.zero_delay, pragmas=args.pragmas,
+                          late_declarations=args.late_declarations,
                           implicit_nets=args.implicit_nets, edge_order=args.edge_order,
                           full_sensitivity=args.full_sensitivity, undriven=args.undriven,
                           tristate=args.tristate, expand_memory=args.expand_memory)

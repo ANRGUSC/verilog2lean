@@ -35,6 +35,7 @@ class Options:
     zero_delay: bool = False
     pragmas: bool = False
     implicit_nets: bool = False
+    late_declarations: bool = False
     edge_order: bool = False
     full_sensitivity: bool = False
     undriven: bool = False
@@ -61,6 +62,13 @@ BENIGN = [
     # and refuses every cycle that remains.
     r"found logic loop in module",
     r"Async reset value .* is not constant",  # Becomes $aldff, whose load data is modeled.
+    r"converting real value",  # Only in modules out of use, see real_numbers.
+    r"\[-W[\w-]+\]\s*$",  # Remarks of slang on code whose meaning the standard fixes.
+    r"asynchronous load value missing for variable",  # The register keeps its value during reset.
+    r"non-edge sensitivity on a signal will be synthesized as @\*",  # See judge_processes.
+    r"select out of bounds on signal|select \[[^\]]*\] out of bounds on signal",  # Unknown bits, which need --nondet.
+    r"Ignoring assignment to constant bits",  # A write out of range has no effect.
+    r'does not allow "restrict" without "property"',
     r"Complex async reset for dff",  # Set and clear on one flop, see differential/hardware.
 ]
 ALLOWED = dict(
@@ -82,7 +90,7 @@ def triage(stderr, options):
     misread(stderr)
     allowed = BENIGN + [p for key, ps in ALLOWED.items() if getattr(options, key) for p in ps]
     for line in stderr.splitlines():
-        if not re.match(r"\s*(?:Warning|warning)\b|.*\b(?:warning|error):", line):
+        if not re.match(r"\s*warning\b|.*\b(?:warning|error):", line, re.I):
             continue
         if re.search(r"^\s*Warning: found \d+ problems|^\s*\d+ warning", line, re.I):
             continue
@@ -92,6 +100,39 @@ def triage(stderr, options):
             if any(re.search(p, line) for p in ps):
                 raise Unsupported("unsafe Yosys diagnostic: " + stderr[-1800:], need=key)
         raise Unsupported("unsafe Yosys diagnostic: " + line + "\n" + stderr[-1800:])
+
+
+REAL = re.compile(r"\breal(?:time)?\b|\$(?:rtoi|itor|ln|log10|exp|sqrt|pow|floor|ceil|bitstoreal)\b"
+                  r"|(?<![\w.'])\d[\d_]*(?:\.\d[\d_]*(?:e[+-]?\d+)?|e[+-]?\d+)\b", re.I)
+
+
+def real_numbers(texts, top):
+    """The first use of real arithmetic in the modules below the top or outside all modules,
+    apart from delays. Yosys reads an unsigned constant with a leading one, such as 8'hff,
+    as negative next to a real number."""
+    noise = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|`timescale[^\n]*|\bspecify\b.*?\bendspecify\b', re.S)
+    delay = re.compile(r"#\s*[\d_.]+(?:e[+-]?\d+)?\s*(?:[munpf]?s)?\b|'s?[hbod]\s*[\w?]+", re.I)
+    bodies, outside = {}, []
+    for path, source in texts.items():
+        plain = delay.sub(" 0", noise.sub(" ", source.decode(errors="replace")))
+        whole = r"\bmodule\s+(?:automatic\s+|static\s+)?([A-Za-z_][\w$]*)(.*?)\bendmodule\b"
+        for m in re.finditer(whole, plain, re.S):
+            bodies.setdefault(m[1], []).append((path, m[2]))
+        outside.append((path, re.sub(whole, " ", plain, flags=re.S)))
+    seen, todo = set(), [top]
+    while todo:
+        name = todo.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        for path, body in bodies.get(name, ()):
+            outside.append((path, body))
+            todo += set(re.findall(r"[A-Za-z_][\w$]*", body)) & bodies.keys()
+    for path, body in outside:
+        m = REAL.search(body)
+        if m:
+            return f"{path}: {m[0]}"
+    return None
 
 
 def judge_processes(source, path, top, options):
@@ -182,6 +223,9 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
         readings += judge_processes(source, path, top, options)
         if notes:
             source_notes.append({"path": path, "occurrences": notes})
+    number = None if options.slang else real_numbers(texts, top)
+    if number:
+        raise Unsupported(f"Yosys may misread arithmetic with real numbers ({number}); use the slang front end")
     sources = [{"path": path, "sha256": digest(Path(path).read_bytes())} for path in args]
     flags = " ".join(["-D"+ident(name) for name in defines] + ["-I"+d for d in incdirs])
     converted = converter = None
@@ -193,6 +237,7 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
         generics = "".join(f" -G {ident(k)}={int(v)}" for k, v in sorted(params.items()))
         # Macros and compilation-unit items stay in their file unless asked otherwise.
         unit = (" --single-unit" if options.single_unit else "") + (" --ignore-timing" if options.zero_delay else "")
+        unit += " --allow-use-before-declare" if options.late_declarations else ""
         read = (f"read_slang --no-proc -j 1 --unroll-limit 65536{unit} --top {top} -D SYNTHESIS=1 -D YOSYS=1 {flags}{generics} {' '.join(args)}")
         config = check
     else:
@@ -243,6 +288,8 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
                     need = "implicit_nets"
                 elif re.search(r"unsynthesizable timing control", p.stderr) and not options.zero_delay:
                     need = "zero_delay"
+                elif options.slang and re.search(r"used before its declaration", p.stderr) and not options.late_declarations:
+                    need = "late_declarations"
                 raise Unsupported("Yosys failed: "+p.stderr[-1800:], need=need)
             return p.stderr
         if staged:

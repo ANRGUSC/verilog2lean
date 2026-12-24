@@ -48,6 +48,27 @@ class Soundness(unittest.TestCase):
         with self.assertRaisesRegex(Unsupported, "conflicting"):
             self.auto("module dut(input a, b, output y); assign y = a; assign y = b; endmodule")
 
+    def test_real_arithmetic_avoids_yosys(self):
+        """Yosys takes 8'hff for -1 next to a real number, and an MSB of a wide scale factor as a sign."""
+        source = "module dut(output [15:0] y); localparam [15:0] p = 0.5 * 8'hf0; assign y = p; endmodule"
+        with self.assertRaisesRegex(Unsupported, "real numbers"):
+            translate([self.write(source)], "dut", {}, [], False, self.out)
+        # Delays and modules out of use do not matter.
+        translate([self.write("`timescale 1.0ns/1ps\nmodule dut(input a, output y); assign y = a; endmodule\n"
+                              "module other(output [7:0] y); assign y = 2.5; endmodule")], "dut", {}, [], False, self.out)
+        if shutil.which(executable(True)):
+            c = self.auto(source)
+            self.assertEqual(self.meta()["front_end"], "slang")
+            self.assertIn(("lit", 16, 120), [e.tree for _, e in c.bindings["outputs"]])
+
+    def test_latch_beside_registers_sees_time_between_edges(self):
+        """The latch is open after the edge that clears the state, and before new inputs arrive."""
+        self.auto("module dut(input clk, d, input [3:0] a, output reg [3:0] q); reg s; always @(posedge clk) s <= d;"
+                  "always @* if (s) q = a; endmodule")
+        self.assertTrue(self.meta()["event_mode"])
+        with self.assertRaisesRegex(Unsupported, "between clock edges"):
+            translate([self.dir/"dut.sv"], "dut", {}, [], False, self.out, features=["latches"])
+
     def test_first_sample_is_not_the_constant(self):
         c = self.auto("module dut(input clk, output reg q); always @(posedge clk) q <= 1; endmodule")
         self.assertEqual(len(c.info["registers"]), 1)

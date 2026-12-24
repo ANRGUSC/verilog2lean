@@ -11,3 +11,4 @@ import Verilog2Lean.Certificate
 import Verilog2Lean.Sweep
 import Verilog2Lean.Induct
 import Verilog2Lean.Queue
+import Verilog2Lean.Witness
