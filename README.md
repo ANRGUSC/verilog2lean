@@ -52,6 +52,14 @@ python3 -m verilog2lean.interfaces tests/interfaces/lite.sv --top lite --out bui
 
 This recognizes AXI, AXI-Stream, Wishbone, APB, valid/ready and FIFO ports by their names. It writes the rules of each interface as assertions around the design, and proves each rule or shows a run that breaks it. [Read what it checks](docs/interfaces.md).
 
+## Prove a system from its blocks
+
+```sh
+bash examples/compose/check.sh
+```
+
+FIFOs, skid buffers, pipeline stages and merges with valid and ready each get a contract: every word leaves once and in order, and none waits forever if the receiver does not refuse forever. Lean proves the contract of the whole system from those of its blocks, for the flat circuit of the top module and for all time. Exchange a FIFO for another one, and the same system theorem applies. [Read how, and use it on your own blocks](docs/composition.md).
+
 ## Use your own design
 
 `--auto` starts from strict settings and adds only the options that a design needs, such as several clocks, latches, bidirectional ports or open values for unknowns. It prints the reason for each and records it beside the model. [The translation guide](docs/translation.md) explains what every option assumes.
@@ -66,6 +74,7 @@ Run `bash scripts/check.sh` for the Lean build, theorem audits, Python tests, ge
 | --- | --- |
 | [Gray encoder](examples/gray.sv) | A combinational design and its [equation contract](examples/gray.json) |
 | [Elastic buffer](examples/slot/) | Safety and progress arguments for a ready/valid interface |
+| [Composition](examples/compose/) | Contracts of eight stream blocks, five systems built from them, and blocks that break their contract |
 | [Clock domains](examples/domains.sv) | Explicit edge inputs and simultaneous register updates |
 | [Differential tests](differential/) | Reproducible Icarus and Lean output comparisons on finite traces |
 | [Hardware tests](differential/hardware/) | Latches, gated clocks, pads, division and memories against four-state Icarus runs |

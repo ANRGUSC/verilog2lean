@@ -5,6 +5,7 @@ export LEAN_NUM_THREADS=${LEAN_NUM_THREADS:-1}
 lake build
 lake env lean -DwarningAsError=true tests/Audit.lean
 lake env lean -DwarningAsError=true tests/Compiler.lean
+lake env lean -DwarningAsError=true tests/Compose.lean
 python3 -m unittest discover -s tests -v
 python3 -m unittest differential.test_runner
 python3 -m verilog2lean examples/packing.sv --top packing --nondet --check --out build/Packing.lean
@@ -16,6 +17,7 @@ python3 -m verilog2lean.registers build/Counter.lean --out build/CountBank.lean
 python3 -m verilog2lean.known build/Counter.lean --out build/CounterKnown.lean
 python3 -m verilog2lean.prove build/Counter.lean --out build/CountProof.lean
 bash examples/slot/check.sh
+bash examples/compose/check.sh
 python3 differential/run.py --report build/differential.json
 python3 differential/hardware.py
 python3 -m verilog2lean examples/arbiter.sv --top arbiter --auto --check --out build/Arbiter.lean
