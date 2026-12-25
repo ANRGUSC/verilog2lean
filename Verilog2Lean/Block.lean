@@ -369,4 +369,19 @@ theorem meets_iff (sh : shaped k.design lo top = true) (ok : k.proper lo = true)
     exact h s u
 
 end Block
+
+/-- An input wire in the samples is what comes in. -/
+theorem trace_input {n : Netlist} {lo top : Nat} (sh : shaped n lo top = true) {w i : Nat} (low : i < lo)
+    (free : (n.next.all fun r => r.id != i) = true) (s : Env) (u : Nat → Env) (t : Nat) : trace n s u t w i = u t w i :=
+  view_input (shaped_sound sh) _ _ low fun r m => by simpa using List.all_eq_true.mp free r m
+
+/-- An output wire in the samples is what the compiled circuit shows. -/
+theorem trace_output {n : Netlist} {lo top : Nat} (sh : shaped n lo top = true) {w i : Nat}
+    (out : (n.outputs.any fun o => o.width == w && o.id == i) = true) (s : Env) (u : Nat → Env) (t : Nat) :
+    trace n s u t w i = n.compiledObserve (n.compiledStateAt s u t) (u t) w i := by
+  obtain ⟨o, m, e⟩ := List.any_eq_true.mp out
+  simp only [Bool.and_eq_true, beq_iff_eq] at e
+  obtain ⟨rfl, rfl⟩ := e
+  exact view_observe (shaped_sound sh) _ _ m
+
 end Verilog2Lean.Compose

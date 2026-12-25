@@ -159,12 +159,12 @@ def rules(face, view, fns):
 # Modules that describe a block
 
 def survey(files):
-    """Names and parameters of all modules in the sources."""
+    """All modules in the sources, with their parameters and the text of the defaults."""
     found = {}
     for f in files:
         body = re.sub(r"//[^\n]*|/\*.*?\*/", " ", Path(f).read_text(errors="replace"), flags=re.S)
         for m in re.finditer(r"\bmodule\s+(\w+)\s*(?:#\s*\((.*?)\)\s*)?\(", body, re.S):
-            found[m[1]] = re.findall(r"(\w+)\s*=", m[2] or "")
+            found[m[1]] = {k: v.strip() for k, v in re.findall(r"(\w+)\s*=\s*([^,]*)", m[2] or "")}
     return found
 
 
@@ -389,10 +389,9 @@ def widths(face):
     return " ".join(str(s.width) for s in [*face.inputs, face.output])
 
 
-def block_text(face, inputs="xyz"):
+def block_text(face):
     """Definitions of the pins and of the component."""
     streams = [*face.inputs, face.output]
-    names = "xz" if len(streams) == 3 else "x"
     names = ["x", "y", "z"][:len(streams)]
     out = [f"def {n} : Ports := {s.lean()}" for n, s in zip(names, streams)]
     kind = "stageBlock" if len(streams) == 2 else "joinBlock"
