@@ -13,6 +13,7 @@ import argparse
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 import json
+import os
 from pathlib import Path
 import shutil
 import signal
@@ -156,7 +157,7 @@ def batch(job):
     return out
 
 
-def reduce(seed, slang=False, budget=400):
+def reduce(seed, slang=False, seconds=int(os.environ.get("SHRINK_SECONDS", 90))):
     """Shrink one failing program to a small one with the same outcome."""
     prog = program(seed)
     with TemporaryDirectory(dir=ROOT/"build") as directory:
@@ -177,6 +178,9 @@ def reduce(seed, slang=False, budget=400):
                 return "Python differs"
             return found
         want = outcome(prog)
+        if want == "refused" and not slang:
+            slang = True
+            want = outcome(prog)
         if last:        # Later rows play no part.
             n = last[-1]//3 + 1
             prog.case.rows, prog.case.ticks = prog.case.rows[:n], prog.case.ticks[:n]
@@ -187,8 +191,8 @@ def reduce(seed, slang=False, budget=400):
                 return outcome(p) == want
             finally:
                 signal.alarm(0)
-        small = shrink(prog, same, budget) if want not in ("agree", "refused") else prog
-        return want, small.text()
+        small = shrink(prog, same, seconds) if want not in ("agree", "refused") else prog
+        return want + (" with slang" if slang else ""), small.text()
 
 
 def main():

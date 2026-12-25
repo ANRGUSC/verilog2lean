@@ -5,6 +5,7 @@ vanish, and an expression may give way to one of its parts. Most programs have n
 value after reset. A `wild` one may divide by zero, select out of range or use x."""
 from dataclasses import dataclass, field
 from random import Random
+import time
 
 from differential.lockstep import Case
 
@@ -520,7 +521,7 @@ def program(seed, rows=24):
     return Program(case.top, [*modules, text], case, wild)
 
 
-def shrink(prog, fails, budget=250):
+def shrink(prog, fails, seconds=90):
     """Remove and simplify parts while the failure stays."""
     def nodes(parent):
         for k, x in enumerate(parent.parts):
@@ -529,8 +530,8 @@ def shrink(prog, fails, budget=250):
                 yield from nodes(x)
     root = Node("root", *prog.modules)
     trial = Program(prog.top, [root], prog.case, prog.wild)
-    changed = True
-    while changed and budget > 0:
+    changed, end = True, time.monotonic()+seconds
+    while changed and time.monotonic() < end:
         changed = False
         for parent, k in sorted(nodes(root), key=lambda x: -len(str(x[0].parts[x[1]]))):
             if k >= len(parent.parts) or not isinstance(parent.parts[k], Node):
@@ -547,10 +548,9 @@ def shrink(prog, fails, budget=250):
             else:
                 options = []
             for new in options:
-                if budget <= 0 or str(new) == str(old):
+                if time.monotonic() > end or str(new) == str(old):
                     continue
                 parent.parts[k] = new
-                budget -= 1
                 try:
                     ok = fails(trial)
                 except Exception:   # The smaller text is not a program.
