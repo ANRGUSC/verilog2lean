@@ -1,0 +1,180 @@
+name: Clean install
+# Follows docs/install.md word by word on new machines, outside a checkout, and then runs the tutorials.
+# The only change to the commands is the address of the package: the one built here in place of the published one.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: install-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  PAGE: https://github.com/ANRGUSC/verilog2lean/releases/download/v0.1.0/verilog2lean-0.1.0-py3-none-any.whl
+  COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash scripts/package.sh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: dist/*
+          if-no-files-found: error
+
+  linux:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - section: Ubuntu 24.04
+            file: verilog2lean-0.1.0-py3-none-any.whl
+          - section: Debian 13
+            container: debian:trixie
+            file: verilog2lean-0.1.0.tar.gz
+    name: ${{ matrix.section }}
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.container }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # A Debian image has no sudo, and no Python for the script that reads the guide.
+      - if: matrix.container
+        run: apt-get update && apt-get install -y --no-install-recommends sudo git ca-certificates python3
+      # Only the documents and scripts. The Python code and the Lean library must come from the package.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /docs/
+            /scripts/docs.py
+          sparse-checkout-cone-mode: false
+          path: pages
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: dist
+      - name: Follow the installation guide
+        run: |
+          python3 pages/scripts/docs.py pages/docs/install.md --in "$HOME/elsewhere" \
+            --section "${{ matrix.section }}" --section "2. Install verilog2lean" \
+            --replace "$PAGE=>file://$PWD/dist/${{ matrix.file }}"
+      - name: Nothing comes from a checkout
+        run: |
+          test ! -e pages/verilog2lean
+          cd "$HOME/elsewhere"
+          . ~/verilog2lean/bin/activate
+          verilog2lean doctor | tee doctor.txt
+          grep "Lean library: the user's cache" doctor.txt
+          python3 -c "import verilog2lean; assert 'site-packages' in verilog2lean.__file__, verilog2lean.__file__"
+      - name: Tutorials
+        run: |
+          . ~/verilog2lean/bin/activate
+          python3 pages/scripts/docs.py pages/docs/tutorials/[1-5]-*.md
+      - name: The old Yosys of Ubuntu 24.04 does no harm
+        if: matrix.section == 'Ubuntu 24.04'
+        run: |
+          sudo apt-get install -y yosys
+          yosys -V | grep "0.33"
+          . ~/verilog2lean/bin/activate
+          verilog2lean doctor | grep "as yowasp-yosys"
+          python3 pages/scripts/docs.py pages/docs/tutorials/1-counter.md
+
+  library:
+    name: Lake project and checkout
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /docs/
+            /scripts/docs.py
+          sparse-checkout-cone-mode: false
+          path: pages
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: dist
+      - name: Programs and package, without the setup
+        run: |
+          python3 pages/scripts/docs.py pages/docs/install.md --in "$HOME/elsewhere" --section "Ubuntu 24.04"
+          python3 -m venv ~/verilog2lean
+          ~/verilog2lean/bin/pip install "verilog2lean[slang] @ file://$PWD/dist/verilog2lean-0.1.0-py3-none-any.whl"
+      - name: A Lake project that requires the library
+        run: |
+          . ~/verilog2lean/bin/activate
+          python3 pages/scripts/docs.py pages/docs/install.md --in "$HOME/mychip" --section "In a Lake project of your own" \
+            --replace "rev = \"v0.1.0\"=>rev = \"$COMMIT\""
+          cd ~/mychip
+          verilog2lean doctor | grep "Lean library: the Lake project"
+          test ! -e ~/.cache/verilog2lean
+      - name: From a checkout
+        run: |
+          python3 pages/scripts/docs.py pages/docs/install.md --in "$HOME/source" --section "From a checkout" \
+            --replace "cd verilog2lean=>cd verilog2lean && git fetch -q origin $COMMIT && git checkout -q $COMMIT"
+          cd ~/source/verilog2lean
+          . .venv/bin/activate
+          verilog2lean doctor | grep "Lean library: this repository"
+          # The Python tests with YoWASP Yosys 0.72 as the only Yosys.
+          python3 -m unittest discover -s tests
+
+  python:
+    name: Python ${{ matrix.python }}
+    needs: package
+    strategy:
+      matrix:
+        python: ['3.11', '3.14']
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: dist
+      - name: Every command starts, and the translator works
+        run: |
+          pip install "verilog2lean[slang] @ file://$PWD/dist/verilog2lean-0.1.0-py3-none-any.whl"
+          for c in translate invariants interfaces prove known registers crosscheck setup doctor; do verilog2lean $c --help > /dev/null; done
+          printf 'module inv(input logic clk, a, output logic y); always_ff @(posedge clk) y <= ~a; endmodule\n' > inv.sv
+          verilog2lean inv.sv --top inv --auto --out Inv.lean
+          verilog2lean crosscheck Inv.lean
+
+  macos:
+    needs: package
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /docs/
+            /scripts/docs.py
+          sparse-checkout-cone-mode: false
+          path: pages
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: dist
+      - name: Follow the installation guide
+        run: |
+          python3 pages/scripts/docs.py pages/docs/install.md --in "$HOME/elsewhere" \
+            --section "macOS" --section "2. Install verilog2lean" \
+            --replace "$PAGE=>file://$PWD/dist/verilog2lean-0.1.0-py3-none-any.whl"
+      - name: Tutorials
+        run: |
+          . ~/verilog2lean/bin/activate
+          python3 pages/scripts/docs.py pages/docs/tutorials/[13]-*.md

@@ -1,0 +1,24 @@
+name: Release check
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Every file names the same version
+        run: python3 scripts/release_check.py
+      # A release leaves nothing to fill in. Other branches only list it.
+      - name: Nothing is left to fill in
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/release/')
+        env:
+          TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+        run: python3 scripts/release_check.py --final ${TAG:+--tag "$TAG"}
+      - name: Build the package
+        run: bash scripts/package.sh dist

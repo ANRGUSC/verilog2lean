@@ -127,17 +127,19 @@ open Verilog2Lean.Circuit
 
 /-- After a reset, the upper four bits of the counter stay 0. -/
 theorem upper_bits (s : Env) (u : Nat → Env) (h : u 0 1 2 = 1) (t : Nat) :
-    Generated.design.compiledStateAt s u (t+1) 8 4 < 16 :=
-  BitVec.lt_of_le_of_lt (Generated.property_1_always s u h t) (by decide)
+    Generated.design.compiledStateAt s u (t+1) 8 4 < 16 := by
+  have bound := Generated.property_1_always s u h t
+  bv_omega
 ```
 
 ```sh
 lake build
 ```
 
+<!-- numbers may differ -->
 ```text
 ...
-Build completed successfully (24 jobs).
+Build completed successfully (8 jobs).
 ```
 
 Every generated file uses the namespace `Generated`. So one Lean file can import only one of them.

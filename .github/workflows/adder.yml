@@ -16,6 +16,10 @@ jobs:
           persist-credentials: false
       - run: |
           sudo apt-get update
-          sudo apt-get install -y elan yosys
+          sudo apt-get install -y elan
+          # The Yosys of this Ubuntu is 0.33 and is refused.
+          python3 -m venv ~/formal
+          ~/formal/bin/pip install yowasp-yosys==0.72.0.0.post1310
+          export PATH="$HOME/formal/bin:$PATH"
           elan toolchain install "$(cat lean-toolchain)"
           bash examples/adder2/check.sh
