@@ -1,0 +1,2 @@
+include Verilog2Lean.lean lakefile.toml lake-manifest.json lean-toolchain THIRD_PARTY.md CHANGELOG.md CITATION.cff
+recursive-include Verilog2Lean *.lean

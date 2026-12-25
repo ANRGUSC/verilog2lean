@@ -13,6 +13,7 @@ from .expr import Unsupported
 from .processes import scan
 from .sva import convert
 from .sources import active, audit_source, dependencies, simple
+from .tools import paths, yosys
 
 
 def digest(data):
@@ -149,8 +150,8 @@ def drops_ones():
     with TemporaryDirectory(dir=".") as td:
         path = Path(td)/"probe.sv"
         path.write_text("module probe(output [7:0] y); localparam logic [7:0] x = '1; assign y = x; endmodule\n")
-        out = path.with_suffix(".json")
-        subprocess.run([executable(False), "-q", "-p", f"read_verilog -sv {path}; proc; write_json {out}"], check=True, capture_output=True, timeout=120)
+        out, tool = path.with_suffix(".json"), executable(False)
+        subprocess.run([tool, "-q", "-p", paths(tool, f"read_verilog -sv {path}; proc; write_json {out}")], check=True, capture_output=True, timeout=120)
         return json.loads(out.read_text())["modules"]["probe"]["ports"]["y"]["bits"] != ["1"]*8
 
 
@@ -214,7 +215,7 @@ def executable(slang):
     if slang:
         # YoWASP distributes a Yosys build that contains the slang front end.
         return os.environ.get("YOSYS_SLANG", "yowasp-yosys")
-    return os.environ.get("YOSYS", "yosys")
+    return yosys()
 
 
 HINTS = re.compile(rb"^[ \t]*attribute \\(?:full|parallel)_case\b[^\n]*\n", re.M)
@@ -344,7 +345,7 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
                     image.write_bytes(Path(row["path"]).read_bytes())
         place = lambda name: name if options.sv2v else str(Path(td)/name)
         def yosys(commands):
-            command = [tool, "-q", "-p", settled(commands)]
+            command = [tool, "-q", "-p", paths(tool, settled(commands))]
             mib = options.yosys_memory_mib
             if mib is not None:
                 if mib <= 0:
@@ -352,7 +353,7 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
                 command = ["prlimit", f"--as={mib * 1024**2}", "--", *command]
             p = subprocess.run(command, cwd=td if options.sv2v else None, capture_output=True,
                                timeout=timeout, text=True, errors="replace")
-            p.stderr = settled(p.stderr, True)
+            p.stderr = settled(paths(tool, p.stderr, True), True)
             if p.returncode:
                 need = None
                 misread(p.stderr)
@@ -374,8 +375,7 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
             log = yosys(f"{script}; write_json {place(dst.name)}")
         triage(log, options)
         data = dst.read_bytes()
-        if copies:
-            data = settled(data.decode(), True).encode()
+        data = settled(paths(tool, data.decode(errors="surrogateescape"), True), True).encode(errors="surrogateescape")
         design = json.loads(data)
         if top not in design["modules"]:
             raise Unsupported("missing top after elaboration")

@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "verilog2lean"
+version = "0.1.0"
+description = "Translate synthesizable Verilog and SystemVerilog into Lean 4 models and prove properties of them"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "BSD-3-Clause"
+license-files = ["LICENSE", "THIRD_PARTY.md"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
+]
+# The tool runs external programs and needs no Python package.
+dependencies = []
+
+[project.optional-dependencies]
+# Yosys with the slang front end. It can also serve as the only Yosys.
+slang = ["yowasp-yosys==0.72.0.0.post1310"]
+tests = ["yowasp-yosys==0.72.0.0.post1310"]
+
+[project.urls]
+Homepage = "https://github.com/ANRGUSC/verilog2lean"
+Documentation = "https://github.com/ANRGUSC/verilog2lean/tree/main/docs"
+
+[project.scripts]
+verilog2lean = "verilog2lean.cli:main"
+verilog2lean-prove = "verilog2lean.prove:main"
+verilog2lean-invariants = "verilog2lean.invariants:main"
+verilog2lean-interfaces = "verilog2lean.interfaces:main"
+
+# The wheel carries the Lean sources, so that `verilog2lean setup` can compile them.
+[tool.setuptools]
+packages = ["verilog2lean", "verilog2lean.leanlib", "verilog2lean.leanlib.Verilog2Lean"]
+include-package-data = false
+
+[tool.setuptools.package-dir]
+verilog2lean = "verilog2lean"
+"verilog2lean.leanlib" = "."
+"verilog2lean.leanlib.Verilog2Lean" = "Verilog2Lean"
+
+[tool.setuptools.package-data]
+"verilog2lean.leanlib" = ["Verilog2Lean.lean", "lakefile.toml", "lake-manifest.json", "lean-toolchain"]
+"verilog2lean.leanlib.Verilog2Lean" = ["**/*.lean"]

@@ -14,6 +14,7 @@ import time
 
 from .expr import Unsupported
 from .frontend import digest
+from .library import environment
 from .replay import rebuild
 
 
@@ -171,7 +172,7 @@ def check(model, props, dest, timeout=180):
     code = base+"\nnamespace Generated\nset_option linter.unusedSimpArgs false\n"+"\n".join(obligations)+"\nend Generated\n"
     dest.write_text(code)
     start = time.monotonic()
-    env = dict(os.environ, LEAN_PATH=str(Path(".lake/build/lib/lean").absolute()))
+    env = environment()
     log = dest.with_suffix(".log")
     proc = subprocess.run(["lean","-DwarningAsError=true",str(dest)], env=env, text=True,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)

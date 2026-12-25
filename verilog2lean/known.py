@@ -1,7 +1,6 @@
 """Prove netlist validator success and four-state agreement on all known traces."""
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import resource
@@ -10,6 +9,7 @@ import time
 
 from .expr import Unsupported
 from .frontend import digest
+from .library import environment
 from .replay import rebuild
 
 
@@ -69,7 +69,7 @@ def check(model, dest, timeout=180):
         dest.write_text(code)
         result.update(proof_sha256=digest(code.encode()), model_sha256=meta["lean_sha256"],
                       netlist_sha256=meta["netlist_sha256"])
-        env = dict(os.environ, LEAN_PATH=str(Path(".lake/build/lib/lean").absolute()))
+        env = environment()
         p = subprocess.run(["lean", "-DwarningAsError=true", "-s", "64000", str(dest)], env=env,
                            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
         result["lean_exit"] = p.returncode
