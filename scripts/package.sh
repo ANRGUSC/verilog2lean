@@ -20,9 +20,9 @@ import subprocess
 import sys
 import zipfile
 inside = set(zipfile.ZipFile(sys.argv[1]).namelist())
-files = subprocess.run(["git", "ls-files", "verilog2lean/*.py", "Verilog2Lean", "Verilog2Lean.lean", "lakefile.toml", "lean-toolchain", "lake-manifest.json"],
+files = subprocess.run(["git", "ls-files", "verilog2lean/", "Verilog2Lean", "Verilog2Lean.lean", "lakefile.toml", "lean-toolchain", "lake-manifest.json"],
                        capture_output=True, text=True, check=True).stdout.split()
-missing = [f for f in files if (f if f.endswith(".py") else "verilog2lean/leanlib/" + f) not in inside]
+missing = [f for f in files if (f if f.startswith("verilog2lean/") else "verilog2lean/leanlib/" + f) not in inside]
 sys.exit(f"missing in the wheel: {missing}" if missing else 0)
 PY
 ls -l "$out"

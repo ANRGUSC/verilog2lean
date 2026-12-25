@@ -73,6 +73,7 @@ BENIGN = [
     r"select out of bounds on signal|select \[[^\]]*\] out of bounds on signal",  # Unknown bits, which need --nondet.
     r"Ignoring assignment to constant bits",  # A write out of range has no effect.
     r'does not allow "restrict" without "property"',
+    r"Latch inferred for signal",  # A warning since Yosys 0.72. Lowering refuses a latch without --latches.
     r"Complex async reset for dff",  # Set and clear on one flop, see differential/hardware.
 ]
 ALLOWED = dict(
@@ -361,6 +362,8 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
                     need = "implicit_nets"
                 elif re.search(r"unsynthesizable timing control", p.stderr) and not options.zero_delay:
                     need = "zero_delay"
+                elif re.search(ALLOWED["tristate"][0], p.stderr) and not options.tristate:
+                    need = "tristate"       # Yosys 0.72 stops at a second driver, where 0.52 only warned.
                 elif options.slang and re.search(r"used before its declaration", p.stderr) and not options.late_declarations:
                     need = "late_declarations"
                 left = "; ".join(f"{r['path']}:{r['line']}: concurrent assertion with {r['refused']}" for r in reworded if "refused" in r)

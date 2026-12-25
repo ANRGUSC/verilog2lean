@@ -46,5 +46,6 @@ verilog2lean = "verilog2lean"
 "verilog2lean.leanlib.Verilog2Lean" = "Verilog2Lean"
 
 [tool.setuptools.package-data]
+verilog2lean = ["*.v", "*.sv"]
 "verilog2lean.leanlib" = ["Verilog2Lean.lean", "lakefile.toml", "lake-manifest.json", "lean-toolchain"]
 "verilog2lean.leanlib.Verilog2Lean" = ["**/*.lean"]

@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from verilog2lean import cli, library, tools
+from verilog2lean.automatic import automatic
 from verilog2lean.expr import Unsupported
 from verilog2lean.frontend import elaborate
 
@@ -145,6 +146,16 @@ class ChooseYosys(unittest.TestCase):
                 module, _ = elaborate([name], "arbiter", {}, [])
                 found.append({m for cell in module["cells"].values() for m in re.findall(r"[^|]*arbiter\.sv", cell["attributes"].get("src", ""))})
                 self.assertEqual(found[-1], {name})
+
+    @unittest.skipUnless(YOWASP, "needs YoWASP Yosys")
+    def test_newer_yosys_reads_latches_and_shared_nets(self):
+        """Yosys 0.72 warns about each latch and stops at a second tri-state driver."""
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, YOSYS=YOWASP, YOSYS_SLANG="none", SV2V="none"):
+            path = Path(tmp)/"both.sv"
+            path.write_text("module both(input en, d, a, b, output reg q, inout w);\nalways @* if (en) q = d;\n"
+                            "assign w = a ? d : 1'bz; assign w = b ? d : 1'bz;\nendmodule\n")
+            _, meta = automatic([str(path)], "both", {}, [])
+        self.assertLessEqual({"latches", "tristate"}, {r["option"] for r in meta["relaxations"]})
 
 
 if __name__ == "__main__":
