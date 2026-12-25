@@ -1,0 +1,286 @@
+=== types/enum_values
+about: Enumerations whose members continue from the last explicit value, with a signed and a sized base.
+clauses: 6.19 enumerations; 6.19.3 enumerated types in type-checking and expressions
+constructs: enum, implicit increment, base type, default int base
+note: Verilator 5.020 rejects the signed int enumeration at the step from -1 to 0 as a wrap-around; that step is legal under 6.19 and Icarus agrees with the reference.
+--- sv
+module enum_values (
+  input  logic [2:0] sel,
+  input  logic [2:0] raw,
+  output logic [7:0] v, w,
+  output logic is_c
+);
+  typedef enum logic [2:0] {A, B = 3'd3, C, D = 3'd6, E} e_t;
+  typedef enum {NEG = -2, MINUS, ZERO, POS = 9, TEN} i_t;
+  e_t e;
+  always_comb
+    case (sel)
+      3'd0: e = A;
+      3'd1: e = B;
+      3'd2: e = C;
+      3'd3: e = D;
+      default: e = E;
+    endcase
+  assign v = e;
+  assign is_c = raw == C;
+  always_comb
+    case (sel)
+      3'd0: w = NEG;
+      3'd1: w = MINUS;
+      3'd2: w = ZERO;
+      3'd3: w = POS;
+      default: w = TEN + e;
+    endcase
+endmodule
+--- py
+DIRECTED = [dict(sel=x, raw=x) for x in range(8)]
+SAMPLES = 60
+
+
+class Reference(Base):
+    def out(self, i):
+        k = min(i.sel, 4)
+        return dict(v=(0, 3, 4, 6, 7)[k], w=(-2, -1, 0, 9, 17)[k], is_c=i.raw == 4)
+=== types/struct_layout
+about: The first member of a packed struct is the most significant, also when structs nest.
+clauses: 7.2.1 packed structures; 10.9.2 structure assignment patterns; 11.5.1 vector bit-select and part-select addressing
+constructs: packed struct, nested struct, '{name: value}, member select, bit select of a struct
+--- sv
+module struct_layout (
+  input  logic [15:0] raw,
+  input  logic [3:0] n,
+  output logic [15:0] built, patched, zeroed,
+  output logic [2:0] op,
+  output logic [4:0] rd,
+  output logic bit9
+);
+  typedef struct packed { logic v; logic [4:0] idx; } reg_t;
+  typedef struct packed {
+    logic [2:0] op;
+    reg_t rd;
+    logic [2:0] pad;
+    logic [3:0] imm;
+  } ins_t;
+  ins_t i, p, b;
+  assign i = raw;
+  assign op = i.op;
+  assign rd = i.rd.idx;
+  assign bit9 = i[9];
+  assign b = '{op: 3'd5, rd: '{v: 1'b1, idx: {1'b0, n}}, pad: '0, imm: n};
+  assign built = b;
+  always_comb begin
+    p = i;
+    p.imm = p.imm + n;
+    p.rd.v = ~p.rd.v;
+    p.pad[1] = 1'b1;
+  end
+  assign patched = p;
+  always_comb begin
+    zeroed = raw;
+    zeroed[$bits(reg_t) + 6 : 7] = '0;
+  end
+endmodule
+--- py
+DIRECTED = [dict(raw=0xFFFF, n=1), dict(raw=0, n=15), dict(raw=0x1080, n=9)]
+
+
+class Reference(Base):
+    def out(self, i):
+        # op 15:13, rd.v 12, rd.idx 11:7, pad 6:4, imm 3:0
+        r = i.raw
+        imm = (r + i.n) % 16
+        return dict(op=r >> 13, rd=r >> 7 & 31, bit9=r >> 9 & 1, built=5 << 13 | 1 << 12 | i.n << 7 | i.n,
+                    patched=(r & 0xFFF0 ^ 0x1000) | 0x20 | imm, zeroed=r & 0xE07F)
+=== types/struct_ports
+about: Packed structs as top-level ports, held in a register and compared as a whole.
+clauses: 7.2.1 packed structures; 23.2.2 port declarations; 6.18 user-defined types
+constructs: struct port, package type, struct register, whole-struct comparison
+clocks: clk=posedge
+in: clk=1 rst=1 load=1 i=11
+out: o=11 same=1 key=4
+--- sv
+package sp_pkg;
+  typedef struct packed {
+    logic [3:0] key;
+    logic signed [5:0] val;
+    logic last;
+  } beat_t;
+endpackage
+module struct_ports (
+  input  logic clk, rst, load,
+  input  sp_pkg::beat_t i,
+  output sp_pkg::beat_t o,
+  output logic same,
+  output logic [3:0] key
+);
+  always_ff @(posedge clk)
+    if (rst) o <= '0;
+    else if (load) o <= i;
+    else begin
+      o.val  <= o.val >>> 1;
+      o.last <= o.last | (o.val < 0);
+    end
+  assign same = o == i;
+  assign key = o.key;
+endmodule
+--- py
+RESET = dict(rst=1)
+DIRECTED = [dict(load=1, i=0b1010_100000_0), dict(load=0), dict(load=0, i=0b1010_110000_1), dict(load=0), dict(load=1, i=0x7FF), dict(load=0, i=0x7FF)]
+
+
+class Reference(Base):
+    def start(self):
+        self.o = None
+
+    def out(self, i):
+        if self.o is None:
+            return dict(o=None, same=None, key=None)
+        k, v, l = self.o
+        word = k << 7 | v % 64 << 1 | l
+        return dict(o=word, same=word == i.i, key=k)
+
+    def tick(self, i, edges):
+        if i.rst:
+            self.o = (0, 0, 0)
+        elif i.load:
+            self.o = (i.i >> 7, sx(i.i >> 1, 6), i.i & 1)
+        else:
+            k, v, l = self.o
+            self.o = (k, v // 2, 1 if v < 0 else l)
+=== types/packed_union
+about: A packed union gives several views of the same bits.
+clauses: 7.3.1 packed unions; 7.2.1 packed structures
+constructs: packed union, struct view, array view
+--- sv
+module packed_union (
+  input  logic [15:0] raw,
+  input  logic [7:0] b,
+  input  logic s,
+  output logic [15:0] y,
+  output logic [7:0] exp,
+  output logic sgn
+);
+  typedef union packed {
+    logic [15:0] w;
+    logic [1:0][7:0] by;
+    struct packed { logic sign; logic [7:0] exp; logic [6:0] man; } f;
+  } u_t;
+  u_t u, v;
+  assign u.w = raw;
+  assign exp = u.f.exp;
+  assign sgn = v.f.sign;
+  always_comb begin
+    v = u;
+    v.by[s] = b;
+    v.f.man[0] = 1'b1;
+  end
+  assign y = v.w;
+endmodule
+--- py
+DIRECTED = [dict(raw=0x7F80, b=0, s=1), dict(raw=0, b=0x80, s=1), dict(raw=0xFFFF, b=0, s=0)]
+
+
+class Reference(Base):
+    def out(self, i):
+        y = i.b << 8 | i.raw & 255 if i.s else i.raw & 0xFF00 | i.b
+        y |= 1
+        return dict(y=y, exp=i.raw >> 7 & 255, sgn=y >> 15)
+=== types/signed_struct
+about: Signed members keep their sign in expressions while the packed struct as a whole follows its own declaration.
+clauses: 7.2.1 packed structures; 11.8.1 rules for expression types
+constructs: struct packed signed, signed member, unsigned member
+--- sv
+module signed_struct (
+  input  logic [7:0] raw,
+  output logic [15:0] whole_s, whole_u, mem_s, mem_u, mixed,
+  output logic neg_s, neg_u
+);
+  typedef struct packed signed { logic signed [3:0] a; logic [3:0] b; } s_t;
+  typedef struct packed { logic signed [3:0] a; logic [3:0] b; } u_t;
+  s_t s;
+  u_t u;
+  assign s = raw;
+  assign u = raw;
+  assign whole_s = s;
+  assign whole_u = u;
+  assign mem_s   = u.a;
+  assign mem_u   = u.b;
+  assign mixed   = u.a + u.b;
+  assign neg_s   = s < 0;
+  assign neg_u   = u < 0;
+endmodule
+--- py
+DIRECTED = [dict(raw=0x80), dict(raw=0xFF), dict(raw=0x7F), dict(raw=0x08)]
+
+
+class Reference(Base):
+    def out(self, i):
+        return dict(whole_s=sx(i.raw, 8), whole_u=i.raw, mem_s=sx(i.raw >> 4, 4), mem_u=i.raw % 16,
+                    mixed=(i.raw >> 4) + i.raw % 16, neg_s=i.raw >> 7, neg_u=0)
+=== types/struct_array_mem
+about: A small table of packed structs with writes to a single member.
+clauses: 7.2.1 packed structures; 7.4.2 unpacked arrays; 7.4.6 indexing and slicing of arrays
+constructs: array of structs, member write, priority search
+clocks: clk=posedge
+--- sv
+module struct_array_mem (
+  input  logic clk, rst, alloc, hitinc,
+  input  logic [1:0] idx,
+  input  logic [3:0] tag,
+  output logic found,
+  output logic [1:0] where,
+  output logic [2:0] cnt
+);
+  typedef struct packed { logic valid; logic [3:0] tag; logic [2:0] cnt; } ent_t;
+  ent_t t [4];
+  always_ff @(posedge clk) begin
+    if (alloc) t[idx] <= '{valid: 1'b1, tag: tag, cnt: 3'd0};
+    else if (hitinc && found) t[where].cnt <= t[where].cnt + 3'd1;
+    if (rst) for (int i = 0; i < 4; i++) t[i] <= '0;
+  end
+  always_comb begin
+    found = 1'b0;
+    where = 2'd0;
+    for (int i = 3; i >= 0; i--)
+      if (t[i].valid && t[i].tag == tag) begin
+        found = 1'b1;
+        where = 2'(i);
+      end
+  end
+  assign cnt = t[where].cnt;
+endmodule
+--- py
+RESET = dict(rst=1)
+DIRECTED = [dict(alloc=1, idx=3, tag=0), dict(alloc=1, idx=1, tag=5), dict(alloc=0, hitinc=1, tag=5), dict(alloc=0, hitinc=1, tag=0),
+            dict(alloc=1, idx=0, tag=5), dict(alloc=0, hitinc=1, tag=5), dict(alloc=0, hitinc=0, tag=5), dict(alloc=0, tag=7, hitinc=1)]
+
+
+def STIMULUS(rng):
+    rows = mix(rng, PORTS["inputs"], DIRECTED, 160, RESET, dict(alloc=0.3))
+    for r in rows[12:]:
+        r["tag"] %= 4
+    return rows
+
+
+class Reference(Base):
+    def start(self):
+        self.t = None
+
+    def hit(self, tag):
+        return next((k for k in range(4) if self.t[k] and self.t[k][0] == tag), None)
+
+    def out(self, i):
+        if self.t is None:
+            return dict(found=None, where=None, cnt=None)
+        h = self.hit(i.tag)
+        e = self.t[h or 0]
+        return dict(found=h is not None, where=h or 0, cnt=e[1] if e else 0)
+
+    def tick(self, i, edges):
+        if i.rst:
+            self.t = [None] * 4
+        elif i.alloc:
+            self.t[i.idx] = (i.tag, 0)
+        elif i.hitinc and self.hit(i.tag) is not None:
+            h = self.hit(i.tag)
+            self.t[h] = (i.tag, (self.t[h][1] + 1) % 8)

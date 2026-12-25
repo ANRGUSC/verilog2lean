@@ -1,0 +1,348 @@
+=== memory/ram_read_first
+about: Synchronous RAM that returns the old word when it reads the address being written.
+clauses: 7.4.3 operations on arrays; 10.4.2 nonblocking procedural assignments
+constructs: memory, synchronous read, read first, initial contents by loop
+clocks: clk=posedge
+--- sv
+module ram_read_first (
+  input  logic clk, we, re,
+  input  logic [2:0] wa, ra,
+  input  logic [7:0] d,
+  output logic [7:0] q
+);
+  logic [7:0] mem [0:7];
+  integer i;
+  initial begin
+    for (i = 0; i < 8; i = i + 1) mem[i] = i * 17;
+    q = 8'd0;
+  end
+  always @(posedge clk) begin
+    if (we) mem[wa] <= d;
+    if (re) q <= mem[ra];
+  end
+endmodule
+--- py
+DIRECTED = [dict(we=0, re=1, ra=x) for x in range(8)] + [dict(we=1, re=1, wa=3, ra=3, d=0xAA), dict(we=0, re=1, ra=3), dict(we=0, re=0, ra=5)]
+
+
+class Reference(Base):
+    def start(self):
+        self.m, self.q = [k * 17 for k in range(8)], 0
+
+    def out(self, i):
+        return dict(q=self.q)
+
+    def tick(self, i, edges):
+        if i.re:
+            self.q = self.m[i.ra]
+        if i.we:
+            self.m[i.wa] = i.d
+=== memory/ram_write_first
+about: Synchronous RAM with new-data read behaviour, once by a blocking write and once by a registered address.
+clauses: 7.4.3 operations on arrays; 10.4.1 blocking procedural assignments
+constructs: memory, write first, blocking memory write, registered address
+clocks: clk=posedge
+--- sv
+module ram_write_first (
+  input  logic clk, rst, we,
+  input  logic [1:0] a,
+  input  logic [5:0] d,
+  output logic [5:0] q_blk, q_adr
+);
+  reg [5:0] m1 [3:0];
+  reg [5:0] m2 [3:0];
+  reg [1:0] ar;
+  integer i;
+  always @(posedge clk)
+    if (rst) begin
+      for (i = 0; i < 4; i = i + 1) m1[i] = i;
+      q_blk <= 0;
+    end else begin
+      if (we) m1[a] = d;
+      q_blk <= m1[a];
+    end
+  always @(posedge clk)
+    if (rst) begin
+      for (i = 0; i < 4; i = i + 1) m2[i] <= i;
+      ar <= 0;
+    end else begin
+      if (we) m2[a] <= d;
+      ar <= a;
+    end
+  assign q_adr = m2[ar];
+endmodule
+--- py
+RESET = dict(rst=1)
+DIRECTED = [dict(we=0, a=x) for x in range(4)] + [dict(we=1, a=2, d=60), dict(we=1, a=2, d=61), dict(we=0, a=1)]
+
+
+class Reference(Base):
+    # both forms deliver the word as it stands after the write; after reset m[0] = 0
+    def start(self):
+        self.m = self.q = None
+
+    def out(self, i):
+        return dict(q_blk=self.q, q_adr=self.q)
+
+    def tick(self, i, edges):
+        if i.rst:
+            self.m, self.q = [0, 1, 2, 3], 0
+        else:
+            if i.we:
+                self.m[i.a] = i.d
+            self.q = self.m[i.a]
+=== memory/ram_byte_enable
+about: RAM with four byte enables, written through a loop, and asynchronous read.
+clauses: 7.4.6 indexing and slicing of arrays; 11.5.2 array and memory addressing
+constructs: byte enable, part select of a memory word, asynchronous read
+clocks: clk=posedge
+--- sv
+module ram_byte_enable (
+  input  logic clk, rst,
+  input  logic [3:0] be,
+  input  logic [1:0] a,
+  input  logic [31:0] d,
+  output logic [31:0] q,
+  output logic [7:0] b2
+);
+  logic [31:0] mem [4];
+  always_ff @(posedge clk)
+    if (rst) begin
+      for (int i = 0; i < 4; i++) mem[i] <= {4{8'(i)}};
+    end else begin
+      for (int i = 0; i < 4; i++)
+        if (be[i]) mem[a][8*i +: 8] <= d[8*i +: 8];
+    end
+  assign q = mem[a];
+  assign b2 = mem[a ^ 2'd1][23:16];
+endmodule
+--- py
+RESET = dict(rst=1)
+DIRECTED = [dict(be=1 << x, a=2, d=0xDEADBEEF) for x in range(4)] + [dict(be=9, a=1, d=0x01020304), dict(be=0, a=1)]
+
+
+class Reference(Base):
+    def start(self):
+        self.m = None
+
+    def out(self, i):
+        if self.m is None:
+            return dict(q=None, b2=None)
+        return dict(q=int.from_bytes(bytes(self.m[i.a]), "little"), b2=self.m[i.a ^ 1][2])
+
+    def tick(self, i, edges):
+        if i.rst:
+            self.m = [[k] * 4 for k in range(4)]
+        else:
+            new = i.d.to_bytes(4, "little")
+            for k in range(4):
+                if i.be >> k & 1:
+                    self.m[i.a][k] = new[k]
+=== memory/dual_port
+about: Two write ports and two read ports; port B has priority when both write the same word.
+clauses: 7.4.3 operations on arrays; 10.4.2 nonblocking procedural assignments
+constructs: two write ports in one block, collision, read during write
+clocks: clk=posedge
+--- sv
+module dual_port (
+  input  logic clk, rst, wea, web,
+  input  logic [1:0] aa, ab,
+  input  logic [3:0] da, db,
+  output logic [3:0] qa, qb
+);
+  logic [3:0] mem [0:3];
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      foreach (mem[i]) mem[i] <= 4'd15 - 4'(i);
+      qa <= '0; qb <= '0;
+    end else begin
+      if (wea) mem[aa] <= da;
+      if (web) mem[ab] <= db;
+      qa <= mem[aa];
+      qb <= web ? db : mem[ab];
+    end
+  end
+endmodule
+--- py
+RESET = dict(rst=1)
+DIRECTED = [dict(wea=1, web=1, aa=1, ab=1, da=3, db=12), dict(wea=0, web=0, aa=1, ab=1), dict(wea=1, web=0, aa=2, ab=2, da=9), dict(wea=0, web=0, aa=2, ab=3)]
+
+
+class Reference(Base):
+    def start(self):
+        self.m, self.a, self.b = None, None, None
+
+    def out(self, i):
+        return dict(qa=self.a, qb=self.b)
+
+    def tick(self, i, edges):
+        if i.rst:
+            self.m, self.a, self.b = [15, 14, 13, 12], 0, 0
+            return
+        old = list(self.m)
+        self.a = old[i.aa]
+        self.b = i.db if i.web else old[i.ab]
+        if i.wea:
+            self.m[i.aa] = i.da
+        if i.web:
+            self.m[i.ab] = i.db
+=== memory/register_file
+about: Register file with a hard-wired zero register, two read ports and forwarding of the word being written.
+clauses: 7.4.3 operations on arrays; 9.2.2.2 combinational logic always_comb procedure
+constructs: register file, bypass, zero register, unpacked array written in one place
+clocks: clk=posedge
+async: rst_n=0
+--- sv
+module register_file (
+  input  logic clk, rst_n, we,
+  input  logic [2:0] rd, rs1, rs2,
+  input  logic [7:0] wd,
+  output logic [7:0] r1, r2,
+  output logic fwd
+);
+  logic [7:0] x [1:7];
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) for (int i = 1; i <= 7; i++) x[i] <= '0;
+    else if (we && rd != 0) x[rd] <= wd;
+  always_comb begin
+    r1 = '0;
+    if (rs1 != 0) r1 = x[rs1];
+    r2 = (rs2 == 0) ? '0 : (we && rs2 == rd) ? wd : x[rs2];
+    fwd = we && rd == rs2 && |rs2;
+  end
+endmodule
+--- py
+RESET = dict(rst_n=0)
+DIRECTED = [dict(we=1, rd=0, rs1=0, rs2=0, wd=0xFF), dict(we=1, rd=7, rs1=7, rs2=7, wd=0x81), dict(we=0, rd=7, rs1=7, rs2=7), dict(we=0, rs1=0, rs2=0)]
+
+
+class Reference(Base):
+    def start(self):
+        self.x = {}
+
+    def settle(self, i):
+        if not i.rst_n:
+            self.x = {k: 0 for k in range(8)}
+
+    def out(self, i):
+        f = i.we == 1 and i.rs2 == i.rd and i.rs2 != 0
+        return dict(r1=self.x[i.rs1], r2=i.wd if f else self.x[i.rs2], fwd=f)
+
+    def tick(self, i, edges):
+        if i.rst_n and i.we and i.rd:
+            self.x[i.rd] = i.wd
+=== memory/odd_depth
+about: A six-word memory with a three-bit address: writes past the end vanish and reads there are masked.
+clauses: 7.4.6 indexing and slicing of arrays; 11.5.2 array and memory addressing
+constructs: depth not a power of two, out-of-range write, guarded read
+clocks: clk=posedge
+--- sv
+module odd_depth (
+  input  logic clk, rst, we,
+  input  logic [2:0] a,
+  input  logic [3:0] d,
+  output logic [3:0] q,
+  output logic [3:0] x0, x5
+);
+  logic [3:0] mem [0:5];
+  always_ff @(posedge clk)
+    if (rst) for (int i = 0; i < 6; i++) mem[i] <= 4'(i);
+    else if (we) mem[a] <= d;
+  assign q  = (a < 3'd6) ? mem[a] : 4'hF;
+  assign x0 = mem[0];
+  assign x5 = mem[5];
+endmodule
+--- py
+RESET = dict(rst=1)
+DIRECTED = [dict(we=1, a=6, d=9), dict(we=1, a=7, d=9), dict(we=0, a=0), dict(we=0, a=5), dict(we=1, a=5, d=1), dict(we=0, a=5)]
+
+
+class Reference(Base):
+    def start(self):
+        self.m = None
+
+    def out(self, i):
+        m = self.m or [None] * 6
+        return dict(q=m[i.a] if i.a < 6 else 15, x0=m[0], x5=m[5])
+
+    def tick(self, i, edges):
+        if i.rst:
+            self.m = [0, 1, 2, 3, 4, 5]
+        elif i.we and i.a < 6:
+            self.m[i.a] = i.d
+=== memory/rom_case_vs_array
+about: The same table as a constant unpacked array, as a packed parameter and as a case statement.
+clauses: 10.9.1 array assignment patterns; 6.20.2 value parameters; 11.5.2 array and memory addressing
+constructs: localparam array, packed table, ROM by case
+--- sv
+module rom_case_vs_array (
+  input  logic [2:0] a,
+  output logic [6:0] y_arr, y_vec,
+  output logic [6:0] y_case
+);
+  localparam logic [6:0] T [0:7] = '{7'd1, 7'd1, 7'd2, 7'd5, 7'd14, 7'd42, 7'd4, 7'd127};
+  localparam logic [55:0] V = {7'd127, 7'd4, 7'd42, 7'd14, 7'd5, 7'd2, 7'd1, 7'd1};
+  assign y_arr = T[a];
+  assign y_vec = V[a*7 +: 7];
+  always_comb
+    case (a)
+      0, 1: y_case = 1;
+      2: y_case = 2;
+      3: y_case = 5;
+      4: y_case = 14;
+      5: y_case = 42;
+      6: y_case = 132;     // too large for seven bits
+      default: y_case = '1;
+    endcase
+endmodule
+--- py
+DIRECTED = [dict(a=x) for x in range(8)]
+SAMPLES = 60
+
+
+class Reference(Base):
+    def out(self, i):
+        v = (1, 1, 2, 5, 14, 42, 4, 127)[i.a]
+        # V[a*7 +: 7]: the index is self determined, a*7 is a 32-bit product and does not wrap
+        return dict(y_arr=v, y_vec=v, y_case=v)
+=== memory/two_clock_ram
+about: A memory written on one clock and read on another, with simultaneous ticks.
+clauses: 9.4.2 event control; 7.4.3 operations on arrays
+constructs: dual clock memory, read during write from another clock
+clocks: wclk=posedge rclk=posedge
+--- sv
+module two_clock_ram (
+  input  logic wclk, rclk, we,
+  input  logic [1:0] wa, ra,
+  input  logic [3:0] d,
+  output logic [3:0] q
+);
+  logic [3:0] mem [0:3];
+  initial begin
+    mem[0] = 4'd8; mem[1] = 4'd4; mem[2] = 4'd2; mem[3] = 4'd1;
+    q = '0;
+  end
+  always @(posedge wclk) if (we) mem[wa] <= d;
+  always @(posedge rclk) q <= mem[ra];
+endmodule
+--- py
+def STIMULUS(rng):
+    rows = mix(rng, PORTS["inputs"], [], 150, {}, {})
+    for r in rows:
+        if rng.random() < 0.5:
+            r["ra"] = r["wa"]
+    return rows
+
+
+class Reference(Base):
+    def start(self):
+        self.m, self.q = [8, 4, 2, 1], 0
+
+    def out(self, i):
+        return dict(q=self.q)
+
+    def tick(self, i, edges):
+        if "rclk" in edges:
+            self.q = self.m[i.ra]
+        if "wclk" in edges and i.we:
+            self.m[i.wa] = i.d

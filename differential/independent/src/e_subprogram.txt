@@ -1,0 +1,284 @@
+=== subprogram/function_basics
+about: Functions truncate and extend arguments, return through their name or return, and keep the declared sign.
+clauses: 13.4 functions; 13.4.1 return values and void functions; 13.5 subroutine calls and argument passing
+constructs: function, return, signed return type, argument truncation
+--- sv
+module function_basics (
+  input  logic [7:0] a,
+  input  logic signed [3:0] s,
+  output logic [7:0] y_trunc, y_early, y_name,
+  output logic [11:0] y_sign, y_unsign, y_argext
+);
+  function automatic logic [7:0] sq4(input logic [3:0] x);
+    return x * x;
+  endfunction
+  function automatic logic [7:0] clamp(input logic [7:0] x);
+    if (x > 8'd200) return 8'd200;
+    if (x < 8'd20) return 8'd20;
+    clamp = x;
+    clamp[0] = 1'b0;
+  endfunction
+  function automatic signed [3:0] neg_s(input signed [3:0] x);
+    neg_s = -x;
+  endfunction
+  function automatic [3:0] neg_u(input signed [3:0] x);
+    neg_u = -x;
+  endfunction
+  function automatic logic signed [11:0] pass(input logic signed [11:0] x);
+    return x;
+  endfunction
+  assign y_trunc  = sq4(a);
+  assign y_early  = clamp(a);
+  assign y_name   = sq4(clamp(a) >> 4) + 8'd1;
+  assign y_sign   = neg_s(s);
+  assign y_unsign = neg_u(s);
+  assign y_argext = pass(s);
+endmodule
+--- py
+DIRECTED = [dict(a=255, s=8), dict(a=200, s=1), dict(a=201, s=15), dict(a=19, s=7), dict(a=20, s=0), dict(a=21, s=9)]
+
+
+class Reference(Base):
+    def out(self, i):
+        c = 200 if i.a > 200 else 20 if i.a < 20 else i.a // 2 * 2
+        s = sx(i.s, 4)
+        n = sx(-s, 4)
+        return dict(y_trunc=(i.a % 16) ** 2, y_early=c, y_name=(c // 16) ** 2 + 1, y_sign=n, y_unsign=n % 16,
+                    y_argext=s)
+=== subprogram/function_loop_accum
+about: A function that uses its own name as accumulator inside a loop, with local variables.
+clauses: 13.4.1 return values and void functions; 13.4.2 static and automatic functions
+constructs: automatic function, loop in function, nested call
+--- sv
+module function_loop_accum (
+  input  logic [7:0] a, b,
+  output logic [3:0] ones,
+  output logic [7:0] rev, gray2bin,
+  output logic [3:0] hamm
+);
+  function automatic [3:0] popcount(input [7:0] v);
+    integer k;
+    begin
+      popcount = 0;
+      for (k = 0; k < 8; k = k + 1) popcount = popcount + v[k];
+    end
+  endfunction
+  function automatic [7:0] reverse(input [7:0] v);
+    integer k;
+    for (k = 0; k < 8; k = k + 1) reverse[k] = v[7-k];
+  endfunction
+  function automatic [7:0] g2b(input [7:0] g);
+    integer k;
+    begin
+      g2b[7] = g[7];
+      for (k = 6; k >= 0; k = k - 1) g2b[k] = g2b[k+1] ^ g[k];
+    end
+  endfunction
+  assign ones     = popcount(a);
+  assign rev      = reverse(a);
+  assign gray2bin = g2b(a);
+  assign hamm     = popcount(reverse(a) ^ reverse(b));
+endmodule
+--- py
+DIRECTED = [dict(a=255, b=0), dict(a=1, b=1), dict(a=0x80, b=0x7F), dict(a=0xC0, b=3)]
+
+
+class Reference(Base):
+    def out(self, i):
+        n = next(v for v in range(256) if v ^ v >> 1 == i.a)     # the value whose Gray code is a
+        return dict(ones=bin(i.a).count("1"), rev=int(format(i.a, "08b")[::-1], 2), gray2bin=n,
+                    hamm=bin(i.a ^ i.b).count("1"))
+=== subprogram/const_recursion
+about: Recursive automatic functions evaluated on constants to size and fill the design.
+clauses: 13.4.3 constant functions; 13.4.2 static and automatic functions; 6.20.4 local parameters
+constructs: recursive function, constant function, localparam
+note: Verilator 5.020 cannot evaluate recursive constant functions and rejects the file; 13.4.3 allows them and Icarus agrees with the reference.
+--- sv
+module const_recursion (
+  input  logic [7:0] a,
+  output logic [7:0] w, f, g, scaled,
+  output logic [15:0] tbl
+);
+  function automatic integer log2up(input integer n);
+    if (n <= 1) log2up = 0;
+    else log2up = 1 + log2up((n + 1) / 2);
+  endfunction
+  function automatic integer fib(input integer n);
+    if (n < 2) return n;
+    return fib(n - 1) + fib(n - 2);
+  endfunction
+  function automatic integer gcd(input integer x, input integer y);
+    return (y == 0) ? x : gcd(y, x % y);
+  endfunction
+  localparam integer W = log2up(100);
+  localparam integer F = fib(11);
+  localparam integer G = gcd(252, 105);
+  localparam [15:0] T = {4'(fib(6)), 4'(log2up(9)), 4'(log2up(8)), 4'(log2up(1))};
+  wire [W-1:0] low = a;
+  assign w = W;
+  assign f = F;
+  assign g = G;
+  assign scaled = low * G;
+  assign tbl = T;
+endmodule
+--- py
+SAMPLES = 60
+
+
+class Reference(Base):
+    def out(self, i):
+        # ceil(log2(100)) = 7, fib(11) = 89, gcd(252, 105) = 21
+        return dict(w=7, f=89, g=21, scaled=(i.a % 128) * 21, tbl=8 << 12 | 4 << 8 | 3 << 4)
+=== subprogram/runtime_recursion
+about: A recursive function called on a signal with a constant depth argument.
+clauses: 13.4.2 static and automatic functions
+constructs: recursive function, constant depth, data argument
+--- sv
+module runtime_recursion (
+  input  logic [7:0] a,
+  output logic [3:0] ones,
+  output logic [7:0] rev
+);
+  function automatic logic [3:0] cnt(input logic [7:0] v, input integer n);
+    if (n == 0) return 4'd0;
+    return v[0] + cnt(v >> 1, n - 1);
+  endfunction
+  function automatic logic [7:0] flip(input logic [7:0] v, input integer n);
+    if (n == 1) return v;
+    return (flip(v & ((1 << n/2) - 1), n/2) << (n/2)) | flip(v >> (n/2), n/2);
+  endfunction
+  assign ones = cnt(a, 8);
+  assign rev  = flip(a, 8);
+endmodule
+--- py
+DIRECTED = [dict(a=1 << x) for x in range(8)] + [dict(a=255), dict(a=0x0F)]
+
+
+class Reference(Base):
+    def out(self, i):
+        return dict(ones=bin(i.a).count("1"), rev=int(format(i.a, "08b")[::-1], 2))
+=== subprogram/task_arguments
+about: Task output and inout arguments are copied out at the end of the call, in order.
+clauses: 13.3 tasks; 13.5.1 pass by value; 13.5 subroutine calls and argument passing
+constructs: task, output argument, inout argument, aliasing by copy
+--- sv
+module task_arguments (
+  input  logic [7:0] a, b,
+  output logic [7:0] lo, hi, s, d, x
+);
+  task automatic order(inout logic [7:0] p, inout logic [7:0] q);
+    logic [7:0] t;
+    if (p > q) begin t = p; p = q; q = t; end
+  endtask
+  task automatic addsub(input logic [7:0] u, v, output logic [7:0] sum, diff);
+    sum  = u + v;
+    diff = u - v;
+  endtask
+  always_comb begin
+    lo = a; hi = b;
+    order(lo, hi);
+    addsub(a, b, s, d);
+    x = a;
+    // input is copied in before outputs are copied out: x ends as (a + b) - b, then minus b again
+    addsub(x, b, x, x);
+    x = x + 8'd1;
+  end
+endmodule
+--- py
+DIRECTED = [dict(a=1, b=2), dict(a=2, b=1), dict(a=0, b=255), dict(a=200, b=100)]
+
+
+class Reference(Base):
+    def out(self, i):
+        # both outputs of the last call go to x: they are copied in argument order, so diff lands last
+        return dict(lo=min(i.a, i.b), hi=max(i.a, i.b), s=i.a + i.b, d=i.a - i.b, x=i.a - i.b + 1)
+=== subprogram/side_variables
+about: Void functions and tasks that read and write module variables directly.
+clauses: 13.4.1 return values and void functions; 13.3 tasks; 10.4.1 blocking procedural assignments
+constructs: void function, side effect on module variable, call order
+--- sv
+module side_variables (
+  input  logic [3:0] a, b, c,
+  output logic [5:0] acc,
+  output logic [1:0] calls,
+  output logic ovf
+);
+  function void clear();
+    acc = '0; calls = '0; ovf = 1'b0;
+  endfunction
+  function void add(input logic [3:0] v);
+    ovf   = ovf | (acc + v > 6'd31);
+    acc   = acc + v;
+    calls = calls + 2'd1;
+  endfunction
+  always_comb begin
+    clear();
+    add(a);
+    if (acc[0]) add(b);
+    add(c);
+    if (ovf) acc = acc - 6'd32;
+  end
+endmodule
+--- py
+DIRECTED = [dict(a=15, b=15, c=15), dict(a=14, b=15, c=15), dict(a=15, b=2, c=15), dict(a=1, b=0, c=0)]
+
+
+class Reference(Base):
+    def out(self, i):
+        t = i.a + (i.b if i.a % 2 else 0) + i.c
+        return dict(acc=t % 32, calls=2 + i.a % 2, ovf=t > 31)
+=== subprogram/clocked_task
+about: A task called from a clocked block makes nonblocking updates to module registers.
+clauses: 13.3 tasks; 10.4.2 nonblocking procedural assignments
+constructs: task with nonblocking assignments, always @(posedge)
+clocks: clk=posedge
+--- sv
+module clocked_task (
+  input  logic clk, rst, push, pop,
+  input  logic [3:0] d,
+  output logic [3:0] s0, s1, s2,
+  output logic [1:0] n
+);
+  task do_push;
+    begin
+      s0 <= d; s1 <= s0; s2 <= s1;
+      if (n != 2'd3) n <= n + 2'd1;
+    end
+  endtask
+  task do_pop;
+    begin
+      s0 <= s1; s1 <= s2; s2 <= 4'd0;
+      if (n != 2'd0) n <= n - 2'd1;
+    end
+  endtask
+  always @(posedge clk)
+    if (rst) begin
+      s0 <= 0; s1 <= 0; s2 <= 0; n <= 0;
+    end else begin
+      if (push) do_push;
+      if (pop) do_pop;
+    end
+endmodule
+--- py
+RESET = dict(rst=1)
+DIRECTED = [dict(push=1, pop=0)] * 4 + [dict(push=1, pop=1), dict(push=0, pop=1), dict(push=1, pop=1), dict(push=0, pop=1)]
+
+
+class Reference(Base):
+    def start(self):
+        self.s, self.n = [None] * 3, None
+
+    def out(self, i):
+        return dict(s0=self.s[0], s1=self.s[1], s2=self.s[2], n=self.n)
+
+    def tick(self, i, edges):
+        if i.rst:
+            self.s, self.n = [0, 0, 0], 0
+        elif i.pop:
+            # with both, every register is written twice and the pop is last; only the count of an
+            # empty stack is not written by the pop, so there the push shows through
+            self.s = [self.s[1], self.s[2], 0]
+            self.n = self.n - 1 if self.n else i.push
+        elif i.push:
+            self.s = [i.d] + self.s[:2]
+            self.n = min(3, self.n + 1)
