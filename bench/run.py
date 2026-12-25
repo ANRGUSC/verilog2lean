@@ -1,13 +1,13 @@
 """Grade the translator on one split.
 
   python3 -m bench.run --root DIR --split development --simulate 4
-  python3 -m bench.run --root DIR --split heldout --simulate 1
+  python3 -m bench.run --root DIR --split heldout-3 --simulate 1 --shard 2/8
 
 Each module first passes through reference front ends, independently of the
 translator's own checks. Modules that none of them elaborate leave the
 denominator. A net with conflicting drivers must be refused.
 
-Held-out results are reduced to totals before anything is printed or saved."""
+Results of a sealed split are reduced to totals before anything is printed or saved."""
 import argparse
 from collections import Counter
 import hashlib
@@ -19,12 +19,15 @@ import re
 import shutil
 import subprocess
 import sys
+from tempfile import gettempdir
 import time
+import traceback
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+from bench.corpus import SEALED, SPLITS, TOOL
+from bench.shards import arguments, discretion, guard, rates, stamp, suffix
+
+sys.path.insert(0, str(TOOL))
 sys.setrecursionlimit(20000)
-from bench.corpus import SPLITS  # noqa: E402
 from bench.simulate import call, compare  # noqa: E402
 from verilog2lean.automatic import automatic  # noqa: E402
 from verilog2lean.expr import Unsupported  # noqa: E402
@@ -36,8 +39,8 @@ TIMEOUT = 45
 def reference(d, cache):
     """Does an ordinary flow elaborate this module with default parameters?"""
     key = hashlib.sha256(json.dumps([d["id"], d["file"], d["files"], d["incdirs"]]).encode()).hexdigest()[:24]
-    path = cache / f"{key}.json"
-    result = json.loads(path.read_text()) if path.exists() else dict(front_end=None, errors={})
+    path = cache / f"{key}.json" if cache else None
+    result = json.loads(path.read_text()) if path and path.exists() else dict(front_end=None, errors={})
     if result["front_end"]:
         return result
     include, files = " ".join("-I"+x for x in d["incdirs"]), " ".join(d["files"])
@@ -58,7 +61,8 @@ def reference(d, cache):
             result.update(front_end=name, conflict="conflicting" in log or "Driver-driver" in log)
             break
         result["errors"][name] = log[-300:]
-    path.write_text(json.dumps(result))
+    if path:
+        path.write_text(json.dumps(result))
     return result
 
 
@@ -81,6 +85,14 @@ def run_with_stderr(command):
         return p.returncode, p.stdout + p.stderr
     except subprocess.TimeoutExpired:
         return -9, "timeout"
+
+
+def guarded(job):
+    try:
+        return grade(job)
+    except Exception:  # An error of the benchmark itself counts, and must not end the run.
+        d = job[0]
+        return dict(id=d["id"], file=d["file"], repo=d["repo"], lines=d["lines"], grade="harness error", error=traceback.format_exc()[-1500:])
 
 
 def grade(job):
@@ -111,7 +123,7 @@ def grade(job):
                 row["simulation"]["status"] = "differs under a declared reading"
         except (ValueError, OSError, KeyError) as e:
             row["simulation"] = dict(status="harness error", detail=repr(e)[:300])
-        if row["simulation"]["status"] .startswith(("agree", "skipped")):
+        if row["simulation"]["status"].startswith(("agree", "skipped")):
             shutil.rmtree(work, ignore_errors=True)
     return dict(row, seconds=round(time.time()-started, 1))
 
@@ -122,7 +134,6 @@ def totals(rows):
     judged = [r for r in rows if r["grade"] in ("accepted", "refused")]
     accepted = grades["accepted"]
     return dict(modules=len(rows), grades=dict(grades), eligible=len(judged), accepted=accepted,
-                acceptance=round(accepted/len(judged), 4) if judged else None,
                 front_ends=dict(Counter(r["front_end"] for r in judged if "front_end" in r)),
                 strict=sum(r["grade"] == "accepted" and not r["relaxations"] for r in judged),
                 simulated=sum(sims.values()), simulation=dict(sims))
@@ -134,35 +145,39 @@ def main():
     parser.add_argument("--split", choices=SPLITS, required=True)
     parser.add_argument("--corpus", type=Path, default=Path("build/bench/corpus.json"))
     parser.add_argument("--simulate", type=int, default=0, metavar="N", help="simulate every Nth module, 0 for none")
-    parser.add_argument("--every", type=int, default=1, help="development only: grade every Nth module")
-    parser.add_argument("--only", help="development only: regular expression on module ids")
+    arguments(parser)
     parser.add_argument("--workers", type=int, default=2)
     args = parser.parse_args()
-    if args.split.startswith("heldout") and (args.only or args.every != 1):
-        parser.error("the held-out split is graded whole")
+    guard(parser, args)
+    sealed = args.split in SEALED
     designs = [d for d in json.loads(args.corpus.read_text()) if d["split"] == args.split]
     if args.only:
         designs = [d for d in designs if re.search(args.only, d["id"])]
     out = (args.corpus.parent).resolve()
-    cache = out / "reference"
-    cache.mkdir(exist_ok=True)
-    jobs = [(d, n, dict(simulate=args.simulate, cache=cache, work=out / "work")) for n, d in enumerate(designs)][::args.every]
+    cache = None if sealed else out / "reference"
+    if cache:
+        cache.mkdir(exist_ok=True)
+    # Numbered before any cut, so shards simulate the designs that a whole run does.
+    jobs = [(d, n, dict(simulate=args.simulate, cache=cache)) for n, d in enumerate(designs)][::args.every]
+    run = stamp(args, "translate", len(jobs))
+    jobs = jobs[args.shard[0]-1::args.shard[1]]
     os.chdir(args.root)
-    rows, started = [], time.time()
-    detail = out / f"{args.split}.jsonl"
-    with Pool(args.workers, maxtasksperchild=40) as pool:
-        for row in pool.imap_unordered(grade, jobs):
-            rows.append(row)
-            if args.split.startswith("development"):
-                with detail.open("w" if len(rows) == 1 else "a") as f:
-                    f.write(json.dumps(row) + "\n")
-            if len(rows) % 50 == 0:
-                print(f"{len(rows)}/{len(jobs)} after {time.time()-started:.0f} s", flush=True)
-    summary = dict(split=args.split, **totals(rows), seconds=round(time.time()-started))
-    (out / f"{args.split}-summary.json").write_text(json.dumps(summary, indent=1) + "\n")
-    if args.split.startswith("heldout"):
-        shutil.rmtree(out / "work", ignore_errors=True)
-    print(json.dumps(summary, indent=1))
+    rows, started, detail = [], time.time(), out / f"{args.split}{suffix(args.shard)}.jsonl"
+    if not sealed:
+        detail.write_text("")
+    with discretion(args.split) as say:
+        work = Path(gettempdir()) / "work" if sealed else out / "work"
+        with Pool(args.workers, maxtasksperchild=40) as pool:
+            for row in pool.imap_unordered(guarded, [(d, n, dict(a, work=work)) for d, n, a in jobs]):
+                rows.append(row)
+                if not sealed:
+                    with detail.open("a") as f:
+                        f.write(json.dumps(row) + "\n")
+                if len(rows) % 50 == 0:
+                    say(f"{len(rows)}/{len(jobs)} after {time.time()-started:.0f} s")
+        summary = rates(dict(split=args.split, run=run, **totals(rows), seconds=round(time.time()-started)))
+        (out / f"{args.split}-summary{suffix(args.shard)}.json").write_text(json.dumps(summary, indent=1) + "\n")
+        say(json.dumps(summary, indent=1))
 
 
 if __name__ == "__main__":

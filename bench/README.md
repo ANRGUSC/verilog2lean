@@ -8,36 +8,98 @@ projects by commit and contains none of their code.
 python3 -m bench.corpus fetch --root ../rtl
 python3 -m bench.corpus index --root ../rtl
 python3 -m bench.run --root ../rtl --split development --simulate 4
-python3 -m bench.run --root ../rtl --split heldout --simulate 1
+python3 -m bench.run --root ../rtl --split heldout-3 --simulate 1 --shard 1/8
 python3 -m bench.proofs --root ../rtl --split development --every 8
 python3 -m bench.proofs --root ../rtl --split development --formal
 python3 -m bench.proofs --root ../rtl --split development --rules --every 6 --offset 2
 ```
 
-Requirements beyond the main toolchain are Verilator 5, `yowasp-yosys` for the
+Requirements beyond the main toolchain are Verilator 5, Icarus Verilog, `yowasp-yosys` for the
 slang front end and optionally sv2v. A full pass takes about an hour on two
 cores.
 
+`--only`, `--every` and `--shard I/N` take a part of a set. `python3 -m bench.shards PARTS`
+adds the totals of all shards of one run, and refuses missing or unlike ones. The
+workflow [benchmark.yml](../.github/workflows/benchmark.yml) does this on up to 40 machines. Its input
+`tool_ref` grades another commit of the translator, with its own Lean library, on the same designs and
+with the benchmark of the branch that runs the workflow. Locally, `V2L_TOOL=DIR` names such a checkout. A change to
+the benchmark must therefore keep working with the older translator that it is compared to.
+
 ## Sample and split
 
-[projects.json](projects.json) pins 177 projects by commit. The index takes up to 25
+[projects.json](projects.json) pins 233 projects by commit. The index takes up to 25
 modules from each, chosen by a salted hash, and drops testbenches and
-duplicates. `manifest_sha256` and its two successors freeze the lists.
+duplicates. `manifest_sha256` and its three successors freeze the lists.
 
 | Set | Modules | Added |
 |---|---:|---|
 | `development`, `heldout` | 1,280 and 315 | first |
 | `heldout-2` | 541 | before the work on proofs |
 | `development-2`, `heldout-3` | 652 and 554 | before the work on correctness |
+| `heldout-4` | 888 | before the work on composition and interface coverage |
 
 The split is by family, since projects of one author share style and code.
 Projects whose results were read before the split can only be in the
 development set. The other families are ordered by a hash and held out until
 they supply a fifth of the sample: 315 modules from 18 projects in 17 families.
 
-**Held-out results are reduced to totals before anything is printed or saved.**
-Do not work around this. Once someone reads a held-out failure, the set no
-longer measures generality. Add new families for the next milestone instead.
+**`heldout-4` is sealed.** Its results are reduced to totals before anything is printed or
+saved. Do not open its projects and do not work around this. Once someone reads a held-out failure, the
+set no longer measures generality. `fetch` and `index` leave its projects out
+unless they get `--sealed`, which is for the scoring job.
+
+`heldout`, `heldout-2` and `heldout-3` are retired since December 25, 2026. Each has been scored
+and has served its round. Their rows may now be saved and read, so they are development data. The
+results below are from before that.
+
+### The fourth held-out set
+
+The projects were chosen on December 25, 2026, before any change to the translator of this round:
+
+1. 133 public GitHub projects were listed by topic, name and one-line description, from memory and from
+   searches such as `symbiyosys` or `formal verification`: processors, peripherals, bus fabric, cryptography,
+   video, signal processing, networking, memory controllers, on-chip networks, FIFOs, accelerators and
+   teaching designs. None shares an owner or known author with an earlier family. Three could not be cloned.
+2. A script then dropped projects without a usable module, and those of whose modules more than half are
+   copies from another family. A module is a copy if half of its sampled runs of eight tokens occur in one earlier module.
+   Single copies in the other projects are left out too, by their hashes in `near_copies`. `bench.corpus pin` does this.
+3. Of the 107 families left, the script took all 19 with an `` `ifdef FORMAL `` section in the file of a sampled module. It
+   added others in the order of their salted hash up to 50 families. No other property of a project counted.
+
+Nobody opened a source file for this, and no front end, translator or prover ran on any of them. The scripts
+read the files only to index them and to count such sections and port names.
+
+All of the set is held out. It is no copy of the earlier mix: 146 modules are in files with
+an `ifdef FORMAL` section, against 9, 5 and no suites in the earlier held-out sets, and 317 are in files with names
+like those of AXI, Wishbone, APB or ready/valid ports. So its rates do not compare one to one with those of the earlier
+sets. The comparison that counts is the old translator on the same modules.
+
+### Pass marks, frozen December 25, 2026
+
+These were set before any run on `heldout-4`. The old translator, commit `4956507`, is scored on the
+same modules with the same benchmark, and its score stands beside each mark.
+
+| Measure | Mark | Third set | Field of the totals |
+|---|---:|---:|---|
+| Acceptance of eligible modules | at least 98.5% | 98.6% | `acceptance` |
+| Simulation | no disagreement without a declared reading | 4 | `mismatch` in `simulation` |
+| Sequential designs with an invariant or assertion proved | at least 70% | 57% | `proved_rate` |
+| Visible injected faults caught | at least 80% | 71% | `visible_caught_rate` |
+| Interface rules decided, meaning proved or broken by a run that Lean checked | at least 85% | 66% | `rules_decided_rate` |
+| Assertions of the authors decided in the same sense | at least 65% | none | `assertions_decided_rate` |
+
+**`heldout-4` is scored once, on all of its modules, at one commit chosen beforehand.** A miss is
+published as a miss. A second look needs its reason written down and is labelled as a second look.
+
+How the counts work, also fixed beforehand:
+
+* The rates for rules and faults have the denominators of the tables below: designs whose proof Lean finished.
+  `rules_written` also counts the rules of designs that ran out of time or memory, and is published beside them.
+* A rule or assertion that fails on a run without a checked proof of that run counts as undecided.
+* The rate for assertions counts every assertion of each suite whose search finished, also if Lean did not.
+  Suites that do not translate or whose search ran out of time or memory are in `grades`.
+* `harness error` in `grades` is an error of the benchmark itself. A run with one needs an explanation. An
+  `inconclusive` simulation is no disagreement, but its number is published too.
 
 ## Grades
 
