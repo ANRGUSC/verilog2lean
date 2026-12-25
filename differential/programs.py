@@ -94,7 +94,7 @@ class Module:
         fits = [s for s in self.readable if not s.fields and s.w <= bits and not s.signed]
         if fits and rng.random() < .8:
             return rng.choice(fits).name
-        return Node("fixed", "(", self.expr(1), f") & {(1 << bits)-1}") if not self.wild else self.expr(1)
+        return Node("fixed", "((", self.expr(1), f") & {(1 << bits)-1})") if not self.wild else self.expr(1)
 
     def select(self, s):
         """A part of a signal, with its bounds counted as the declaration does."""

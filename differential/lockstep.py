@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 
 import z3
 
@@ -327,7 +328,7 @@ def judge(c, case, trace, seconds=20):
         out.status = "denied"
         return out
     solver = z3.Solver()
-    solver.set("timeout", int(1000*seconds))
+    solver.set("timeout", 2000)
     memo = {}
     for place, bit in open_bits:
         key = bit.get_id()
@@ -335,6 +336,7 @@ def judge(c, case, trace, seconds=20):
             memo[key] = all(solver.check(bit == v) != z3.unsat for v in (0, 1))
         if not memo[key]:
             out.fixed.append(place)
+    solver.set("timeout", int(1000*seconds))
     solver.add([r for _, r in rules])
     answer = solver.check()
     if answer == z3.unknown:
@@ -343,9 +345,12 @@ def judge(c, case, trace, seconds=20):
     if answer == z3.unsat:
         # Is a single bit impossible, or only the whole run? A simulator treats x as
         # false in one place and as true in another, which no run does.
+        end = time.monotonic() + seconds
         for place, rule in rules:
+            if time.monotonic() > end:
+                break
             alone = z3.Solver()
-            alone.set("timeout", int(1000*seconds))
+            alone.set("timeout", 2000)
             if alone.check(rule) == z3.unsat:
                 out.denied.append(place)
         out.status = "denied" if out.denied else "denied as a whole"

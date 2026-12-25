@@ -24,14 +24,16 @@ sys.path.insert(0, str(ROOT))
 sys.setrecursionlimit(20000)
 from differential import lockstep  # noqa: E402
 from differential.programs import WARMUP, program, shrink  # noqa: E402
-from verilog2lean.automatic import automatic  # noqa: E402
+from verilog2lean.automatic import automatic, settle  # noqa: E402
 from verilog2lean.expr import Unsupported  # noqa: E402
 from verilog2lean.frontend import Options  # noqa: E402
 
 BAD = ("model differs", "Lean differs", "Python differs", "crash", "ports changed")
 
 
-def translate(path, top, slang=False):
+def translate(path, top, slang=False, one=False):
+    if one:         # Only the first front end, for speed.
+        return settle([str(path)], top, {}, [], Options(slang=slang), 30)
     return automatic([str(path)], top, {}, [], options=Options(slang=slang), timeout=90)
 
 
@@ -137,7 +139,7 @@ def batch(job):
     return out
 
 
-def reduce(seed, slang=False):
+def reduce(seed, slang=False, budget=400):
     """Shrink one failing program to a small one with the same outcome."""
     prog = program(seed)
     with TemporaryDirectory(dir=ROOT/"build") as directory:
@@ -148,7 +150,7 @@ def reduce(seed, slang=False):
             shutil.rmtree(work/"obj", ignore_errors=True)
             try:
                 trace = lockstep.icarus([path.resolve()], [p.case], work)[0]
-                c, _ = translate(path, p.top, slang)
+                c, _ = translate(path, p.top, slang, True)
             except Unsupported:
                 return "refused"
             found, _, run = judge(p, c, trace, None)
@@ -156,7 +158,7 @@ def reduce(seed, slang=False):
                 return "Python differs"
             return found
         want = outcome(prog)
-        small = shrink(prog, lambda p: outcome(p) == want) if want not in ("agree", "refused") else prog
+        small = shrink(prog, lambda p: outcome(p) == want, budget) if want not in ("agree", "refused") else prog
         return want, small.text()
 
 
