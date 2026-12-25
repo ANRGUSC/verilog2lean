@@ -23,12 +23,11 @@ import re
 import subprocess
 from tempfile import TemporaryDirectory
 
-from .contract import HEAD, Sources, audited, block_text, compile_lean, fact_text, interface, namespaced, proof_text, prove, said, widths
+from .contract import HEAD, Sources, block_text, compile_lean, fact_text, fresh, interface, namespaced, proof_text, prove, said
 from .expr import Unsupported
 from .frontend import executable, ident
 from .induct import WORK, Prover, certify, listed, term
 from .mine import eq, shifted, wire
-from .refute import Limit
 
 
 @dataclass
@@ -138,7 +137,7 @@ def connect(top_face, info, ports, instances):
     """All streams of the top module, by the nets that carry them."""
     label = {r["id"]: r["name"] for bank in ("inputs", "outputs") for r in info[bank]}
     ends = {}
-    def add(side, owner, pins, names, s, reset=None):
+    def add(side, owner, pins, names, s):
         key = (tuple(pins[names[s.valid]]), tuple(pins[names[s.data]]), tuple(pins[names[s.ready]]))
         if key in ends.setdefault(side, {}):
             raise Unsupported(f"stream {s.name} of {owner.path if owner else 'the top module'} has two ends")
@@ -179,12 +178,10 @@ class System:
     def __init__(self, links):
         end = next(l for l in links if l.receiver[0] is None)
         first, after, merge = chain(links, end)
-        self.order = []     # Instances in the order of the component.
         if merge is None:
             self.sources, self.merge = [first], None
-            self.term, self.contract, self.run, caps, self.fns = *self.series(after)[:3], *self.series(after)[3:]
-            self.caps = [caps]
-            self.order = [x for x, _ in after]
+            self.term, self.contract, self.run, cap, fns = self.series(after)
+            self.caps, self.fns = [cap], [fns]
         else:
             sides, parts = [], []
             for s in merge.proved.face.inputs:
@@ -194,10 +191,8 @@ class System:
                     raise Unsupported("more than one merge")
                 sides.append(source)
                 parts.append(self.series(blocks, source))
-                self.order += [x for x, _ in blocks]
             self.sources, self.merge = sides, merge
             a, b, m = *parts, merge
-            self.order += [m, *(x for x, _ in after)]
             both = lambda f, g: f"((Comp.par_from _ _ _ _ _ _ _ _ _).mpr ⟨{f}, {g}⟩)"
             joined = f"((Comp.seq_from _ _ _ _ _ _ _).mpr ⟨_, {both(a[2], b[2])}, {self.runs(m)}⟩)"
             self.term, self.contract, self.run = f"(({a[0]} ∥ {b[0]}) ⋙ {m.name}.block.comp)", f"(par_join {a[1]} {b[1]} {m.name}.contract)", joined
@@ -210,9 +205,6 @@ class System:
                 self.term, self.contract = f"({self.term} ⋙ {p[0]})", f"(join_seq {self.contract} {p[1]})"
                 self.run = f"((Comp.seq_from _ _ _ _ _ _ _).mpr ⟨_, {self.run}, {p[2]}⟩)"
                 self.caps, self.fns = [x+p[3] for x in self.caps], [x+p[4] for x in self.fns]
-            self.first = None
-            return
-        self.fns = [self.fns]
 
     @staticmethod
     def runs(x):
@@ -387,13 +379,13 @@ def build(sources, top, params, folder, name=None, reset=None, seconds=120, tell
         extra = "".join(f"_{k}{v}" for k, v in x.params.items() if defaults.get(k) != str(v))
         x.name = camel(x.module) + extra
         if x.name not in proved:
-            path, params_ = folder/f"{x.name}.lean", x.params
-            before = path.read_text() if path.exists() and path.with_suffix(".olean").exists() else None
-            found, search, meta = prove(sources, x.module, params_, path, seconds=seconds)
+            path = folder/f"{x.name}.lean"
+            found, text, search, meta = prove(sources, x.module, x.params, x.name, seconds=seconds)
             if found is None:
                 from .breach import report
                 raise Unsupported(report(search, meta, path))
-            if path.read_text() != before:
+            if not fresh(path, text):
+                path.write_text(text)
                 compile_lean(path, [f"{x.name}.contract"])
             proved[x.name] = found
             tell(f"{x.name}: {said(found)}")

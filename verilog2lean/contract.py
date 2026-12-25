@@ -30,9 +30,9 @@ from .lower import Circuit
 from .mine import const, eq, no, shifted, wire
 from .queues import laws
 from .refute import Limit, solve
-from .simulate import Simulator, leaves
+from .simulate import leaves
 
-PORT = re.compile(r"(?:(.*?)_?)t?(valid|ready|data)(?:_[io])?")
+PORT = re.compile(r"(?:[io]_)?(.*?)_?t?(valid|ready|data)(?:_[io])?")
 
 
 @dataclass
@@ -75,12 +75,13 @@ def interface(info, reset=None):
     used = {i for s in into+out for i in (s.valid, s.ready, s.data)}
     clock = (info["clock"] or {}).get("name")
     rest = [r for r, side in sides if r["id"] not in used and r["name"] != clock]
-    resets = [r for r in rest if r["width"] == 1 and (r["name"] == reset if reset else re.search(r"rst|reset", r["name"], re.I))]
+    resets = [r for r in rest if r in info["inputs"] and r["width"] == 1 and (r["name"] == reset if reset else re.search(r"rst|reset", r["name"], re.I))]
     if len(resets) != 1:
         raise Unsupported("name the reset with --reset" if not reset else f"no input {reset}")
-    others = [r["name"] for r in rest if r is not resets[0] and not re.fullmatch(r"clk|clock|clk_i", r["name"])]
+    # The contract says nothing about further outputs. A further input could change everything.
+    others = [r["name"] for r in rest if r in info["inputs"] and r is not resets[0] and not re.fullmatch(r"(?:i_)?a?cl(?:k|ock)(?:_i)?", r["name"])]
     if others:
-        raise Unsupported(f"ports outside the streams: {', '.join(others)}")
+        raise Unsupported(f"inputs outside the streams: {', '.join(others)}")
     return Interface(resets[0]["id"], not re.search(r"n(?:_?i)?$", resets[0]["name"], re.I), into, out[0])
 
 
@@ -251,6 +252,17 @@ class Sources:
         return View(out.get("count", const(1, 0)), cells, wait=out.get("steps", const(1, 0)), ranks=[out.get(k) for k in names], said=f"as {top}_view says")
 
 
+def loose_paths(circuit, face):
+    """Refuse combinational paths from the receiver's ready to valid and data of the output.
+    Two such blocks in a row could wait for each other within a cycle."""
+    behind = {}
+    for i, e in circuit.bindings["gates"]:
+        behind[i] = any(t[2] == face.output.ready or behind.get(t[2], False) for t in leaves(e.tree))
+    for i, e in circuit.bindings["outputs"]:
+        if i in (face.output.valid, face.output.data) and any(t[2] == face.output.ready or behind.get(t[2], False) for t in leaves(e.tree)):
+            raise Unsupported(f"{'valid' if i == face.output.valid else 'data'} of stream {face.output.name} depends on its ready in the same cycle")
+
+
 # Search
 
 @dataclass
@@ -290,6 +302,12 @@ class Search:
         for q, _ in self.found.queues if self.found else ():
             if q["cells"][0][1] == y.width:
                 yield View(q["count"], q["cells"], q["ring"], q["front"], said=q["text"].split(" is a queue")[0] + f" with {q['name']} words")
+        # One word in a register, with a flag. It may pass through while the register is empty.
+        rows = self.c.info["registers"]
+        pairs = [(f, r) for f in rows if f["width"] == 1 for r in rows if r["width"] == y.width and r is not f]
+        for f, r in pairs[:20]:
+            for full in (True, False):
+                yield View(bit(f["id"]) if full else ("inv", 1, bit(f["id"])), [wire(y.width, r["id"])], said=f"{r['name']} if {'' if full else 'not '}{f['name']}")
 
     def ranks(self, view):
         yield const(1, 0)
@@ -461,10 +479,19 @@ def audited(log, expected):
     return set(expected) <= set(rows) and not wrong
 
 
-def compile_lean(path, expected, folder=None, timeout=900):
+LIBRARY = Path(".lake/build/lib/lean")
+
+
+def fresh(path, text):
+    """Whether Lean has checked the same text before, against the library as it is now."""
+    done = path.with_suffix(".olean")
+    return path.exists() and done.exists() and path.read_text() == text and \
+        done.stat().st_mtime > max(p.stat().st_mtime for p in (LIBRARY/"Verilog2Lean").glob("*.olean"))
+
+
+def compile_lean(path, expected, timeout=900):
     """Check a file with Lean and keep its compiled form beside it, so that others can import it."""
-    path = Path(path)
-    places = [str((folder or path.parent).resolve()), str(Path(".lake/build/lib/lean").resolve())]
+    places = [str(path.parent.resolve()), str(LIBRARY.resolve())]
     started = time.monotonic()
     p = subprocess.run(["lean", "-DwarningAsError=true", "-s", "64000", "-o", str(path.with_suffix(".olean")), str(path)],
                        env=dict(os.environ, LEAN_PATH=os.pathsep.join(places)), text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
@@ -481,18 +508,17 @@ def said(found):
     return f"contract holds: {into} -> {face.output.name}, at most {cap} {'word' if cap == 1 else 'words'} inside ({found.view.said})"
 
 
-def prove(sources, top, params, out, reset=None, seconds=120):
-    """Write and check the contract of a block. Returns what was proved, or None with the reason."""
+def prove(sources, top, params, name, reset=None, seconds=120):
+    """The contract of a block as (what was proved, Lean text), or None twice, then the search and the metadata."""
     circuit, meta = sources.circuit(top, params)
     face = interface(circuit.info, reset)
+    loose_paths(circuit, face)
     fns = [sources.function(top, params, s.width, face.output.width) for s in face.inputs]
     search = Search(circuit, face, fns, seconds)
     found = search.run(sources.view(top, params, circuit, face))
     if found is None:
-        return None, search, meta
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(document(found, out.stem))
-    return found, search, meta
+        return None, None, search, meta
+    return found, document(found, name), search, meta
 
 
 def main():
@@ -512,10 +538,12 @@ def main():
     try:
         params = {k: int(v, 0) for k, v in (x.split("=", 1) for x in args.param)}
         sources = Sources(args.files, args.define, functions={args.top: args.function} if args.function else (), views={args.top: args.view} if args.view else ())
-        found, search, meta = prove(sources, args.top, params, args.out, args.reset, args.seconds)
+        found, text, search, meta = prove(sources, args.top, params, args.out.stem, args.reset, args.seconds)
         if found is None:
             from .breach import report
             raise SystemExit(report(search, meta, args.out))
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(text)
         seconds = compile_lean(args.out, [f"{args.out.stem}.contract"])
         args.out.with_suffix(".json").write_text(json.dumps(dict(meta, status="proved", capacity=len(found.view.cells), view=found.view.said,
                                                                  invariants=[f.text for f in found.result.invariant], lean_seconds=round(seconds, 1)), indent=2)+"\n")

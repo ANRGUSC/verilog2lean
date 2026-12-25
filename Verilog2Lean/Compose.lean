@@ -291,16 +291,16 @@ theorem circular {ι : Type} (rank : ι → Nat) (P : ι → Nat → Prop)
 
 /-- Two components in a loop. `c` guarantees `P` if `Q` has held up to and in the same cycle.
 `r` answers with `Q` if `P` has held in all earlier cycles. Then both hold always. -/
-theorem Comp.loop_circular {c : Comp G (A ⊗ X) (B ⊗ X)} {r : Comp.Latched G X} {P Q : Wires X → Nat → Prop}
+theorem Comp.loop_circular {c : Comp G (A ⊗ X) (B ⊗ X)} {r : Comp.Latched G X} {P Q : (Nat → G) → Wires X → Nat → Prop}
     {K : Contract G A B}
     (hc : ∀ g x y out back, c.Behaves g (x.pair back) (y.pair out) →
-      (∀ t, (∀ k, k ≤ t → Q back k) → P out t) ∧ ((∀ t, Q back t) → K g x y))
-    (hr : ∀ g out back, r.comp.Behaves g out back → ∀ t, (∀ k, k < t → P out k) → Q back t) :
+      (∀ t, (∀ k, k ≤ t → Q g back k) → P g out t) ∧ ((∀ t, Q g back t) → K g x y))
+    (hr : ∀ g out back, r.comp.Behaves g out back → ∀ t, (∀ k, k < t → P g out k) → Q g back t) :
     (c.loop r).Meets K := by
   intro g x y b
   obtain ⟨out, back, p, q⟩ := (Comp.loop_behaves c r g x y).mp b
   obtain ⟨one, two⟩ := hc g x y out back p
-  have both := circular (ι := Bool) (fun i => if i then 1 else 0) (fun i t => if i then P out t else Q back t) (by
+  have both := circular (ι := Bool) (fun i => if i then 1 else 0) (fun i t => if i then P g out t else Q g back t) (by
     intro i t before now
     cases i with
     | true =>
