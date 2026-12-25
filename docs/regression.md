@@ -77,6 +77,7 @@ Each of these errors once gave a wrong model, a wrong claim or a wrong count. Ea
 * The four disagreements of the third held-out set have no test, because their cause is not known. <!-- PENDING(V2): or is it now? -->
 * The benchmark harness has one unit test. Errors in its counting would show only in review.
 * No test runs `verilog2lean crosscheck` on a design on which the two front ends differ.
-* The suite runs with Yosys 0.52. With YoWASP Yosys 0.72 as the only Yosys, CI runs the tutorials and the Python tests, and not the rest.
+* CI runs the suite with Yosys 0.52. With YoWASP Yosys 0.72 as the only Yosys, it runs the tutorials and the Python tests. The parts `quick`, `core`,
+  `assertions`, `reader`, `widths`, `adder` and `tutorials` passed with it by hand on December 25, 2026.
 * CI starts the corpus tier by hand. So a loss on public designs shows only when someone starts it.
 * No test measures time or memory against a limit.

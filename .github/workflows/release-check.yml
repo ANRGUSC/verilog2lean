@@ -1,6 +1,8 @@
 name: Release check
 on:
   push:
+    branches: [main, multi-agent, 'release/**']
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 permissions:

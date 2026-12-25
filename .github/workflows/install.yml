@@ -3,6 +3,8 @@ name: Clean install
 # The only change to the commands is the address of the package: the one built here in place of the published one.
 on:
   push:
+    branches: [main, multi-agent, 'release/**']
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 permissions:
