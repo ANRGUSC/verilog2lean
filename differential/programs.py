@@ -151,7 +151,7 @@ class Module:
         if r < .34:
             return Node("expr", "(", sub(), rng.choice((" < ", " <= ", " > ", " >= ", " == ", " != ", " === ", " !== ")), sub(), ")")
         if r < .45:
-            return Node("expr", "(", sub(), rng.choice((" << ", " >> ", " >>> ", " <<< ", " >>> ")), sub() if rng.random() < .3 else self.leaf(), ")")
+            return Node("expr", "(", sub(), rng.choice((" << ", " >> ", " >>> ", " <<< ", " >>> ")), sub() if rng.random() < .1 else self.count_expr(), ")")
         if r < .50:
             divisor = sub() if self.wild else Node("fixed", "(", sub(), " | 1)")
             return Node("expr", "(", sub(), rng.choice((" / ", " % ")), divisor, ")")
@@ -176,6 +176,15 @@ class Module:
         if self.wild and rng.random() < .3:
             return Node("expr", f"{width(rng)}'bx")
         return self.leaf()
+
+    def count_expr(self):
+        """A shift count, mostly small. Icarus runs out of memory on some huge ones."""
+        rng = self.rng
+        r = rng.random()
+        plain = [s for s in self.readable if s.w <= 9 and not s.fields]
+        if r < .5 and plain:
+            return Node("expr", rng.choice(plain).name)
+        return Node("leaf", str(rng.randrange(40)) if r < .8 else self.literal(rng.choice((1, 3, 6, 32, 33))))
 
     def sized(self, depth):
         """An operand of a concatenation needs a size of its own."""

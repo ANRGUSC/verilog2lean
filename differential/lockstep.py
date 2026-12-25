@@ -40,7 +40,12 @@ class Case:
             self.ticks = [set(self.clocks)]*len(self.rows)
 
 
-def call(command, timeout=240, **extra):
+MEMORY = 1 << 30        # A runaway program must not take the machine with it.
+
+
+def call(command, timeout=240, memory=None, **extra):
+    if memory:
+        command = ["prlimit", f"--as={memory}", "--", *command]
     p = subprocess.run([str(x) for x in command], capture_output=True, text=True, timeout=timeout, errors="replace", **extra)
     if p.returncode:
         raise RuntimeError(f"{Path(str(command[0])).name} exited {p.returncode}: {(p.stdout + p.stderr)[-3000:]}")
@@ -99,7 +104,7 @@ def traces(log, cases):
 def icarus(files, cases, work, defines=()):
     bench = testbench(cases, work)
     call(["iverilog", "-g2012", *(f"-D{d}" for d in defines), "-s", "v2l_bench", "-o", work/"icarus", bench, *files])
-    return traces(call(["vvp", "-n", "icarus"], cwd=work), cases)
+    return traces(call(["vvp", "-n", "icarus"], 15, MEMORY, cwd=work), cases)
 
 
 def verilator(files, cases, work, defines=()):
@@ -107,7 +112,7 @@ def verilator(files, cases, work, defines=()):
     call(["verilator", "--binary", "--timing", "-j", "1", "-Wno-fatal", "-Wno-lint", "-Wno-style", "--x-assign", "0", "--x-initial", "0",
           *(f"-D{d}" for d in defines), "--top-module", "v2l_bench", "--prefix", "Vm", "-Mdir", work/"obj", "-CFLAGS", "-O0", "-MAKEFLAGS",
           "OPT_FAST=-O0 OPT_SLOW=-O0 OPT_GLOBAL=-O0 OBJCACHE=ccache", "-o", "sim", bench, *files], timeout=900)
-    return traces(call([work/"obj"/"sim"], cwd=work), cases)
+    return traces(call([work/"obj"/"sim"], 60, MEMORY, cwd=work), cases)
 
 
 # The model.
