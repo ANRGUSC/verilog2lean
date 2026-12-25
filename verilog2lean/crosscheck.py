@@ -13,7 +13,7 @@ import shutil
 import subprocess
 
 from .expr import Unsupported
-from .frontend import Options, executable, ident
+from .frontend import Options, executable, ident, shifts
 from .replay import rebuild
 from .sources import simple
 
@@ -23,7 +23,7 @@ def script(files, top, params, defines, incdirs):
     names = " ".join(simple(f) for f in files)
     chparam = "".join(f" -chparam {ident(k)} {int(v)}" for k, v in sorted(params.items()))
     generic = "".join(f" -G {ident(k)}={int(v)}" for k, v in sorted(params.items()))
-    settle = "proc; flatten; memory_map -keepdc; opt_expr -keepdc; opt_clean; async2sync; dffunmap"
+    settle = shifts() + "; proc; flatten; memory_map -keepdc; opt_expr -keepdc; opt_clean; async2sync; dffunmap"
     settle = settle.replace("memory_map", "memory_collect; memory_map")
     return "; ".join([
         f"read_verilog -sv -defer {flags} {names}", f"hierarchy -check -top {top}{chparam}", settle,

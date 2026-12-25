@@ -226,6 +226,11 @@ def hinted(sources, options):
     return options.slang or any(re.search(words, s) for s in sources)
 
 
+def shifts():
+    """Split shift counts that Yosys would fold through a 32-bit signed number."""
+    return f"techmap -map {simple(os.path.relpath(Path(__file__).with_name('shifts.v')))}"
+
+
 def passes(options, asserted=False):
     """Netlist passes shared by all front ends.
 
@@ -234,7 +239,7 @@ def passes(options, asserted=False):
     `opt -full` replaces them and yields theorems about values that the source
     leaves unknown. Memory lowering retains bypass logic. No setundef, forced
     resets, assume constraints, or ALTOPS rewriting."""
-    steps = ["proc", "flatten"]
+    steps = [shifts(), "proc", "flatten"]
     if options.zero_delay:
         steps.append("delete t:$specify2 t:$specify3 t:$specrule")
     if asserted:
