@@ -33,7 +33,7 @@ from .queues import laws
 from .refute import Limit, solve
 from .simulate import leaves
 
-PORT = re.compile(r"(?:[io]_)?(.*?)_?t?(valid|ready|data)(?:_[io])?")
+PORT = re.compile(r"(?:[io]_)?(?:(.*?)_)?t?(valid|ready|data)(?:_[io])?")
 
 
 @dataclass
