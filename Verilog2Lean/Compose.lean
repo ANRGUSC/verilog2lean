@@ -100,6 +100,9 @@ def par (c : Comp G A B) (d : Comp G C D) : Comp G (A ⊗ C) (B ⊗ D) where
 
 @[inherit_doc] infixr:65 " ∥ " => par
 
+/-- A connection without logic. -/
+def wire (G : Type) (A : Iface) : Comp G A A := ⟨Unit, fun _ _ a => a, fun _ _ _ b => b, fun s _ _ _ => s⟩
+
 /-- A component whose outputs come from registers, except that backward outputs may
 depend on what arrives in the same cycle. It can close a loop. -/
 structure Latched (G : Type) (X : Iface) where
@@ -335,6 +338,15 @@ theorem par_join {α' β' : Type} {c d c' d' : Nat} {f' : α' → α} {g' : β' 
     (hS : S.Meets (stage c' f')) (hT : T.Meets (stage d' g')) (hJ : J.Meets (join c d f g)) :
     ((S ∥ T) ⋙ J).Meets (join (c'+c) (d'+d) (f ∘ f') (g ∘ g')) :=
   ((hS.par hT).seq hJ).weaken fun _ _ _ ⟨_, ⟨a, b⟩, j⟩ => Join.pre a b j
+
+theorem wire_meets : (Comp.wire Bool (Stream α)).Meets (stage 0 id) := by
+  rintro g ⟨f, b⟩ ⟨f', b'⟩ ⟨_, s, _, r⟩
+  obtain rfl : f' = f := funext r.fwd
+  obtain rfl : b = b' := funext r.bwd
+  exact Stage.refl g _
+
+theorem wire_from {G : Type} {A : Iface} (g : Nat → G) (x : Wires A) : (Comp.wire G A).From () g x x :=
+  ⟨fun _ => (), rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl⟩
 
 /-- A buffer, a transform and a second buffer in a row: whatever leaves is `f` of what entered, in
 order, with none lost or repeated, and everything leaves if the receiver is willing. -/

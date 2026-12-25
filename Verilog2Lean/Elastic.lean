@@ -344,6 +344,38 @@ theorem Inside.flow (i : Inside v c a k) (y : Ports) (put : Expr 1) (data : Expr
 
 end Reading
 
+/-- The reset is active. -/
+def active (reset : Nat) (high : Bool) : Expr 1 := if high then .input reset else .inv (.input reset)
+
+theorem active_eval (reset : Nat) (high : Bool) (e : Env) : (active reset high).eval e = 1 ↔ ((e 1 reset == 1) == high) = true := by
+  have : ∀ (x : BitVec 1), (x = 1 ↔ ((x == 1) == true) = true) ∧ (~~~x = 1 ↔ ((x == 1) == false) = true) := by decide
+  cases high
+  · exact (this _).2
+  · exact (this _).1
+
+/-- The rules follow from a checked claim that starts with a reset, and from a check of one reset cycle. -/
+theorem ruled_of {n : Netlist} {lo top reset : Nat} {high : Bool} {count : Expr c} {rules : List Fact} {k : Claim} {p : Proof}
+    (sh : shaped n lo top = true) (always : k.always = []) (start : k.start = [] ∨ k.start = [active reset high]) (first : k.first ≤ 1)
+    (laws : ∀ s u, k.Assumed n s u → ∀ t, k.first ≤ t → ∀ f ∈ rules, f.Holds 2 (from_ n s u t))
+    (clear : check n p ([active reset high].map (.at 0)) ([Expr.cmp .eq count (.lit 0)].map (.at 1)) = true) :
+    Ruled n reset high count rules where
+  after s u h t late := by
+    refine laws s u ⟨?_, ?_⟩ t (by omega)
+    · intro e he
+      rcases start with z | z
+      · rw [z] at he; cases he
+      · rw [z] at he
+        cases List.mem_singleton.mp he
+        exact (active_eval reset high _).mpr h
+    · intro _ e he; rw [always] at he; cases he
+  clear s u t h := eq_eval.mp (after sh clear s u t (by
+    intro e he
+    cases List.mem_singleton.mp he
+    exact (active_eval reset high _).mpr h) _ (List.mem_singleton.mpr rfl))
+
+/-- The expression that is the wire itself computes the identity. -/
+theorem fn_id {w i : Nat} : (Expr.input i : Expr w).fn w = id := by funext x; simp [Expr.fn, Expr.eval]
+
 /-! ## Blocks with one stream in and one out -/
 
 /-- What to prove about a block with input `x` and output `y` that applies `fn` to each word. -/
