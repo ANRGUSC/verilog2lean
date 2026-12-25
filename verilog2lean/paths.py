@@ -83,9 +83,9 @@ class Paths:
     def open(self, t):
         """The term with an unnamed gate at its top replaced by what it computes."""
         while True:
-            if t[0] == "input" and t[2] not in self.width and t[2] in self.gates:
+            if t[0] == "input" and t[2] not in self.name and t[2] in self.gates:
                 t = self.gates[t[2]]
-            elif t[0] == "slice" and t[3][0] == "input" and t[3][2] not in self.width and t[3][2] in self.gates:
+            elif t[0] == "slice" and t[3][0] == "input" and t[3][2] not in self.name and t[3][2] in self.gates:
                 t = cut(self.gates[t[3][2]], t[2], t[1])
             elif t[0] == "slice":
                 u = cut(t[3], t[2], t[1])
@@ -103,7 +103,7 @@ class Paths:
             raise Long
         t = self.open(t)
         if t[0] in ("input", "lit"):
-            if t[0] == "input" and t[2] not in self.width:
+            if t[0] == "input" and t[2] not in self.name:
                 raise Long
             return t
         t = tuple(self.spelled(x, room) if type(x) is tuple else x for x in t)

@@ -5,8 +5,8 @@ any. All assumptions of the source hold in all its samples. Random runs come
 first, then a solver looks for runs of growing length. Lean's kernel can check
 each run (Verilog2Lean/Witness.lean), so neither search needs trust."""
 import random
-import time
 
+from .clock import clock
 from .expr import Unsupported
 from .mine import Fact, const, eq, no, wire
 from .refute import Limit
@@ -37,8 +37,8 @@ class Falsifier:
 
     def simulated(self, goals, seconds, seed=5):
         """Failures on random runs, the shortest for each goal."""
-        out, deadline, place = {}, time.monotonic() + seconds, self.sim.place
-        while len(out) < len(goals) and time.monotonic() < deadline:
+        out, deadline, place = {}, clock() + seconds, self.sim.place
+        while len(out) < len(goals) and clock() < deadline:
             runs = self.sim.runs(self.start, self.initial, count=8, length=60, seed=seed)
             seed += 1
             if not runs:
@@ -54,7 +54,7 @@ class Falsifier:
 
     def solved(self, goals, seconds):
         """Failures that the solver finds, with the depth that it searched completely."""
-        out, deadline, done, rng = {}, time.monotonic() + seconds, 0, random.Random(3)
+        out, deadline, done, rng = {}, clock() + seconds, 0, random.Random(3)
         for k in DEPTHS:
             left = [i for i in goals if i not in out]
             if not left:
@@ -74,11 +74,11 @@ class Falsifier:
             clauses, variables, table, lits = self.p.encode(a, k)
             fixed = [l for key, l in lits.items() if type(key[0]) is str]
             while left:
-                if time.monotonic() > deadline:
+                if clock() > deadline:
                     return out, done
                 try:
                     model = self.p.ask(clauses, variables, fixed, [lits[i, f] ^ 1 for i in left for f in frames],
-                                       max(1, deadline-time.monotonic()))
+                                       max(1, deadline-clock()))
                 except Limit:
                     return out, done
                 if model is None:
@@ -191,11 +191,11 @@ def falsify(circuit, prover, starts, names, seconds, certify=True):
         # Any state is possible at first. A failure from an odd one says little.
         return searcher, [], 0
     runs, depth = searcher.search(ids, seconds*.6)
-    out, stop = [], time.monotonic() + seconds*.4
+    out, stop = [], clock() + seconds*.4
     for r in runs:
         proof = None
         try:
-            if certify and time.monotonic() < stop:
+            if certify and clock() < stop:
                 proof = searcher.proof(r)
         except (Limit, Unsupported, RecursionError):
             pass

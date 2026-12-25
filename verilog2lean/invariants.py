@@ -23,6 +23,7 @@ import subprocess
 import time
 
 from .expr import Unsupported, numeral
+from .clock import clock
 from .confirm import replayed
 from .falsify import falsify, lean as lean_failure, told
 from .frontend import digest
@@ -263,9 +264,9 @@ class Explorer:
 
     def discover(self, limit=GROUPS, seconds=60):
         """Nontrivial invariants. A joint set must say more than its parts."""
-        started, found, single = time.monotonic(), [], {}
+        started, found, single = clock(), [], {}
         for group in self.groups():
-            if len(found) >= limit or time.monotonic() - started > seconds:
+            if len(found) >= limit or clock() - started > seconds:
                 break
             result = self.explore(group)
             if result is None:
@@ -283,7 +284,7 @@ class Explorer:
 
     def goals(self, seconds=60, proved=()):
         """Further assertions, each with registers whose reachable set implies it."""
-        started, already, proved, open_goals = time.monotonic(), proved, [], []
+        started, already, proved, open_goals = clock(), proved, [], []
         rows = {r["name"]: r for r in self.c.info["outputs"]}
         for check in self.c.info["checks"]:
             if check["flavor"] != "assert" or check["output"] in already:
@@ -291,7 +292,7 @@ class Explorer:
             row, done = rows[check["output"]], False
             t = self.outputs[row["id"]]
             for group in self.supports(t):
-                if done or time.monotonic() - started > seconds:
+                if done or clock() - started > seconds:
                     break
                 result = self.explore(group, (row["id"],)) if group else self.immediate(t)
                 if result is None:
@@ -408,7 +409,7 @@ class Explorer:
 class Findings:
     """Everything that is known about a circuit before Lean checks it."""
     def __init__(self, circuit, seconds=90, exact=GROUPS):
-        started = time.monotonic()
+        started = clock()
         self.c, self.explorer, self.behaviour, self.proofs = circuit, Explorer(circuit), None, {}
         self.trouble = None
         try:
@@ -420,7 +421,7 @@ class Findings:
         except (Limit, Unsupported, RecursionError, MemoryError) as e:
             # The exact method below still works without the solver.
             self.behaviour, self.trouble = None, f"{type(e).__name__}: {e}"[:300]
-        left = max(5, seconds - (time.monotonic()-started))
+        left = max(5, seconds - (clock()-started))
         self.reset, self.reset_text = self.explorer.resets_all(), None
         if self.reset:
             prover = self.behaviour.prover if self.behaviour else Prover(circuit)

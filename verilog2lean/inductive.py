@@ -7,8 +7,8 @@ form a group, and a question about a group holds only the logic behind its regis
 facts about the registers that this logic reads. A group that is too hard loses only its own
 facts. The union of two sets that are each preserved is preserved too, so no result is lost."""
 from collections import deque
-import time
 
+from .clock import clock
 from .mine import ASSERTED
 from .refute import Limit
 
@@ -136,7 +136,7 @@ class Engine:
             g.facts = [f for f in g.facts if id(f) in live]
             if not g.facts:
                 continue
-            left = deadline - time.monotonic()
+            left = deadline - clock()
             if left < -3 or left < 0 and g.system is None:
                 drop([id(f) for f in g.facts], g)
                 continue
@@ -172,9 +172,9 @@ class Engine:
         while g.facts:
             goals = [f for f in g.facts if id(f) in live]
             units = [lits["given", id(f)] for f in g.given if id(f) in live or id(f) in known]
-            began = time.monotonic()
+            began = clock()
             model = p.ask(clauses, top, fixed + units, [lits["goal", id(f)] ^ 1 for f in goals], seconds)
-            g.seconds = time.monotonic() - began
+            g.seconds = clock() - began
             if model is None:
                 break
             bad = {id(f) for f in goals if not p.true(model, lits["goal", id(f)])}
@@ -184,12 +184,12 @@ class Engine:
 
     def replay(self, g, live, known, table, model):
         """Follow a counterexample and variants of it in the simulator, which often refutes more guesses."""
-        p, bad, tried, deadline = self.p, set(), 0, time.monotonic() + max(.02, min(.3, 2*g.seconds))
+        p, bad, tried, deadline = self.p, set(), 0, clock() + max(.02, min(.3, 2*g.seconds))
         if g.judges is None:
             g.judges = p.judge(g.given), p.judge(g.facts)
         before, after = g.judges
         for n, (state, u, w) in enumerate(p.variants(table, model, 2, self.rng, 120)):
-            if n % 8 == 7 and time.monotonic() > deadline:
+            if n % 8 == 7 and clock() > deadline:
                 break
             view, following = p.sim.cycle(state, u)
             if not p.assumptions(view) or any(id(f) in live or id(f) in known for f in before.one(view)):
@@ -207,7 +207,7 @@ class Engine:
         todo = deque(self.grouped(facts))
         while todo:
             g = todo.popleft()
-            left = deadline - time.monotonic()
+            left = deadline - clock()
             if left < 0:
                 break
             begin = p.opening(option.start, option.initial, g.facts, 1, option.hold)
@@ -295,7 +295,7 @@ class Engine:
         p, out, todo = self.p, [], deque(self.together(facts))
         while todo:
             goals, state = todo.popleft()
-            left = deadline - time.monotonic()
+            left = deadline - clock()
             if left < .3:
                 break
             given = self.useful(state, invariant)
@@ -313,7 +313,7 @@ class Engine:
                         break
                     bad = {id(f) for f in live if not p.true(model, lits[id(f)])} | self.betray(judge, premise, table, model)
                     live = [f for f in live if id(f) not in bad]
-                    if time.monotonic() > deadline:
+                    if clock() > deadline:
                         raise Limit
                 out += live
             except Limit:
@@ -325,7 +325,7 @@ class Engine:
 
     def betray(self, judge, premise, table, model):
         """Facts that fail on variants of a counterexample."""
-        p, bad, deadline = self.p, set(), time.monotonic() + .1
+        p, bad, deadline = self.p, set(), clock() + .1
         for state, u, w in p.variants(table, model, 2, self.rng, 60):
             view, following = p.sim.cycle(state, u)
             if not p.assumptions(view) or premise.one(view):
@@ -334,6 +334,6 @@ class Engine:
             later, _ = p.sim.cycle(following, w)
             if p.assumptions(later) and not premise.one(later):
                 bad |= {id(f) for f in judge.two(view, later)}
-            if time.monotonic() > deadline:
+            if clock() > deadline:
                 break
         return bad

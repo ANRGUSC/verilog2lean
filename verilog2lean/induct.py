@@ -8,6 +8,7 @@ from collections import deque, namedtuple
 import random
 import time
 
+from .clock import clock
 from .blast import Blaster, emit, lookup
 from .expr import Unsupported, numeral
 from .inductive import Engine
@@ -238,7 +239,7 @@ class Prover:
     def guided(self, start, initial, rng, count=8, length=40, seconds=8):
         """Runs that meet assumptions which random inputs hardly ever meet. The solver
         completes random suggestions for the inputs to a sample that is allowed."""
-        deadline, sim, out = time.monotonic() + seconds, self.sim, []
+        deadline, sim, out = clock() + seconds, self.sim, []
         begin = self.beginning(start, initial, [])
         a = [(("assume", n), 0, t) for n, t in enumerate(self.assumed)] + [(("begin", n), 0, t) for n, t in enumerate(begin)]
         clauses, variables, table, lits = self.encode(a, 1)
@@ -248,14 +249,14 @@ class Prover:
         def complete(units, wish):
             for share in (1, .7, .4, 0):
                 some = [l for l in wish if rng.random() < share]
-                if time.monotonic() > deadline:
+                if clock() > deadline:
                     return None
                 model = self.ask(clauses, variables, units + some, [65], 5)
                 if model is not None:
                     return model
             return None
         sim.runs(start, initial, count=0)    # Prepare the pools of likely words.
-        while len(out) < count and time.monotonic() < deadline:
+        while len(out) < count and clock() < deadline:
             run, state = [], None
             for t in range(length):
                 u = tuple(sim.word(rng, w, state, i) if w > 1 else int(rng.random() < .5) for i, w in sim.inputs)
@@ -315,7 +316,7 @@ class Prover:
         fixed = [[l for key, l in x[3].items() if type(key[0]) is str] for x in (step, base)]
         stable = 0
         while live and stable < 2:
-            left = deadline - time.monotonic()
+            left = deadline - clock()
             if left < .5:
                 return None
             clauses, variables, _, lits = base if stable else step
@@ -352,11 +353,11 @@ class Prover:
         lemmas, dead, known = {}, set(), {}
         closed = False
         for turn in range(rounds):
-            if time.monotonic() > deadline:
+            if clock() > deadline:
                 break
             units = [x for x, _ in live.values()]
             # Without an answer in time the whole attempt ends, by Limit.
-            model = self.ask(clauses, top, units, [y ^ 1 for _, y in live.values()], max(1, deadline-time.monotonic()))
+            model = self.ask(clauses, top, units, [y ^ 1 for _, y in live.values()], max(1, deadline-clock()))
             if model is None:
                 closed = True
                 break
@@ -439,7 +440,7 @@ class Prover:
         fixed = [l for key, l in lits.items() if len(key) == 3]
         index = {id(f): n for n, f in enumerate(live)}
         while live:
-            left = deadline - time.monotonic()
+            left = deadline - clock()
             if left < .2:
                 return None
             model = self.ask(clauses, variables, fixed, [lits[index[id(f)],] ^ 1 for f in live], min(20, left+1))
@@ -466,7 +467,7 @@ class Prover:
                 kept = self.implied(group, invariant, given, deadline, rng)
             except Limit:
                 kept = None
-            if kept is None and len(group) > 1 and time.monotonic() < deadline:
+            if kept is None and len(group) > 1 and clock() < deadline:
                 todo[:0] = [group[:len(group)//2], group[len(group)//2:]]
             elif kept is None or len(kept) < len(group):
                 return False
@@ -487,7 +488,7 @@ class Prover:
         clauses += [(l,) for key, l in lits.items() if len(key) == 3]
         keep = set(range(len(facts)))
         for n in sorted((n for n in keep if facts[n].rank != ASSERTED), key=lambda n: (facts[n].rank, -len(facts[n].text), -n)):
-            if time.monotonic() > deadline:
+            if clock() > deadline:
                 break
             try:
                 model = self.ask(clauses, variables, [lits[m,] for m in keep if m != n], [lits[n,] ^ 1], 2)
@@ -638,13 +639,13 @@ def discover(circuit, starts, seconds=60, seed=1):
         return None
     prover, rng = Prover(circuit), random.Random(seed)
     engine = Engine(prover, rng)
-    deadline, best = time.monotonic() + seconds, None
+    deadline, best = clock() + seconds, None
     options = beginnings(circuit, starts, prover.next)
     for n, option in enumerate(options):
-        left = deadline - time.monotonic()
+        left = deadline - clock()
         if best and left < seconds*.2:
             break
-        result = explore(prover, engine, option, time.monotonic() + left*(.65 if n+1 < len(options) else 1), seed)
+        result = explore(prover, engine, option, clock() + left*(.65 if n+1 < len(options) else 1), seed)
         if result and result.score and (best is None or result.score > best.score):
             best = result
     return best
@@ -659,12 +660,12 @@ def explore(prover, engine, option, deadline, seed):
     runs = [r for r in runs if len(r) > first]
     if not runs:
         return None     # No run meets the assumptions, so every claim would be empty.
-    share = lambda part: time.monotonic() + max(0, deadline-time.monotonic())*part
+    share = lambda part: clock() + max(0, deadline-clock())*part
     miner = Miner(prover.c, sim, runs, first, option.start)
-    began = time.monotonic()
+    began = clock()
     queues = [(q, screen(sim, laws(q), runs, first)) for q in Finder(miner).find()]
     queues = [(q, rows) for q, rows in queues if len(rows) == len(laws(q))]
-    deadline += time.monotonic() - began    # Looking for queues does not shorten the rest.
+    deadline += clock() - began    # Looking for queues does not shorten the rest.
     asserted = miner.assertions() if option.start or option.initial is not None else []
     hints = [f for q, rows in queues for f in [*(x for x in rows if not x.step), *q["extra"]]]
     guesses = prover.affordable(screen(sim, asserted + hints + miner.invariants(), runs, first))
@@ -678,21 +679,21 @@ def explore(prover, engine, option, deadline, seed):
     here = {id(f) for f in invariant}
     missing, end = [f for f in goals if id(f) not in here], share(.5)
     for k, goal in enumerate(missing):
-        left = end - time.monotonic()
+        left = end - clock()
         if left < 2:
             break
         if id(goal) in {id(f) for f in invariant}:
             continue
         atoms, full = miner.conditions_for(prover, [goal])
         more = attempt(prover.strengthen, engine, engine.related([goal], invariant), [goal], atoms, full, option,
-                       time.monotonic() + max(2, left/(len(missing)-k)), rng)
+                       clock() + max(2, left/(len(missing)-k)), rng)
         if more and any(f is goal for f in more):
             invariant = union(invariant, more)
     level, shallow = 1, [(invariant, 1)]
     for deeper in (3, 8):
         here = {id(f) for f in invariant}
         missing = [f for f in missing if id(f) not in here]
-        if not missing or deadline-time.monotonic() < 4:
+        if not missing or deadline-clock() < 4:
             break
         more = attempt(prover.deepen, invariant, missing, option.start, option.initial, deeper, share(.4), first, option.hold)
         if more is not None and len(more) > len(invariant):
@@ -764,7 +765,7 @@ class Finisher:
         return [(("always", f, n), ("at", f, t)) for f in range(k) for n, t in enumerate(self.p.assumed)]
 
     def prove(self, group):
-        r, p, left = self.r, self.p, lambda: max(1, min(60, self.deadline-time.monotonic()))
+        r, p, left = self.r, self.p, lambda: max(1, min(60, self.deadline-clock()))
         pool = sorted(self.engine.related(group, list(self.live.values())), key=lambda f: self.order[id(f)])
         rows = self.always(r.depth+1) + [((k, id(f)), ("at", k, f.term)) for k in range(r.depth) for f in pool]
         step = certify(p, r.depth+1, [x for _, x in rows], [("at", r.depth, f.term) for f in group], left(), [key for key, _ in rows])
@@ -797,11 +798,11 @@ class Finisher:
                 if not group:
                     continue
                 try:
-                    if self.deadline < time.monotonic():
+                    if self.deadline < clock():
                         raise Limit("no time")
                     self.parts.append(self.prove(group))
                 except (Limit, Unsupported):
-                    if len(group) > 1 and self.deadline > time.monotonic():
+                    if len(group) > 1 and self.deadline > clock():
                         todo += [group[:len(group)//2], group[len(group)//2:]]
                     else:
                         todo += self.drop(group)
@@ -830,7 +831,7 @@ def layout(result):
 def finish(result, seconds=60):
     """Proofs of the start, the step and the groups of relations. Facts whose proof
     would be too long for the kernel are dropped from the result."""
-    p, deadline, done, before = result.prover, time.monotonic() + seconds, {}, len(result.invariant)
+    p, deadline, done, before = result.prover, clock() + seconds, {}, len(result.invariant)
     engine = result.engine = result.engine or Engine(p, random.Random(1))
     if result.invariant:
         asserted, best = lambda facts: sum(f.rank == ASSERTED for f in facts), None
@@ -839,11 +840,11 @@ def finish(result, seconds=60):
             if best and asserted(facts) <= asserted(best[0]):
                 continue
             result.invariant, result.depth = facts, depth
-            done = Finisher(result, time.monotonic() + seconds*.6).run()
+            done = Finisher(result, clock() + seconds*.6).run()
             if best is None or asserted(result.invariant) > asserted(best[0]):
                 best = result.invariant, result.depth, result.parts, done
         result.invariant, result.depth, result.parts, done = best
-    deadline = max(deadline, time.monotonic() + seconds*.3)
+    deadline = max(deadline, clock() + seconds*.3)
     if len(result.invariant) != before:
         result.relations = engine.follow(result.relations, result.invariant, deadline)
     n, m = len(p.assumed), len(result.invariant)
@@ -860,12 +861,12 @@ def finish(result, seconds=60):
             rows += [(k*(n+m) + n + place[id(f)], ("at", k, f.term)) for k, f in engine.useful(state, result.invariant)]
             rows.sort(key=lambda x: x[0])
             try:
-                proof = certify(p, 2, [x for _, x in rows], goals, max(1, min(20, deadline-time.monotonic())), [key for key, _ in rows])
+                proof = certify(p, 2, [x for _, x in rows], goals, max(1, min(20, deadline-clock())), [key for key, _ in rows])
             except (Limit, Unsupported):
                 proof = None
             if proof is not None and proof.work <= room:
                 out.append((group, proof))
-            elif len(group) > 1 and time.monotonic() < deadline:
+            elif len(group) > 1 and clock() < deadline:
                 groups[:0] = [group[:len(group)//2], group[len(group)//2:]]
             elif whole:
                 return None
@@ -1025,7 +1026,7 @@ def term(t):
 def follows(prover, facts, claim):
     """Whether facts about one sample imply another, without the circuit."""
     left = [f for f in facts if not f.step]
-    keep = prover.distinct([Fact(claim, "", rank=0)], left, time.monotonic()+5) if left else [claim]
+    keep = prover.distinct([Fact(claim, "", rank=0)], left, clock()+5) if left else [claim]
     return not keep
 
 

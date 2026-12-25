@@ -11,8 +11,8 @@ tries readings of the buffers of a circuit and keeps one that fits all samples:
 `laws` gives the conditions of Verilog2Lean/Queue.lean for a reading. The solver
 and Lean decide whether they hold."""
 import re
-import time
 
+from .clock import clock
 from .mine import Fact, bits, const, eq, no, shifted
 
 LINE = 16       # Most words of a line, where every word depends on every other.
@@ -66,14 +66,14 @@ class Reading:
 
 class Finder:
     def __init__(self, miner, seconds=6, limit=4):
-        self.m, self.limit, self.stop = miner, limit, time.monotonic() + seconds
+        self.m, self.limit, self.stop = miner, limit, clock() + seconds
         self.w, self.name, self.columns, self.width = miner.w, miner.name, miner.columns, miner.width
         self.ones = [j for j in dict.fromkeys([*miner.inputs, *miner.named, *miner.registers, *miner.outputs])
                      if self.width[j] == 1 and j not in {j for j, _ in miner.resets}]
         self.following = {i: miner.spelled(e.tree) for i, e in miner.c.bindings["next"] if self.width[i] <= 16}
 
     def late(self):
-        return time.monotonic() > self.stop
+        return clock() > self.stop
 
     def find(self):
         out, seen = [], set()
