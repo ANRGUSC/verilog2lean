@@ -70,9 +70,13 @@ def number(v):
     return str(v) if v < 1 << 20 else hex(v)
 
 
+_digits = bytes.maketrans(b"\0\1", b"01")
+
+
 def bits(flags):
-    data = "".join("1" if x else "0" for x in reversed(flags))
-    return int(data, 2) if data else 0
+    """The positions of true values as the bits of a number."""
+    data = bytes(map(bool, flags)).translate(_digits)
+    return int(data[::-1], 2) if data else 0
 
 
 class Miner:

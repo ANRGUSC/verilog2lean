@@ -158,7 +158,7 @@ def told(sim, run):
 
 def lean(falsifier, run, proof, n, name="failure"):
     """Lean text for one counterexample, with the names of its theorems."""
-    from .induct import comment, listed, term, uses
+    from .induct import comment, listed, term
     from .expr import numeral
     state, rows, start, (parts, steps, _, _) = proof
     mine, p = f"{name}_{n}", falsifier.p
@@ -168,7 +168,7 @@ def lean(falsifier, run, proof, n, name="failure"):
            f"  inputs := {listed(listed(map(row, r)) for r in rows)}",
            f"def {mine}_always : List (Expr 1) := {listed(map(term, falsifier.assumed))}",
            f"def {mine}_start : List (Expr 1) := {listed(map(term, start))}",
-           f"def {mine}_proof : Proof := ⟨{uses(parts)},\n  {steps}⟩",
+           f"def {mine}_proof : Proof := ⟨{parts},\n  {steps}⟩",
            f"theorem {mine}_shape : shaped design {lo} {top} = true := by decide +kernel",
            f"theorem {mine}_proper : {mine}.proper design {lo} = true := by decide +kernel",
            f"theorem {mine}_given : check design {mine}_proof {mine}.facts (aims {mine}_always {mine}_start {term(wire(1, run.goal))} {run.last}) = true := by",

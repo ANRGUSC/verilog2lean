@@ -11,7 +11,8 @@ from .blast import Blaster, emit, lookup
 from .expr import Unsupported, numeral
 from .mine import implies, ASSERTED, Fact, Miner, const, eq, no, shifted, wire
 from .queues import Finder, laws
-from .refute import Limit, SPARE, lean_steps, solve
+from .refute import Clauses, Limit, SPARE, lean_steps, solve
+from .slim import slim
 from .simulate import Coder, HELPERS, Simulator, named_wires
 from .sweep import settled
 
@@ -178,7 +179,7 @@ class Prover:
         for key, f, t in facts:
             word, o = b.blast(lookup(table, k, (("at", f) if f is not None else ("over",))), t, o)
             lits[key] = word[-1]
-        return b.out, o, table, lits
+        return Clauses(b.out), o, table, lits
 
     def sample(self, table, model, k, f, rng):
         """State and inputs of one sample in a solver model. Bits without a variable are random."""
@@ -194,7 +195,7 @@ class Prover:
 
     def ask(self, clauses, variables, units, goal, seconds=20):
         self.calls += 1
-        return solve(clauses + [(u,) for u in units] + [tuple(goal)], seconds, variables=variables)[0]
+        return solve(clauses, seconds, variables=variables, more=[*((u,) for u in units), tuple(goal)])[0]
 
     @staticmethod
     def true(model, l):
@@ -402,7 +403,7 @@ class Prover:
         a += [(("atom", f, n), f, x.term) for f in (0, 1) for n, x in enumerate(atoms)]
         a += [(("assume", f, n), f, t) for f in (0, 1) for n, t in enumerate(self.assumed)]
         clauses, top, _, lits = self.encode(a, 2)
-        clauses = clauses + [(l,) for key, l in lits.items() if key[0] == "assume"]
+        clauses += [(l,) for key, l in lits.items() if key[0] == "assume"]
         at = [[lits["atom", f, n] for n in range(len(atoms))] for f in (0, 1)]
         live = {n: (lits[n, 0], lits[n, 1]) for n in range(len(base))}      # Literals before and after the step.
         lemmas, dead, known = {}, set(), {}
@@ -561,7 +562,7 @@ class Prover:
             clauses, variables, _, lits = self.encode(a, 2)
         finally:
             self.gates, self.outputs, self.next = gates, outputs, following
-        clauses = clauses + [(l,) for key, l in lits.items() if len(key) == 3]
+        clauses += [(l,) for key, l in lits.items() if len(key) == 3]
         keep = set(range(len(facts)))
         for n in sorted((n for n in keep if facts[n].rank != ASSERTED), key=lambda n: (facts[n].rank, -len(facts[n].text), -n)):
             if time.monotonic() > deadline:
@@ -803,14 +804,18 @@ GROUP = 48          # Facts about one or two samples in one theorem.
 
 
 def certify(p, k, given, goals, seconds):
-    """A proof that the given facts imply the goals, as (uses, Lean text, clauses, work).
-    Work counts the hints, and twice the literals of derived clauses."""
-    parts = p.cone([(f[1] if f[0] == "at" else None, f[-1]) for f in given + goals], k)
-    clauses, _ = emit(k, p.jobs(parts) + [("given", f) for f in given] + [("goal", f) for f in goals])
+    """A proof that the given facts imply the goals, as (Lean text of what it uses, Lean text of
+    its steps, clauses, work). Work counts the clauses, the hints, and twice the literals of derived clauses."""
+    parts, rows = p.cone([(f[1] if f[0] == "at" else None, f[-1]) for f in given + goals], k), []
+    clauses, _ = emit(k, p.jobs(parts) + [("given", f) for f in given] + [("goal", f) for f in goals], rows)
     model, steps = solve(clauses, seconds, proof=True)
     if model is not None:
         raise Unsupported("the facts do not follow from the premises")
-    return parts, lean_steps(steps, clauses), len(clauses), sum(len(h) + 2*len(c) for c, h in steps)
+    premises, less = range(len(given)), slim(p, k, parts, given, goals, steps, clauses, rows)
+    if less:
+        parts, premises, steps, clauses = less
+    gaps = [n - m - 1 for m, n in zip([-1, *premises], premises)]
+    return f"{uses(parts)}, {gaps}", lean_steps(steps, clauses), len(clauses), len(clauses)//4 + sum(len(h) + 2*len(c) for c, h in steps)
 
 
 def essential(result, seconds):
@@ -823,12 +828,14 @@ def essential(result, seconds):
         skip = len(given)
         given += [("at", k, f.term) for k in range(depth) for f in facts]
         goals = [("at", depth, facts[n].term) for n in sorted(todo)]
-        parts, marks = p.cone([(f[1], f[2]) for f in given + goals], depth+1), []
-        clauses, _ = emit(depth+1, p.jobs(parts) + [("given", f) for f in given] + [("goal", f) for f in goals], marks)
+        parts, rows = p.cone([(f[1], f[2]) for f in given + goals], depth+1), []
+        jobs = p.jobs(parts)
+        clauses, _ = emit(depth+1, jobs + [("given", f) for f in given] + [("goal", f) for f in goals], rows)
         model, steps = solve(clauses, deadline-time.monotonic(), proof=True)
         if model is not None:
             return None
         used = {h for _, hints in steps for h in hints}
+        marks = [len(clauses)-x[1] for x in rows[len(jobs):len(jobs)+len(given)]]     # The clause that states each premise.
         todo = {(n-skip) % len(facts) for n, m in enumerate(marks) if n >= skip and m in used} - keep
         keep |= todo
     return None if todo else [facts[n] for n in sorted(keep)]
@@ -962,7 +969,7 @@ def lean_reset(prover, reset, said, seconds=30, name="reset"):
     return "\n".join([
         comment(said), f"def {name}_when : List (Expr 1) := {listed(map(term, begin))}",
         f"def {name}_values : List (Expr 1) := {listed(map(term, values))}",
-        f"def {name}_proof : Proof := ⟨{uses(parts)},\n  {steps}⟩",
+        f"def {name}_proof : Proof := ⟨{parts},\n  {steps}⟩",
         f"theorem {name}_shape : shaped design {lo} {top} = true := by decide +kernel",
         f"theorem {name}_given : check design {name}_proof ({name}_when.map (.at 0)) ({name}_values.map (.at 1)) = true := by decide +kernel",
         f"theorem {name}_after (s : Env) (u : Nat → Env) (t : Nat) (h : ∀ e ∈ {name}_when, e.eval (trace design s u t) = 1) :",
@@ -1130,7 +1137,7 @@ def lean(result, done, name="behaviour"):
            f"theorem {name}_shape : shaped design {lo} {top} = true := by decide +kernel"]
     names, rows = [f"{name}_shape"], []
     for part, (parts, steps, _, _) in done.items():
-        out.append(f"def {name}_{part}_proof : Proof := ⟨{uses(parts)},\n  {steps}⟩")
+        out.append(f"def {name}_{part}_proof : Proof := ⟨{parts},\n  {steps}⟩")
     context = f"(s : Env) (u : Nat → Env) (h : {name}.Assumed design s u) (t : Nat)"
     late = f" (late : {name}.first ≤ t)" if result.invariant else ""
     if result.invariant:

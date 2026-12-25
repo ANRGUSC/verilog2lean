@@ -13,16 +13,9 @@ and Lean decide whether they hold."""
 import re
 import time
 
-from .mine import Fact, const, eq, no, shifted
+from .mine import Fact, bits, const, eq, no, shifted
 
 LINE = 16       # Most words of a line, where every word depends on every other.
-
-
-def bits(values):
-    out = 0
-    for k, v in enumerate(values):
-        out |= int(bool(v)) << k
-    return out
 
 
 def laws(q):

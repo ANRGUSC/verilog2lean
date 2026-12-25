@@ -181,29 +181,29 @@ def lookup(table, k, fact):
     return (lambda i: table[k*i + fact[1]]) if fact[0] == "at" else table.__getitem__
 
 
-def emit(k, jobs, given=None):
+def emit(k, jobs, trace=None):
     """Clauses of a job list and the next free variable, as Verilog2Lean.Induct.emit.
-    A list passed as `given` receives the clause numbers of the given facts."""
+    A list passed as `trace` receives a row for each job: its first and last clause in the order of
+    creation, its first and last variable, and the literals of its value."""
     b, o, table, goals = Blaster(), 33, {}, []
     for job in jobs:
-        kind = job[0]
+        kind, clause, variable = job[0], len(b.out), o
         if kind == "free":
             _, w, f, i = job
-            table[k*i+f] = [2*(o+j) for j in range(w)]
+            word = table[k*i+f] = [2*(o+j) for j in range(w)]
             o += w
         elif kind == "wire":
             _, w, f, i, src, t = job
-            table[k*i+f], o = b.blast(lambda j: table[k*j+src], t, o)
+            word, o = b.blast(lambda j: table[k*j+src], t, o)
+            table[k*i+f] = word
         else:
             word, o = b.blast(lookup(table, k, job[1]), job[1][-1], o)
             if kind == "given":
-                if given is not None:
-                    given.append(len(b.out))
                 b.out.append((word[-1],))
             else:
                 goals.append(word[-1] ^ 1)
+        if trace is not None:
+            trace.append((clause, len(b.out), variable, o, word))
     b.out.append(tuple(goals))
     b.out.reverse()
-    if given is not None:
-        given[:] = [len(b.out)-1-n for n in given]
     return b.out, o

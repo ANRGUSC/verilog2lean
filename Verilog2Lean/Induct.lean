@@ -487,8 +487,38 @@ noncomputable def unroll (n : Netlist) (cs : List Use) (rest : List Job) : Nat �
     @List.rec Use (fun _ => List Job) (ih (Nat.succ f)) (fun _ _ _ =>
       onto (fun g : Binding => .wire g.width (Nat.succ f) g.id f g.rhs) (chosen n.next c.next) (ih (Nat.succ f))) cs) cs
 
+/-- Some members of a list: skip g of them, take one, and go on with the next number. -/
+noncomputable def pick (ps : List α) : Nat → List Nat → List α :=
+  @List.rec α (fun _ => Nat → List Nat → List α) (fun _ _ => [])
+    (fun p _ ih g gs => @Nat.rec (fun _ => List α)
+      (p :: @List.rec Nat (fun _ => List α) [] (fun g gs _ => ih g gs) gs) (fun g _ => ih g gs) g) ps
+
+theorem pick_mem {ps : List α} {g : Nat} {gs : List Nat} : ∀ q ∈ pick ps g gs, q ∈ ps := by
+  induction ps generalizing g gs with
+  | nil => intro q h; cases h
+  | cons p ps ih =>
+    intro q h
+    cases g with
+    | succ g => exact List.mem_cons_of_mem _ (ih q h)
+    | zero =>
+      rcases List.mem_cons.mp h with e | h
+      · subst e; exact List.mem_cons_self ..
+      · cases gs with
+        | nil => cases h
+        | cons g gs => exact List.mem_cons_of_mem _ (ih q h)
+
+noncomputable def picked (ps : List α) (gs : List Nat) : List α :=
+  @List.rec Nat (fun _ => List α) [] (fun g gs _ => pick ps g gs) gs
+
+theorem picked_mem {ps : List α} {gs : List Nat} : ∀ q ∈ picked ps gs, q ∈ ps := by
+  cases gs with
+  | nil => intro q h; cases h
+  | cons g gs => exact pick_mem
+
 structure Proof where
   uses : List Use
+  /-- The premises that the proof needs, each by the number of premises skipped before it. -/
+  needs : List Nat
   steps : Steps
 
 noncomputable def jobs (n : Netlist) (uses : List Use) (pre post : List Fact) : List Job :=
@@ -496,7 +526,7 @@ noncomputable def jobs (n : Netlist) (uses : List Use) (pre post : List Fact) : 
 
 /-- The premises imply the goals in every window of consecutive samples. -/
 noncomputable def check (n : Netlist) (p : Proof) (pre post : List Fact) : Bool :=
-  emit p.uses.length (jobs n p.uses pre post) 33 .empty [] [] fun cs => refutes cs p.steps
+  emit p.uses.length (jobs n p.uses (picked pre p.needs) post) 33 .empty [] [] fun cs => refutes cs p.steps
 
 theorem unroll_true {n : Netlist} {lo top : Nat} (sh : Shape n lo top) (k : Nat) {v : Nat → Env}
     (s : Nat → Env) (u : Nat → Env) (shows : ∀ f, v f = view n (s f) (u f))
@@ -545,7 +575,7 @@ theorem check_sound {n : Netlist} {lo top : Nat} (sh : shaped n lo top = true) {
     (fun _ => rfl) (fun _ => rfl)
   intro j hj
   rcases onto_mem.mp hj with ⟨p, m, e⟩ | hj
-  · subst e; exact given_ p m
+  · subst e; exact given_ p (picked_mem p m)
   rcases onto_mem.mp hj with ⟨p, _, e⟩ | hj
   · subst e; trivial
   · cases hj

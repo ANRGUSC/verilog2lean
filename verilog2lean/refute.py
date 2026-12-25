@@ -35,33 +35,59 @@ _solver = None
 SPARE = 32
 
 
-def dimacs(clauses, variables):
-    """Constant literals disappear. A true clause stays in place, so numbers match."""
-    lines = [f"p cnf {max(variables-SPARE, 1)} {len(clauses)}"]
-    for c in clauses:
-        if 65 in c:
-            lines.append("1 -1 0")
-        else:
-            lines.append(" ".join([str(SPARE - (l >> 1) if l & 1 else (l >> 1) - SPARE) for l in c if l != 64] + ["0"]))
-    return "\n".join(lines) + "\n"
+_said = ["", "", ""]
+
+
+def lines(clauses):
+    """The clauses in the solver's format. Constant literals disappear. A true clause stays in
+    place, so numbers match."""
+    top = max((max(c) for c in clauses if c), default=0)
+    while len(_said) <= top:        # The text of each literal, made once.
+        l = len(_said)
+        _said.append("" if l == 64 else f"{SPARE - (l >> 1)} " if l & 1 else f"{(l >> 1) - SPARE} ")
+    said = _said.__getitem__
+    return "".join(["1 -1 0\n" if 65 in c else "".join(map(said, c)) + "0\n" for c in clauses])
+
+
+class Clauses(list):
+    """Clauses for many questions. Their text is made once, and extended with the list."""
+    def __init__(self, items=()):
+        super().__init__(items)
+        self.done, self.texts = 0, []
+
+    def text(self):
+        if self.done < len(self):
+            self.texts.append(lines(self[self.done:]))
+            self.done = len(self)
+        return self.texts
 
 
 class Limit(Exception):
     """The solver gave no answer in time."""
 
 
-def solve(clauses, seconds=20, proof=False, variables=None):
-    """A model as a list of truth values, or None (with proof steps) if there is none."""
+def folder():
+    """Files of the solver stay in memory where the system allows it."""
+    return "/dev/shm" if os.access("/dev/shm", os.W_OK) and shutil.disk_usage("/dev/shm").free > 1 << 30 else None
+
+
+def solve(clauses, seconds=20, proof=False, variables=None, more=()):
+    """A model as a list of truth values, or None (with proof steps) if there is none.
+    `more` has further clauses, for one question about a fixed list."""
     global _solver
     _solver = _solver or solver()
-    for k, c in enumerate(clauses):
+    fixed = clauses if type(clauses) is Clauses else Clauses(clauses)
+    for k, c in enumerate([*([] if type(clauses) is Clauses else fixed), *more]):
         if all(l == 64 for l in c):
             return None, [([], [k])] if proof else None
     if variables is None:
         variables = max((l >> 1 for c in clauses for l in c), default=SPARE)
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(dir=folder()) as tmp:
         cnf, lrat = Path(tmp)/"p.cnf", Path(tmp)/"p.lrat"
-        cnf.write_text(dimacs(clauses, variables))
+        with cnf.open("w") as f:
+            f.write(f"p cnf {max(variables-SPARE, 1)} {len(fixed)+len(more)}\n")
+            f.writelines(fixed.text())
+            f.write(lines(more))
         command = [_solver, "-q", "-t", str(max(1, int(seconds))), str(cnf)]
         if proof:
             command += [str(lrat), "--lrat", "--no-binary"]
@@ -70,9 +96,9 @@ def solve(clauses, seconds=20, proof=False, variables=None):
             model = [False]*(variables+1)
             for line in done.stdout.splitlines():
                 if line.startswith("v"):
-                    for x in line.split()[1:]:
-                        if x[0] != "-" and x != "0":
-                            model[int(x)+SPARE] = True
+                    for x in map(int, line[2:].split()):
+                        if x > 0:
+                            model[x+SPARE] = True
             return model, None
         if done.returncode != 20:
             raise Limit(done.stderr.strip() or "solver limit")
