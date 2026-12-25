@@ -17,8 +17,9 @@ Pipeline: contract holds for the flat circuit: in -> out, at most 9 words inside
 ```
 
 Each line is a Lean theorem about every infinite run. The first three are about each module alone.
-The last is about the whole translated top module. Its proof uses the first three theorems and never
-looks at the registers or gates of a block. So a block can be exchanged, and only its own proof changes.
+The last is about the whole translated top module. It has two parts. The system theorem uses only the first three
+contracts and never looks at the registers or gates of a block. A separate check compares the flat top module
+with the connected blocks. So if you exchange a block, the system theorem stays, and you prove the contract of the new block.
 
 ## The contract
 

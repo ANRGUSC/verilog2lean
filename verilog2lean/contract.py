@@ -28,7 +28,7 @@ from .frontend import Options, elaborate
 from .induct import (GROUP, WORK, Prover, Result, attempt, certify, discover, finish_invariant, lean, listed, term, uses, weight)
 from .blast import emit
 from .lower import Circuit
-from .mine import const, eq, no, shifted, wire
+from .mine import const, eq, shifted, wire
 from .queues import laws
 from .refute import Limit, solve
 from .simulate import leaves

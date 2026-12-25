@@ -6,7 +6,6 @@ an offer on the output changes before it is taken. Lean then proves about the mo
 run exists, so that the block meets no contract of any capacity with this function
 (Verilog2Lean/Breach.lean). At last the run is replayed on the source in Icarus Verilog."""
 from dataclasses import dataclass
-from pathlib import Path
 import random
 import re
 import shutil

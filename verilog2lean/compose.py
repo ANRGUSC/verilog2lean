@@ -12,8 +12,7 @@ The tool
    blocks, with the same wires at the ports (Verilog2Lean/Attach.lean),
 4. derives the contract of the flat circuit from the contracts alone (Compose.lean).
 
-A block can be replaced by any other one that meets a contract. Then only its own proof
-and the comparison in step 3 change."""
+A block can be replaced by any other one that meets a contract. Step 4 stays the same."""
 import argparse
 from dataclasses import dataclass
 import json
@@ -179,7 +178,7 @@ class System:
         end = next(l for l in links if l.receiver[0] is None)
         first, after, merge = chain(links, end)
         if merge is None:
-            self.sources, self.merge = [first], None
+            self.sources = [first]
             self.term, self.contract, self.run, cap, fns = self.series(after)
             self.caps, self.fns = [cap], [fns]
         else:
@@ -191,7 +190,7 @@ class System:
                     raise Unsupported("more than one merge")
                 sides.append(source)
                 parts.append(self.series(blocks, source))
-            self.sources, self.merge = sides, merge
+            self.sources = sides
             a, b, m = *parts, merge
             both = lambda f, g: f"((Comp.par_from _ _ _ _ _ _ _ _ _).mpr ⟨{f}, {g}⟩)"
             joined = f"((Comp.seq_from _ _ _ _ _ _ _).mpr ⟨_, {both(a[2], b[2])}, {self.runs(m)}⟩)"
