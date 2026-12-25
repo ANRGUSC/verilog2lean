@@ -18,13 +18,14 @@ from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
+import random
 import re
 import subprocess
 import time
 
 from .expr import Unsupported
 from .frontend import Options, elaborate
-from .induct import (GROUP, WORK, Prover, Result, certify, discover, finish_invariant, lean, listed, term, uses)
+from .induct import (GROUP, WORK, Prover, Result, attempt, certify, discover, finish_invariant, lean, listed, term, uses, weight)
 from .blast import emit
 from .lower import Circuit
 from .mine import const, eq, no, shifted, wire
@@ -228,6 +229,8 @@ class Sources:
             if width != out:
                 raise Unsupported(f"words of {width} bits enter and words of {out} bits leave: write a module {top}_function")
             return wire(width, 0)
+        if len(c.info["inputs"]) != 1 or len(c.info["outputs"]) != 1:
+            raise Unsupported("a function of words has one input and one output")
         (x,), (y,) = c.info["inputs"], c.info["outputs"]
         if (x["width"], y["width"]) != (width, out):
             raise Unsupported(f"the function maps {x['width']} bits to {y['width']}, but the block {width} to {out}")
@@ -309,6 +312,46 @@ class Search:
             for full in (True, False):
                 yield View(bit(f["id"]) if full else ("inv", 1, bit(f["id"])), [wire(y.width, r["id"])], said=f"{r['name']} if {'' if full else 'not '}{f['name']}")
 
+        for depth in (2, 3):
+            view = self.emptied(depth)
+            if view:
+                yield view
+
+    def emptied(self, depth):
+        """The words that would show, one after the other, if the receiver took them and none came.
+        This reads a small buffer without knowing its registers, unless it has gaps between words."""
+        known, y = {i: e.tree for i, e in self.c.bindings["gates"]}, self.face.output
+        known.update((i, e.tree) for i, e in self.c.bindings["outputs"])
+        def opened(t):
+            """Over registers and inputs only."""
+            if t[0] == "input":
+                if t[2] not in known:
+                    return t
+                if known[t[2]][0] != "input" or known[t[2]][2] in known:
+                    known[t[2]] = opened(known[t[2]])
+                return known[t[2]]
+            out = tuple(opened(x) if type(x) is tuple else x for x in t)
+            if weight(out) > 2000:
+                raise Limit()
+            return out
+        try:
+            still = {self.face.reset: const(1, 1-int(self.face.high)), y.ready: const(1, 1)}
+            still.update((s.valid, const(1, 0)) for s in self.face.inputs)
+            def put(t, table):
+                return table.get(t[2], t) if t[0] == "input" else tuple(put(x, table) if type(x) is tuple else x for x in t)
+            step = {i: put(opened(e.tree), still) for i, e in self.c.bindings["next"]}
+            full, word, count, cells = opened(bit(y.valid)), opened(wire(y.width, y.data)), None, []
+            c = depth.bit_length()
+            for _ in range(depth):
+                count = ("zext", c, full) if count is None else ("bin", c, "add", count, ("zext", c, full))
+                cells.append(word)
+                full, word = put(full, step), put(word, step)
+                if weight(full) + weight(word) > 2000:
+                    raise Limit()
+        except (Limit, RecursionError):
+            return None
+        return View(count, cells, said=f"the next {depth} words that show")
+
     def ranks(self, view):
         yield const(1, 0)
         yield view.count
@@ -338,9 +381,14 @@ class Search:
                 if not self.c.info["registers"]:
                     break
                 self.found = discover(self.c, [self.start], self.seconds)
-                if not self.found or self.found.start != self.start or self.found.depth != 1:
+                if not self.found or self.found.depth != 1:
                     break
                 self.prover, self.invariant = self.found.prover, self.found.invariant
+                if self.found.start != self.start:
+                    # The facts were proved from the declared initial values. Keep those that a reset gives too.
+                    rng, p = random.Random(1), self.prover
+                    kept = attempt(p.entered, self.invariant, self.start, None, time.monotonic()+20, rng)
+                    self.invariant = kept and attempt(p.reachable, kept, time.monotonic()+20, rng) or []
             for view in [stated] if stated else self.views():
                 full = self.settle(view)
                 if full:
