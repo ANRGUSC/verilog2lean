@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.setrecursionlimit(20000)
 from bench.corpus import SPLITS  # noqa: E402
+from bench.notices import notices  # noqa: E402
 from bench.simulate import call, compare  # noqa: E402
 from verilog2lean.automatic import automatic  # noqa: E402
 from verilog2lean.expr import Unsupported  # noqa: E402
@@ -171,6 +172,19 @@ def main():
     if sealed(args.split):
         shutil.rmtree(out / "work", ignore_errors=True)
     print(json.dumps(summary, indent=1))
+    notices("Totals", [json.dumps(summary)])
+    if not sealed(args.split):
+        notices("To explain", [brief(r) for r in rows if brief(r)])
+
+
+def brief(row):
+    """One line for a design that needs a look."""
+    sim = row.get("simulation", {})
+    if row["grade"] == "refused":
+        return f"{row['id']} refused {row['error'][-160:]!r}"
+    if row["grade"] == "accepted despite a conflict" or sim.get("status", "agree") not in ("agree", "agree up to open bits", "skipped"):
+        return " ".join([row["id"], row["grade"], row["front_end"], sim.get("status", ""), *map(str, (sim.get("ports", ""), sim.get("first", ""), sim.get("detail", "")[-120:]))])
+    return None
 
 
 if __name__ == "__main__":

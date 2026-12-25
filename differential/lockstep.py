@@ -13,10 +13,12 @@ from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
+from random import Random
 import subprocess
 import time
 
 import z3
+import z3.z3util
 
 from verilog2lean.lower import LATCH
 from verilog2lean.simulate import HELPERS, Simulator
@@ -329,13 +331,13 @@ def judge(c, case, trace, seconds=20):
         return out
     solver = z3.Solver()
     solver.set("timeout", 2000)
-    memo = {}
-    for place, bit in open_bits:
-        key = bit.get_id()
-        if key not in memo:
-            memo[key] = all(solver.check(bit == v) != z3.unsat for v in (0, 1))
-        if not memo[key]:
-            out.fixed.append(place)
+    # Random runs show most of the open bits. The solver looks at the rest.
+    seen = sample(sym, steps, start, words, [place for place, _ in open_bits], case) if open_bits else []
+    fixed = set()
+    for k, (_, bit) in enumerate(open_bits):
+        if any(solver.check(bit == v) == z3.unsat for v in {0, 1} - seen[k]):
+            fixed.add(k)
+    out.fixed += [open_bits[k][0] for k in sorted(fixed)]
     solver.set("timeout", int(1000*seconds))
     solver.add([r for _, r in rules])
     answer = solver.check()
@@ -361,6 +363,31 @@ def judge(c, case, trace, seconds=20):
     if out.fixed:
         out.status = "unknown in the source, fixed in the model"
     return out
+
+
+def sample(sym, steps, start, words, places, case, runs=10):
+    """Values that each listed output bit takes in a few concrete runs."""
+    rng, at = Random(5), {p["name"]: k for k, p in enumerate(sym.c.info["outputs"])}
+    found = [set() for _ in places]
+    wanted = {}
+    for k, (t, name, b) in enumerate(places):
+        wanted.setdefault(t, []).append((k, at[name], b))
+    for n in range(runs):
+        def number(v, w):
+            return (0, (1 << w)-1)[n] if n < 2 else rng.getrandbits(w)
+        def concrete(v, w):
+            if type(v) is int:
+                return v
+            free = z3.z3util.get_vars(v)
+            return z3.simplify(z3.substitute(v, *[(x, z3.BitVecVal(number(x, x.size()), x.size())) for x in free])).as_long()
+        state = tuple(concrete(v, w) for v, (_, w) in zip(start, sym.registers))
+        for (advance, _, look), u in zip(steps, words):
+            outputs, after = sym.cycle(state, tuple(concrete(v, w) for v, (_, w) in zip(u, sym.inputs)))
+            for k, j, b in wanted.get(look, ()):
+                found[k].add(outputs[j] >> b & 1)
+            if advance:
+                state = after
+    return found
 
 
 def python_run(c, case, run):

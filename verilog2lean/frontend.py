@@ -154,6 +154,45 @@ def drops_ones():
         return json.loads(out.read_text())["modules"]["probe"]["ports"]["y"]["bits"] != ["1"]*8
 
 
+WIDENED = re.compile(r"Resizing cell port (\S+) from (\d+) bits to (\d+) bits")
+# The value of these cells has the same bits in a wider context, once their operands do.
+STEADY = {"$mux": "AB", "$and": "AB", "$or": "AB", "$xor": "AB", "$pos": "A", "$sshr": "A"}
+UNSIGNED = {"$shr": "A", "$div": "AB", "$mod": "AB"}
+GROWS = {"$add", "$sub", "$mul", "$neg", "$not", "$xnor", "$shl", "$sshl", "$pow", "$divfloor", "$modfloor", *UNSIGNED}
+
+
+def narrow_ports(log, rtlil):
+    """Input ports whose expression loses bits. The standard makes a connection an assignment,
+    so in `.sum(a + b)` the width of the port counts and the carry is kept. The Yosys parser
+    computes the expression in its own width and extends the result. The text is RTLIL after `hierarchy`."""
+    widened = {m[1] for m in WIDENED.finditer(log) if int(m[3]) > int(m[2])}
+    if not widened:
+        return []
+    found = []
+    for m in re.finditer(rf"^module (\S+)\n(.*?)^end$", rtlil, re.M | re.S):
+        cells, source = [], {}
+        for cell in re.finditer(rf"^  cell (\S+) (\S+)\n(.*?)^  end$", m[2], re.M | re.S):
+            pins = dict(re.findall(r"^    connect \\(\S+) (.*)$", cell[3], re.M))
+            signed = "1" in re.findall(r"^    parameter (?:signed )?\\A_SIGNED (\S+)$", cell[3], re.M)
+            cells.append((cell[1], cell[2], pins))
+            if cell[1].startswith("$") and "Y" in pins:
+                source[pins["Y"]] = (cell[1], pins, signed)
+        def grows(text, seen=()):
+            for wire in re.findall(r"\$\S+", text):
+                kind, pins, signed = source.get(wire, (None, {}, False))
+                if kind in GROWS and (kind not in UNSIGNED or signed):
+                    return True
+                if wire not in seen and any(grows(pins.get(k, ""), (*seen, wire)) for k in {**STEADY, **UNSIGNED}.get(kind, "")):
+                    return True
+            return False
+        for _, cell, pins in cells:
+            for pin, text in pins.items():
+                where = f"{m[1].removeprefix(chr(92))}.{cell.removeprefix(chr(92))}.{pin}"
+                if where in widened and grows(text):
+                    found.append(where)
+    return found
+
+
 def real_numbers(texts, top):
     """The first use of real arithmetic in the modules below the top or outside all modules,
     apart from delays. Yosys reads an unsigned constant with a leading one, such as 8'hff,
@@ -378,6 +417,12 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
         else:
             log = yosys(f"{script}; write_json {place(dst.name)}")
         triage(log, options)
+        if not options.slang and WIDENED.search(log):
+            if not staged:
+                yosys(f"{begin}; write_rtlil {place('raw.il')}")
+            narrow = narrow_ports(log, (Path(td)/"raw.il").read_text(errors="replace"))
+            if narrow:
+                raise Unsupported(f"Yosys drops the carry of an expression at a wider port ({', '.join(narrow[:4])}); use the slang front end")
         data = dst.read_bytes()
         if copies:
             data = settled(data.decode(), True).encode()

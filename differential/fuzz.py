@@ -15,6 +15,7 @@ from concurrent.futures import ProcessPoolExecutor
 import json
 from pathlib import Path
 import shutil
+import signal
 import sys
 from tempfile import TemporaryDirectory
 import time
@@ -22,6 +23,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.setrecursionlimit(20000)
+from bench.notices import notices  # noqa: E402
 from differential import lockstep  # noqa: E402
 from differential.programs import WARMUP, program, shrink  # noqa: E402
 from verilog2lean.automatic import automatic, settle  # noqa: E402
@@ -29,6 +31,13 @@ from verilog2lean.expr import Unsupported  # noqa: E402
 from verilog2lean.frontend import Options  # noqa: E402
 
 BAD = ("model differs", "Lean differs", "Python differs", "crash", "ports changed")
+
+
+LIMIT = 40      # Seconds for the solver on one program.
+
+
+def slow(*_):
+    raise TimeoutError
 
 
 def translate(path, top, slang=False, one=False):
@@ -115,13 +124,21 @@ def batch(job):
                 row["verilator"] = other[-300:]
                 other = None
             try:
-                row["outcome"], found, run = judge(prog, c, trace, other)
-                row.update(found)
+                began = time.monotonic()
+                signal.signal(signal.SIGALRM, slow)
+                signal.alarm(LIMIT)
+                try:
+                    row["outcome"], found, run = judge(prog, c, trace, other)
+                finally:
+                    signal.alarm(0)
+                row.update(found, seconds=round(time.monotonic()-began, 2))
                 if run:
                     if lockstep.differs(trace, lockstep.python_run(c, prog.case, run)):
                         row["outcome"] = "Python differs"
                     elif lean and len(c.info["gates"]) < 1500:
                         runs.append((k, trace, (c, prog.case, run)))
+            except TimeoutError:
+                row["outcome"] = "undecided"
             except Exception as e:
                 row.update(outcome="crash", reason=repr(e)[-600:])
         if runs:
@@ -143,7 +160,7 @@ def reduce(seed, slang=False, budget=400):
     """Shrink one failing program to a small one with the same outcome."""
     prog = program(seed)
     with TemporaryDirectory(dir=ROOT/"build") as directory:
-        work = Path(directory)
+        work, last = Path(directory), []
         def outcome(p):
             path = (work/"p.sv").relative_to(ROOT)
             path.write_text(p.text())
@@ -153,12 +170,24 @@ def reduce(seed, slang=False, budget=400):
                 c, _ = translate(path, p.top, slang, True)
             except Unsupported:
                 return "refused"
-            found, _, run = judge(p, c, trace, None)
+            found, row, run = judge(p, c, trace, None)
+            if "where" in row:
+                last.append(row["where"][0])
             if found == "agree" and run and lockstep.differs(trace, lockstep.python_run(c, p.case, run)):
                 return "Python differs"
             return found
         want = outcome(prog)
-        small = shrink(prog, lambda p: outcome(p) == want, budget) if want not in ("agree", "refused") else prog
+        if last:        # Later rows play no part.
+            n = last[-1]//3 + 1
+            prog.case.rows, prog.case.ticks = prog.case.rows[:n], prog.case.ticks[:n]
+        signal.signal(signal.SIGALRM, slow)
+        def same(p):
+            signal.alarm(8)
+            try:
+                return outcome(p) == want
+            finally:
+                signal.alarm(0)
+        small = shrink(prog, same, budget) if want not in ("agree", "refused") else prog
         return want, small.text()
 
 
@@ -172,6 +201,7 @@ def main():
     parser.add_argument("--lean", type=int, default=1, metavar="N", help="run Lean on every Nth batch, 0 for none")
     parser.add_argument("--no-verilator", action="store_true")
     parser.add_argument("--reduce", type=int, metavar="SEED", help="shrink one failing program and print it")
+    parser.add_argument("--seeds", type=int, nargs="*", help="only these programs")
     parser.add_argument("--report", type=Path, default=ROOT/"build/fuzz.json")
     args = parser.parse_args()
     (ROOT/"build").mkdir(exist_ok=True)
@@ -180,9 +210,9 @@ def main():
         print(f"// {found}\n{text}")
         return
     keep = (*BAD, "unknown bit has a value", "denied as a whole", "Icarus differs from both", "undecided")
-    seeds = range(args.seed, args.seed+args.count)
+    seeds = args.seeds or range(args.seed, args.seed+args.count)
     jobs = [(seeds[k:k+args.batch], args.slang, args.lean and n % args.lean == 0, keep, not args.no_verilator)
-            for n, k in enumerate(range(0, args.count, args.batch))]
+            for n, k in enumerate(range(0, len(seeds), args.batch))]
     rows, started = [], time.time()
     with ProcessPoolExecutor(args.workers) as pool:
         for part in pool.map(batch, jobs):
@@ -197,6 +227,7 @@ def main():
     print(json.dumps(totals))
     for r in odd[:20]:
         print(r["seed"], r["outcome"], r.get("where"), r.get("reason", "")[:200])
+    notices("Random programs", [json.dumps(totals), *(f"{r['seed']} {r['outcome']} {r.get('where', '')} {r.get('reason', '')[-200:]!r}" for r in odd if "outcome" in r)])
     if any(r["outcome"] in BAD for r in rows):
         sys.exit(1)
 

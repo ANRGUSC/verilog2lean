@@ -409,7 +409,8 @@ class Module:
         pins = []
         for p, w in sub.case.inputs.items():
             if p != "rst":
-                pins.append((p, self.expr(2)))
+                # An operator at a wider port needs the slang front end, which is slower.
+                pins.append((p, self.expr(2) if rng.random() < .3 else self.sized(0) if rng.random() < .8 else self.leaf()))
         outs = []
         for p, w in sub.case.outputs.items():
             s = Signal(self.fresh("w"), w if rng.random() < .6 else width(rng), rng.random() < .3)
