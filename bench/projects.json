@@ -1372,9 +1372,611 @@
    "inspected": false,
    "commit": "23cccc72436102483c493467d6c961979f559315",
    "split": "heldout-3"
+  },
+  {
+   "repo": "ataradov/riscv",
+   "family": "ataradov",
+   "inspected": false,
+   "commit": "cadda6a7f0a9c37224e17a698649b6d8b5130b34",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "maikmerten/spu32",
+   "family": "maikmerten",
+   "inspected": false,
+   "commit": "8015fd640b4e2c6177fc0a8bde703a93b80e719e",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "Arlet/verilog-6502",
+   "family": "Arlet",
+   "inspected": false,
+   "commit": "e930327ffecc5062bfce70bbcfba2bbfa6de6e4c",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "lisper/cpus-pdp8",
+   "family": "lisper",
+   "inspected": false,
+   "commit": "116cbe08db4c8b8e024a020d79eb5c80d307a993",
+   "split": "heldout-4",
+   "near_copies": [
+    "6776cb108372be18"
+   ]
+  },
+  {
+   "repo": "yuri-panchul/basics-graphics-music",
+   "family": "yuri-panchul",
+   "inspected": false,
+   "commit": "5a5a338f6ac6e7a01ad7ef889544a530fd86998a",
+   "split": "heldout-4",
+   "near_copies": [
+    "00dcf93b3654968c",
+    "010fc6bb9f6e209c",
+    "014a5f8c69f7c74b",
+    "028eadb4165862ec",
+    "04b222497b808c92",
+    "0fd3f0590ac2bfe8",
+    "16e0057b04383d59",
+    "17f1d11c09c4e0d3",
+    "21768fd41413e6f5",
+    "274da6c53409d14d",
+    "284c4b374cd0accb",
+    "2917febe007e707b",
+    "375f2341dc48bfbb",
+    "3a26dd249ca3dc69",
+    "3c3a722e3543da0e",
+    "3c8a54c7be50aa25",
+    "4249be0bfa38cebc",
+    "49c90b4b8b2f9858",
+    "5299cb80c995ea2b",
+    "5698bcc1ff473984",
+    "582361a760d9e1fe",
+    "593cb9dd73d6150d",
+    "5d40cdc506d32924",
+    "64d588ec8e79074f",
+    "653ae40d55f88540",
+    "6713892b09404b92",
+    "67f2b865e2c2cefe",
+    "6ab641d7e1bef878",
+    "744fe18308055f2f",
+    "76fecca4b81e03b0",
+    "7af1a606a3b9a7d7",
+    "848eaab9fc243af5",
+    "87ca3047be232fe6",
+    "8c961a011fcf3515",
+    "8cfcd6eb5ab4fb31",
+    "8ef98d7b6cab73c3",
+    "903c285aaf8f1346",
+    "92cc0a61325f3f7c",
+    "9476025dc1b36068",
+    "969a954d3cdc9878",
+    "97d3492c97e0f072",
+    "994f25bb91533050",
+    "9f56be4f24b97204",
+    "9fb2a61b386420c8",
+    "9ff0edeb4d031658",
+    "a848549e67c0060e",
+    "a901d49f0a9d2eed",
+    "afa5e1900ce95801",
+    "b1372bf73c254e46",
+    "b23ac1e3437a52b1",
+    "b8431e2f657e1d1f",
+    "bc5f5a4ea5e2a097",
+    "bf5ed92f57de5182",
+    "c8444134e32e125a",
+    "ce34089149b16119",
+    "cf422c9278698702",
+    "d77d35fab581a4fa",
+    "daba75f9bb09341c",
+    "de33cfe52e859251",
+    "e87da92bb14245cf",
+    "ea67dbb8b203907e",
+    "eaae18a59e301e05",
+    "f74a26c09458b70d",
+    "f8429c6ee8bb3856",
+    "f9e742dda9ecde08",
+    "fb2b354ce315f1b8",
+    "fb47365e23d4c3a0",
+    "fd6bdadd3e682fc9"
+   ]
+  },
+  {
+   "repo": "jmahler/mips-cpu",
+   "family": "jmahler",
+   "inspected": false,
+   "commit": "8e810a3dd2c97a06cb590747517afb0314b3f7ce",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "neelkshah/MIPS-Processor",
+   "family": "neelkshah",
+   "inspected": false,
+   "commit": "0b48ecdbb33b4ce3a31d942313ec88b4c06f19e1",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "fluctlight001/SampleCPU",
+   "family": "fluctlight001",
+   "inspected": false,
+   "commit": "a5540c834f14a6466b8e3c3e2869ae3e6c86ec97",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "lisper/cpus-caddr",
+   "family": "lisper",
+   "inspected": false,
+   "commit": "02b7fce9580b79be6c1b9e254e19b4802c971a05",
+   "split": "heldout-4",
+   "near_copies": [
+    "0e3f7acb426af260",
+    "18f3bb7ccf57dcf0",
+    "248d74395b681e03",
+    "27175f73a88b8f5f",
+    "40d343a4d30cfe78",
+    "4194b906bce87af6",
+    "44475fd1138808e4",
+    "44ecf3ae8f89bb7a",
+    "47b72d2dd2d93c57",
+    "48200beb380d5fc2",
+    "4ab1bdbf89d90d31",
+    "512144087533a87c",
+    "58a5ec86f9606da7",
+    "63ff7fa4ec871fc5",
+    "66f95bb054775bc6",
+    "8c89cde490acb272",
+    "947482ec1ab721e5",
+    "968b0106c106123b",
+    "9ef5f44d791be115",
+    "ad48cbae2a77bd56",
+    "af964c3090245edf",
+    "bdaf7265ce358143",
+    "d574981822ef1ec4",
+    "db2de99de1d802f3",
+    "e0222eae467a3eef",
+    "e672761a2ec5de38",
+    "eb15ffc6a2ec5d90",
+    "f24ff995a26ca4f4",
+    "f3901922afc62b4f",
+    "f9daff6be1645fe9"
+   ]
+  },
+  {
+   "repo": "loongson-community/open-la500",
+   "family": "loongson-community",
+   "inspected": false,
+   "commit": "9f42fa69b7210693ba3aa663fce33a78de3824b8",
+   "split": "heldout-4",
+   "near_copies": [
+    "13a5c3df3e124a0a"
+   ]
+  },
+  {
+   "repo": "freecores/8051",
+   "family": "freecores/8051",
+   "inspected": false,
+   "commit": "f1a1ce31640c3e5c67935b649235e644462365a5",
+   "split": "heldout-4",
+   "near_copies": [
+    "086d4b3f9ca659dd",
+    "0b2886858b2f62e1",
+    "1c8763f8c06c5655",
+    "1fda85db251fb2ec",
+    "21f65dc4ecfda53a",
+    "3f871c81e58dc31e",
+    "4e4fd12e40464a07",
+    "5200d0de2c4eb000",
+    "638fd326929eb49d",
+    "71c32a2252aa1ff3",
+    "74aad77946503020",
+    "7a76555ced271a21",
+    "7cfe5aa11f212a1b",
+    "91b26a44650699db",
+    "9e2dd6b61c703e5c",
+    "a01b7b8c052bd206",
+    "a30432e2d2c016ba",
+    "c63b54cbb1d40c2b",
+    "cec43476f69653b5",
+    "d0abd2d471c58028",
+    "d93020fa90ce951d",
+    "edce853823c02a66",
+    "f1e32e304cdae9e5",
+    "fc3d7edb1af43e73"
+   ]
+  },
+  {
+   "repo": "hutch31/tv80",
+   "family": "hutch31",
+   "inspected": false,
+   "commit": "66a131c38d05ef58b3d8c4f1507a72e6e4aa5d65",
+   "split": "heldout-4",
+   "near_copies": [
+    "26ce8c9dafa762d7",
+    "688ad4d156039ca9",
+    "ae3065af59341f83",
+    "e3d6d3f64819a0aa"
+   ]
+  },
+  {
+   "repo": "Ashwin-Rajesh/RiSC-16",
+   "family": "Ashwin-Rajesh",
+   "inspected": false,
+   "commit": "c5d8227f7b94a09185555cb41e9a131afc61811b",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "thejefflarson/little-cpu",
+   "family": "thejefflarson",
+   "inspected": false,
+   "commit": "6926f87ac47866f3e7bcce39c15b4b758485a1e0",
+   "split": "heldout-4",
+   "near_copies": [
+    "3e58ec7758e8964b"
+   ]
+  },
+  {
+   "repo": "higuoxing/NyanSoC",
+   "family": "higuoxing",
+   "inspected": false,
+   "commit": "51b5a90a8cefcb377de775fff21827ae703aadc2",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "cr88192/bgbtech_btsr1arch",
+   "family": "cr88192",
+   "inspected": false,
+   "commit": "622142174ad77848fbfd76f4f22970362f37a339",
+   "split": "heldout-4",
+   "near_copies": [
+    "c1b38b3947640070"
+   ]
+  },
+  {
+   "repo": "anan-cn/Open-Source-Network-on-Chip-Router-RTL",
+   "family": "anan-cn",
+   "inspected": false,
+   "commit": "4e50ac2f49e5fd5f3012899470639554db53ef2b",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "buttercutter/noc",
+   "family": "buttercutter",
+   "inspected": false,
+   "commit": "56f4716a899280c60bdad372df36b92d2298f00e",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "buttercutter/DDR",
+   "family": "buttercutter",
+   "inspected": false,
+   "commit": "e4a567877fea0db57c7bbd2be76cb93287cd7cd0",
+   "split": "heldout-4",
+   "near_copies": [
+    "68069e3df25ff0c4",
+    "c3298a2900035ebf"
+   ]
+  },
+  {
+   "repo": "buttercutter/AXI",
+   "family": "buttercutter",
+   "inspected": false,
+   "commit": "f1ecc90a80bddb792d10c2e8e4bf19ebddb41f58",
+   "split": "heldout-4",
+   "near_copies": [
+    "2a45cc7be06e491f"
+   ]
+  },
+  {
+   "repo": "bmartini/skid-buffer",
+   "family": "bmartini",
+   "inspected": false,
+   "commit": "b7e84ac9368ce5edc92f03db83cf81ef83d70318",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "bmartini/hdl-axi-common",
+   "family": "bmartini",
+   "inspected": false,
+   "commit": "a55be0e924e9d0c8d61d6077332b98c6061cd3dc",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "rlee287/hardware-bus-infrastructure",
+   "family": "rlee287",
+   "inspected": false,
+   "commit": "847dadf3eefd4523a78392c7f16a07782b888729",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "arhamhashmi01/Axi4-lite",
+   "family": "arhamhashmi01",
+   "inspected": false,
+   "commit": "bc334fa7118f49e88d20dc53bfa887d5db293620",
+   "split": "heldout-4",
+   "near_copies": [
+    "7ddaf63783817b76"
+   ]
+  },
+  {
+   "repo": "nguyenquanicd/AllArbiterRTLCode",
+   "family": "nguyenquanicd",
+   "inspected": false,
+   "commit": "296846345173592760891f4f8de32a85b17b56cb",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "kavierim/poc-sv",
+   "family": "kavierim",
+   "inspected": false,
+   "commit": "99cda2167b6bee902e91b2f9bfe8085f9a1bac2d",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "kavierim/colibri-sv",
+   "family": "kavierim",
+   "inspected": false,
+   "commit": "eb659eac55c9c469ab7d0ad249ab54b46e5d35ff",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "cr1901/spi_tb",
+   "family": "cr1901",
+   "inspected": false,
+   "commit": "a8de439191e13692602f4d77773dbcaf7bdd515a",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "meiniKi/logIP",
+   "family": "meiniKi",
+   "inspected": false,
+   "commit": "d605ad54193c56a2857e27225a16144851acbad6",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "GuzTech/verilog_ips",
+   "family": "GuzTech",
+   "inspected": false,
+   "commit": "7c6e4c2e8590404374b16723ff47f9b252f00416",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "kristofferkoch/vibe-pio",
+   "family": "kristofferkoch",
+   "inspected": false,
+   "commit": "747afa5f3ada269322849fbf9ba5533ee834a546",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "oprecomp/DDR4_controller",
+   "family": "oprecomp",
+   "inspected": false,
+   "commit": "35c1900e13662404658ab2c87d08a19477e92e04",
+   "split": "heldout-4",
+   "near_copies": [
+    "7ddaf63783817b76",
+    "81740ca9f99c6679",
+    "a84cd1109f365b49",
+    "b9b20f1b0618445a",
+    "d624e5ec8c57057f",
+    "e48d52bb1d4b8ff5"
+   ]
+  },
+  {
+   "repo": "OVGN/OpenHBMC",
+   "family": "OVGN",
+   "inspected": false,
+   "commit": "fc1c154877d5ac5100d97368e6e656c96e0d6a70",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "lcapossio/emacZero",
+   "family": "lcapossio",
+   "inspected": false,
+   "commit": "aa8429b3f9d90a7f562cf9872367dab6801462a4",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "freecores/ha1588",
+   "family": "freecores/ha1588",
+   "inspected": false,
+   "commit": "a87db3c6353c09e98280d9e4fea2a4434626fe6e",
+   "split": "heldout-4",
+   "near_copies": [
+    "19a96c106b4c72bd",
+    "265e0535e72724b8",
+    "31d5df3d503c22e0",
+    "322018f25476200d",
+    "65d40e81bbb26a03",
+    "6850afbb1e7ebfd9",
+    "9fd19a39fb5002f5",
+    "bee23ab7558822ad",
+    "ca22f168af3b9766",
+    "cb9a4b3b9c3c1587",
+    "e790c3821fd80689"
+   ]
+  },
+  {
+   "repo": "sthornington/gemmm2s",
+   "family": "sthornington",
+   "inspected": false,
+   "commit": "a0eae192fe9982976024a69d1aca7afe072b9183",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "Essenceia/MoldUPD64",
+   "family": "Essenceia",
+   "inspected": false,
+   "commit": "ee5809e9c1032a6c3df9f73df98069461300bd25",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "Essenceia/ethernet-physical-layer",
+   "family": "Essenceia",
+   "inspected": false,
+   "commit": "8c144cac7efb43531fe0dcd2d8d92370711c1fd3",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "devanandanj/hardware-orderbook",
+   "family": "devanandanj",
+   "inspected": false,
+   "commit": "f6cb1d2a3d132204819a764a9928a8af8f94ba7b",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "fpga-professional-association/ltpi",
+   "family": "fpga-professional-association",
+   "inspected": false,
+   "commit": "046183459dd3395403d719f79c959e0343e523f3",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "taitashaw/cxl-type3-formal-signoff",
+   "family": "taitashaw",
+   "inspected": false,
+   "commit": "7d8e62f0669498f22282c14a7693d4923d6b0746",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "billdmar/fifo-verification-suite",
+   "family": "billdmar",
+   "inspected": false,
+   "commit": "07da90c68d6d43c245d3ead9e5894d8398390f34",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "bluecmd/fejkon",
+   "family": "bluecmd",
+   "inspected": false,
+   "commit": "51e59c2e41dfb4b9ba3d354cde2e6091b4da57cb",
+   "split": "heldout-4",
+   "near_copies": [
+    "4722448eaa99ac36",
+    "49ed9016c12d1f9f"
+   ]
+  },
+  {
+   "repo": "Mad-Hat-uvm/cdc-ip-library",
+   "family": "Mad-Hat-uvm",
+   "inspected": false,
+   "commit": "5afef4badac77d1dd73927401d2f12078197d729",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "michaelehab/AES-Verilog",
+   "family": "michaelehab",
+   "inspected": false,
+   "commit": "5b4415de9ebcd6f4636408cb34e68b008741ab0c",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "acmert/parametric-ntt",
+   "family": "acmert",
+   "inspected": false,
+   "commit": "b18121e521b21cf91696fd60f63a248c8a0ae705",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "ahmedshahein/DSP-RTL-Lib",
+   "family": "ahmedshahein",
+   "inspected": false,
+   "commit": "6bc926f160bd55aab7b77a088e71f9655bbc85ad",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "open-sdr/openwifi-hw",
+   "family": "open-sdr",
+   "inspected": false,
+   "commit": "fa6c89687e4637f07adbfb41299056b6d18fd80e",
+   "split": "heldout-4",
+   "near_copies": [
+    "07d952c95361b3ed",
+    "0dc3c31c6be252b4",
+    "1724afe4e124a4c9",
+    "23da69b444681a66",
+    "2fd79f75cbc9abb5",
+    "565bf41cd45e90c5",
+    "624c211ce4a5f890",
+    "79206266b2d03972",
+    "7be143fcb2347a1e",
+    "85d92be1c2443cad",
+    "94f22b5fd265c490",
+    "9cdf0735f3a0af0d",
+    "ab8cf2d7fbf46ee0",
+    "be15eeeef63706b3",
+    "bf62ac229df4fd5e",
+    "c97a1205c4f83bb2",
+    "cc43b2d28b641e0a",
+    "f8e6e6ccd305290d",
+    "fa657f5b68d7eadc"
+   ]
+  },
+  {
+   "repo": "freecores/pipelined_fft_256",
+   "family": "freecores/pipelined_fft_256",
+   "inspected": false,
+   "commit": "cd8cafa8c3d89ee977f347db0c40bea90a4eb4a9",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "wavelet-lab/usdr-fpga",
+   "family": "wavelet-lab",
+   "inspected": false,
+   "commit": "ff6fa372f7b2d8bd7b701cbcb45e84435e2f7205",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "lirui-shanghaitech/CNN-Accelerator-VLSI",
+   "family": "lirui-shanghaitech",
+   "inspected": false,
+   "commit": "45160a4bfbbb690da3b2985fa6c4e9dfeda590f8",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "abdelazeem201/Systolic-array-implementation-in-RTL-for-TPU",
+   "family": "abdelazeem201",
+   "inspected": false,
+   "commit": "6a93418faefac866eeab6349c8adfc91576099fb",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "RCoeurjoly/Space-Invaders",
+   "family": "RCoeurjoly",
+   "inspected": false,
+   "commit": "546f7150cbef83a44b4da1cf9ce9483bf126aed1",
+   "split": "heldout-4",
+   "near_copies": [
+    "2067d8ada3cb0f04",
+    "60f249aad4742e24"
+   ]
+  },
+  {
+   "repo": "sigman78/pvrfpga",
+   "family": "sigman78",
+   "inspected": false,
+   "commit": "29c0c62db68f7876aa918b47d4aa306a1bc06c98",
+   "split": "heldout-4",
+   "near_copies": [
+    "ea156af860d6e960"
+   ]
+  },
+  {
+   "repo": "sehugg/fpga-examples",
+   "family": "sehugg",
+   "inspected": false,
+   "commit": "f0ee857210c59597a8b552604c11e399c71031be",
+   "split": "heldout-4"
+  },
+  {
+   "repo": "leonow32/verilog-fpga",
+   "family": "leonow32",
+   "inspected": false,
+   "commit": "315a3e4ad18bcb4464cb3d7bd8aa9b7c03a64897",
+   "split": "heldout-4"
   }
  ],
  "manifest_sha256": "e505fca0660bd40e181c1458cdab6cec522b3ac90731463fe3cf55880cad6cbd",
  "manifest_2_sha256": "3c110601294f6c68aa88de2e91c2c39557745a02b8a13ce60617c1c1c6f72b66",
- "manifest_3_sha256": "776df7cf82590f5c4d7e6e6458fed1cd491f2c503377c1aae0fab56027c9dc3f"
+ "manifest_3_sha256": "776df7cf82590f5c4d7e6e6458fed1cd491f2c503377c1aae0fab56027c9dc3f",
+ "manifest_4_sha256": "d2e76c932370f8138edfcd25e3ef2fbc3707473dca2ab3fe1c7b4cd24ea36567"
 }
