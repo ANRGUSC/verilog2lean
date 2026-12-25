@@ -31,6 +31,12 @@ from verilog2lean.expr import Unsupported  # noqa: E402
 from verilog2lean.frontend import Options  # noqa: E402
 
 TIMEOUT = 45
+# Held-out sets whose numbers are published. They are development data now, so details are saved.
+SPENT = {"heldout", "heldout-2", "heldout-3"}
+
+
+def sealed(split):
+    return split.startswith("heldout") and split not in SPENT
 
 
 def reference(d, cache):
@@ -136,9 +142,11 @@ def main():
     parser.add_argument("--simulate", type=int, default=0, metavar="N", help="simulate every Nth module, 0 for none")
     parser.add_argument("--every", type=int, default=1, help="development only: grade every Nth module")
     parser.add_argument("--only", help="development only: regular expression on module ids")
+    parser.add_argument("--shard", default="0/1", metavar="K/N", help="spent sets only: grade part K of N, counted from 0")
     parser.add_argument("--workers", type=int, default=2)
     args = parser.parse_args()
-    if args.split.startswith("heldout") and (args.only or args.every != 1):
+    shard, shards = map(int, args.shard.split("/"))
+    if sealed(args.split) and (args.only or args.every != 1 or shards != 1):
         parser.error("the held-out split is graded whole")
     designs = [d for d in json.loads(args.corpus.read_text()) if d["split"] == args.split]
     if args.only:
@@ -146,21 +154,21 @@ def main():
     out = (args.corpus.parent).resolve()
     cache = out / "reference"
     cache.mkdir(exist_ok=True)
-    jobs = [(d, n, dict(simulate=args.simulate, cache=cache, work=out / "work")) for n, d in enumerate(designs)][::args.every]
+    jobs = [(d, n, dict(simulate=args.simulate, cache=cache, work=out / "work")) for n, d in enumerate(designs)][shard::shards][::args.every]
     os.chdir(args.root)
     rows, started = [], time.time()
     detail = out / f"{args.split}.jsonl"
     with Pool(args.workers, maxtasksperchild=40) as pool:
         for row in pool.imap_unordered(grade, jobs):
             rows.append(row)
-            if args.split.startswith("development"):
+            if not sealed(args.split):
                 with detail.open("w" if len(rows) == 1 else "a") as f:
                     f.write(json.dumps(row) + "\n")
             if len(rows) % 50 == 0:
                 print(f"{len(rows)}/{len(jobs)} after {time.time()-started:.0f} s", flush=True)
     summary = dict(split=args.split, **totals(rows), seconds=round(time.time()-started))
     (out / f"{args.split}-summary.json").write_text(json.dumps(summary, indent=1) + "\n")
-    if args.split.startswith("heldout"):
+    if sealed(args.split):
         shutil.rmtree(out / "work", ignore_errors=True)
     print(json.dumps(summary, indent=1))
 
