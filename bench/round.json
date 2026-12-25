@@ -1,47 +1,46 @@
 {
  "runs": [
   {
-   "name": "faults-tune",
-   "args": "--split retired --half tune --every 2",
-   "shards": 5
-  },
-  {
-   "name": "faults-check",
-   "args": "--split retired --half check --every 2",
-   "shards": 5
-  },
-  {
-   "name": "faults-dev",
-   "args": "--split development-2 --every 4",
-   "shards": 2
-  },
-  {
-   "name": "rules-tune",
-   "args": "--split retired --half tune --rules",
-   "shards": 2
-  },
-  {
-   "name": "rules-check",
-   "args": "--split retired --half check --rules",
-   "shards": 2
-  },
-  {
-   "name": "formal",
-   "args": "--split development --formal",
+   "name": "faults-tune-old",
+   "args": "--split retired --half tune --every 3",
    "shards": 3,
-   "workers": 2
+   "workers": 4,
+   "ref": "c3d87c9a8164ffbe237e017218ebac115fc47d63"
   },
   {
-   "name": "formal-dev2",
+   "name": "faults-check-old",
+   "args": "--split retired --half check --every 3",
+   "shards": 3,
+   "workers": 4,
+   "ref": "c3d87c9a8164ffbe237e017218ebac115fc47d63"
+  },
+  {
+   "name": "rules-tune-old",
+   "args": "--split retired --half tune --rules",
+   "shards": 1,
+   "workers": 4,
+   "ref": "c3d87c9a8164ffbe237e017218ebac115fc47d63"
+  },
+  {
+   "name": "rules-check-old",
+   "args": "--split retired --half check --rules",
+   "shards": 1,
+   "workers": 4,
+   "ref": "c3d87c9a8164ffbe237e017218ebac115fc47d63"
+  },
+  {
+   "name": "formal-old",
+   "args": "--split development --formal",
+   "shards": 2,
+   "workers": 2,
+   "ref": "c3d87c9a8164ffbe237e017218ebac115fc47d63"
+  },
+  {
+   "name": "formal-dev2-old",
    "args": "--split development-2 --formal",
    "shards": 1,
-   "workers": 2
-  },
-  {
-   "name": "formal-retired",
-   "args": "--split retired --formal --half tune",
-   "shards": 1,
-   "workers": 2
+   "workers": 2,
+   "ref": "c3d87c9a8164ffbe237e017218ebac115fc47d63"
   }
  ]
 }

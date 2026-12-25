@@ -86,7 +86,8 @@ class Finder:
                     return
                 if name in seen or w == 1 and out:
                     continue    # Single bits often follow the real queue.
-                q = self.ring(name, words, w, cells, columns, lives) or self.line(name, words, w, cells, columns, lives)
+                still, moves = self.motion(columns, lives)
+                q = still and self.ring(name, words, w, cells, columns, still) or moves and self.line(name, words, w, cells, columns, moves)
                 if q:
                     out.append(q)
                     seen.add(name)
@@ -98,6 +99,20 @@ class Finder:
         if not out:
             look(b for b in buffers if not b[5])
         return out
+
+    def motion(self, columns, lives):
+        """The conditions under which at most one cell changes at a time, as in a ring, and those
+        under which all cells but one keep a word or take that of a neighbor, as in a line."""
+        n, rows = len(columns), list(zip(*columns))
+        ring, line = {}, {}
+        for k in self.m.pairs:
+            a, b = rows[k], rows[k+1]
+            if a == b:
+                continue
+            ring[k] = sum(x != y for x, y in zip(a, b)) < 2
+            line[k] = ring[k] or sum(b[j] != a[j] and (j == 0 or b[j] != a[j-1]) and (j+1 == n or b[j] != a[j+1]) for j in range(n)) < 2
+        good = lambda table: [x for x in lives if all(table.get(k, True) for k in x[2])]
+        return (good(ring), good(line)) if ring else ([], [])
 
     # What to look at
 

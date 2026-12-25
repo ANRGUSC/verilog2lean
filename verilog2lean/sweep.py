@@ -208,14 +208,17 @@ class Cone:
         return s
 
 
-def settled(circuit, fixed, targets):
-    """Constants that fixed inputs force, whatever every other wire holds.
+def settled(circuit, fixed, targets, known={}):
+    """Constants that fixed inputs force, whatever every other wire holds. `known` has the values
+    that some registers have already.
 
     Returns the targets with fully known next values, and the gates that show
     it. Target terms are given by register id."""
     s = Sweep([])
     for i, v in fixed:
         s.table[i] = [1 if v else 0]
+    for i, v in known.items():
+        s.table[i] = [v >> k & 1 for k in range(targets[i][1])]
     for i in sorted(circuit.gate_terms):
         t = circuit.gate_terms[i]
         if t[1] <= 4096:

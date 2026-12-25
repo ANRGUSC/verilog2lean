@@ -679,6 +679,126 @@ theorem shift_sound {v : Valuation} (zero : v 32 = false) {left : Bool} {w fill 
         (hr.congr fun i _ => (step i).symm) own'
       exact ⟨r', acc₂, h, l', hr', fun s => s₂ (s₁ s)⟩
 
+/-! ## A window of a shifted word
+
+A read of a memory shifts the whole memory to the right and takes one word. Only the bits that
+this word can come from matter. So the largest step of the shift goes first, and each step
+halves what is left. -/
+
+/-- The first `need` bits of a word after a shift to the right by the count. -/
+noncomputable def look (w : Nat) (a : Bits) (count : Bits) : Nat → Nat → Nat → List Clause → Word → Bool :=
+  @List.rec Nat (fun _ => Nat → Nat → Nat → List Clause → Word → Bool) (fun _ need _ acc k => k (take 64 need a) acc)
+    (fun s _ ih step need o acc k => force (Nat.add o w) fun next =>
+      test (Nat.beq s 64) (ih (Nat.mul step 2) need next acc k)
+        (force (Nat.add need step) fun sum => force (@Bool.rec (fun _ => Nat) w sum (Nat.ble sum w)) fun more =>
+          ih (Nat.mul step 2) more next acc fun r acc =>
+            zip (fun o a b => gMux s o b a) 64 (take 64 need r) (drop r step) o acc k)) count
+
+def lookMean (w : Nat) (x : Nat → Bool) (count i : Nat) : Bool := x (i % w + count / 2 ^ (i / w) * 2 ^ (i / w))
+
+theorem div_two_pow (a n : Nat) : a / 2 ^ n * 2 ^ n = a / 2 ^ (n+1) * 2 ^ (n+1) + (a.testBit n).toNat * 2 ^ n := by
+  have e : a / 2 ^ (n+1) = a / 2 ^ n / 2 := by rw [Nat.pow_succ, Nat.div_div_eq_div_mul]
+  have b : (a.testBit n).toNat = a / 2 ^ n % 2 := by
+    rw [Nat.testBit_eq_decide_div_mod_eq]
+    rcases Nat.mod_two_eq_zero_or_one (a / 2 ^ n) with h | h <;> simp [h]
+  rw [e, b, Nat.pow_succ]
+  generalize a / 2 ^ n = q
+  have h : q = q / 2 * 2 + q % 2 := by omega
+  calc q * 2 ^ n = (q / 2 * 2 + q % 2) * 2 ^ n := by rw [← h]
+    _ = q / 2 * (2 ^ n * 2) + q % 2 * 2 ^ n := by rw [Nat.add_mul, Nat.mul_assoc, Nat.mul_comm 2 (2 ^ n)]
+
+theorem look_sound {v : Valuation} (zero : v 32 = false) {w count : Nat} {x : Nat → Bool} (out : ∀ i, w ≤ i → x i = false)
+    {a : Bits} (la : a.length = w) (ha : Lits v a x) (c : Bits) (n need o : Nat) (acc : List Clause) (k : Word)
+    (h : look w a c (2 ^ n) need o acc k = true) (big : 32 ≤ o) (small : need ≤ w)
+    (hc : Lits v c (fun i => count.testBit (n+i))) (top : count < 2 ^ (n + c.length))
+    (own : ∀ i, i < c.length * w → v (o + i) = lookMean w x count (n*w + i)) :
+    ∃ r acc', k r acc' = true ∧ r.length = need ∧ Lits v r (fun i => x (i + count / 2 ^ n * 2 ^ n)) ∧
+      (Sat v acc → Sat v acc') := by
+  induction c generalizing n need o acc k with
+  | nil =>
+    obtain ⟨l, t⟩ := take_spec 64 need a
+    refine ⟨_, acc, h, l, Pads.lits (d := 64) fun i hi => ?_, id⟩
+    rw [l] at hi
+    rw [t i hi, Nat.div_eq_of_lt (by simpa using top), Nat.zero_mul, Nat.add_zero]
+    exact ha.pads 64 i (by omega)
+  | cons s c ih =>
+    change force (Nat.add o w) (fun next => test (Nat.beq s 64) (look w a c (Nat.mul (2 ^ n) 2) need next acc k)
+      (force (Nat.add need (2 ^ n)) fun sum => force (@Bool.rec (fun _ => Nat) w sum (Nat.ble sum w)) fun more =>
+        look w a c (Nat.mul (2 ^ n) 2) more next acc fun r acc =>
+          zip (fun o a b => gMux s o b a) 64 (take 64 need r) (drop r (2 ^ n)) o acc k)) = true at h
+    have pow : Nat.mul (2 ^ n) 2 = 2 ^ (n+1) := (Nat.pow_succ ..).symm
+    have grow : (s :: c).length * w = w + c.length * w := by rw [List.length_cons, Nat.add_mul]; omega
+    have bit : Is v s (count.testBit n) := hc.1
+    have tail : Lits v c (fun i => count.testBit (n+1+i)) := hc.2.congr fun i _ => by
+      change count.testBit _ = count.testBit _; congr 1; omega
+    have top' : count < 2 ^ (n + 1 + c.length) := by
+      have : n + (s :: c).length = n + 1 + c.length := by rw [List.length_cons]; omega
+      rwa [this] at top
+    have own' : ∀ i, i < c.length * w → v (o + w + i) = lookMean w x count ((n+1)*w + i) := by
+      intro i hi
+      have := own (w + i) (by omega)
+      have e₁ : o + w + i = o + (w + i) := by omega
+      have e₂ : (n+1)*w + i = n*w + (w + i) := by rw [Nat.add_mul]; omega
+      rw [e₁, e₂, this]
+    rw [force_eq, test_eq] at h
+    split at h
+    · next e =>
+      rw [beq_iff] at e; subst e
+      have off : count.testBit n = false := by rw [← bit.2]; exact (is_false zero).2
+      rw [pow] at h
+      obtain ⟨r, acc', h, l, t, s⟩ := ih (n+1) need (o+w) acc k h (by omega) small tail top' own'
+      refine ⟨r, acc', h, l, t.congr fun i _ => ?_, s⟩
+      change x _ = x _
+      rw [div_two_pow count n, off]; simp
+    · simp only [force_eq] at h
+      rw [pow] at h
+      generalize em : @Bool.rec (fun _ => Nat) w (Nat.add need (2 ^ n)) (Nat.ble (Nat.add need (2 ^ n)) w) = more at h
+      have cases_ : (more = need + 2 ^ n ∧ need + 2 ^ n ≤ w) ∨ (more = w ∧ w < need + 2 ^ n) := by
+        cases g : Nat.ble (Nat.add need (2 ^ n)) w with
+        | true => rw [g] at em; exact .inl ⟨em.symm, (ble_iff _ _).mp g⟩
+        | false =>
+          rw [g] at em
+          refine .inr ⟨em.symm, Nat.lt_of_not_le fun le => ?_⟩
+          have := (ble_iff (Nat.add need (2 ^ n)) w).mpr le
+          rw [this] at g; cases g
+      obtain ⟨r, acc₁, h, l, t, s₁⟩ := ih (n+1) more (o+w) acc _ h (by omega) (by omega) tail top' own'
+      obtain ⟨lt, tt⟩ := take_spec 64 need r
+      have first : Lits v (take 64 need r) (fun i => x (i + count / 2 ^ (n+1) * 2 ^ (n+1))) :=
+        Pads.lits (d := 64) fun i hi => by
+          rw [lt] at hi
+          rw [tt i hi]
+          exact t.pads 64 i (by omega)
+      have second : Pads v 64 (drop r (2 ^ n)) (take 64 need r).length
+          (fun i => x (i + 2 ^ n + count / 2 ^ (n+1) * 2 ^ (n+1))) := by
+        intro i hi
+        rw [lt] at hi
+        rw [drop_eq, List.getD_eq_getElem?_getD, List.getElem?_drop, ← List.getD_eq_getElem?_getD]
+        by_cases g : 2 ^ n + i < r.length
+        · have := t.pads 64 _ g
+          dsimp only at this ⊢
+          rw [Nat.add_comm i (2 ^ n)]; exact this
+        · have none_ : x (i + 2 ^ n + count / 2 ^ (n+1) * 2 ^ (n+1)) = false := out _ (by
+            have : w ≤ i + 2 ^ n := by omega
+            exact Nat.le_trans this (Nat.le_add_right _ _))
+          rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none (Nat.le_of_not_lt g)]
+          exact ⟨(is_false zero).1, (is_false zero).2.trans none_.symm⟩
+      obtain ⟨r', acc₂, h, l', t', s₂⟩ := zip_sound (m := fun a b => if count.testBit n then b else a)
+        (fun o a b acc k x y h big ha hb ho => gMux_sound zero h big bit hb ha ho) _ _ _ _ _ h big first second (by
+          intro i hi
+          rw [lt] at hi
+          have p : (n*w + i)/w = n := by
+            rw [Nat.mul_comm, Nat.mul_add_div (by omega), Nat.div_eq_of_lt (by omega), Nat.add_zero]
+          have q : (n*w + i)%w = i := by rw [Nat.mul_comm, Nat.mul_add_mod, Nat.mod_eq_of_lt (by omega)]
+          rw [own i (by omega), lookMean, p, q, div_two_pow count n]
+          cases count.testBit n
+          · simp
+          · simp only [Bool.toNat_true, Nat.one_mul, ite_true]; congr 1; omega)
+      refine ⟨r', acc₂, h, l'.trans lt, t'.congr fun i _ => ?_, fun s => s₂ (s₁ s)⟩
+      rw [div_two_pow count n]
+      cases count.testBit n
+      · simp
+      · simp only [Bool.toNat_true, Nat.one_mul, ite_true]; congr 1; omega
+
 /-! ## Products -/
 
 /-- Product with the first n bits of y. -/
@@ -1023,7 +1143,58 @@ theorem cmp_sound {v : Valuation} (zero : v 32 = false) (op : Cmp) {x y : BitVec
     obtain ⟨l, acc', h, i, s⟩ := less_sound zero true h big hb ha own
     exact ⟨_, _, h, by rw [Cmp.apply, BitVec.sle_eq_not_slt, BitVec.slt_eq_ult]; exact lift i.flip, s⟩
 
-/-! ## Expressions -/
+/-! ## Expressions
+
+Each expression comes with a number of bits that its surroundings read. Only a shift to the
+right makes use of it. -/
+
+/-- The operation is a shift to the right of which fewer than all bits are read. -/
+noncomputable def windowed (n : Nat) (op : Binary) (w : Nat) : Bool :=
+  @Binary.rec (fun _ => Bool) false false false false false false false (Nat.ble (Nat.succ n) w) false false false false false op
+
+theorem windowed_iff {n : Nat} {op : Binary} {w : Nat} : windowed n op w = true ↔ op = .lshr ∧ n < w := by
+  cases op
+  case lshr => exact ⟨fun h => ⟨rfl, (ble_iff _ _).mp h⟩, fun h => (ble_iff _ _).mpr h.2⟩
+  all_goals exact ⟨fun h => (by cases h), fun h => (by cases h.1)⟩
+
+noncomputable def binN (n : Nat) (op : Binary) (w : Nat) (a b : Bits) (o : Nat) (acc : List Clause) (k : Word) : Bool :=
+  test (windowed n op w) (look w a b 1 n o acc k) (bin op w a b o acc k)
+
+noncomputable def meanN (n : Nat) (op : Binary) (x y : BitVec w) (i : Nat) : Bool :=
+  if windowed n op w = true then lookMean w x.getLsbD y.toNat i else meanBin op x y i
+
+/-- Literals for the first n bits of a word, or for all of it. -/
+def Near (v : Valuation) (n : Nat) (x : BitVec w) (l : Bits) : Prop :=
+  (w ≤ n → Rep v x l) ∧ (∀ i, i < n → i < w → Is v (l.getD i 64) (x.getLsbD i)) ∧ l.length ≤ w
+
+theorem Rep.near {v : Valuation} {x : BitVec w} {l : Bits} (h : Rep v x l) (n : Nat) : Near v n x l :=
+  ⟨fun _ => h, fun i _ hi => h.pads 64 i hi, Nat.le_of_eq h.1⟩
+
+theorem binN_sound {v : Valuation} (zero : v 32 = false) (n : Nat) (op : Binary) {x y : BitVec w} {a b : Bits} {o : Nat}
+    {acc : List Clause} {k : Word} (h : binN n op w a b o acc k = true) (big : 32 ≤ o) (ha : Rep v x a) (hb : Rep v y b)
+    (own : ∀ i, i < ownBin op w → v (o + i) = meanN n op x y i) :
+    ∃ r acc', k r acc' = true ∧ Near v n (op.apply x y) r ∧ (Sat v acc → Sat v acc') := by
+  rw [binN, test_eq] at h
+  split at h
+  · next e =>
+    obtain ⟨eq, small⟩ := windowed_iff.mp e
+    subst eq
+    have at0 : ∀ {f : Nat → Bool}, (fun i => f (0+i)) = f := by intro f; funext i; rw [Nat.zero_add]
+    obtain ⟨r, acc', h, l, t, s⟩ := look_sound (count := y.toNat) (x := x.getLsbD) zero (fun i hi => BitVec.getLsbD_of_ge _ _ hi)
+      ha.1 ha.2 b 0 n o acc k h big (Nat.le_of_lt small) (by rw [at0]; exact hb.2)
+      (by rw [Nat.zero_add, hb.1]; exact y.isLt)
+      (fun i hi => by
+        rw [hb.1] at hi
+        rw [own i hi, meanN, ite_eq_left e, Nat.zero_mul, Nat.zero_add])
+    refine ⟨r, acc', h, ⟨fun le => absurd le (by omega), fun i hi hw => ?_, by omega⟩, s⟩
+    have := t.pads 64 i (by omega)
+    dsimp only at this
+    rw [Nat.pow_zero, Nat.div_one, Nat.mul_one] at this
+    rw [Binary.apply, BitVec.getLsbD_ushiftRight, Nat.add_comm]
+    exact this
+  · next e =>
+    obtain ⟨r, acc', h, t, s⟩ := bin_sound zero op h big ha hb (fun i hi => by rw [own i hi, meanN, ite_eq_right e])
+    exact ⟨r, acc', h, t.near n, s⟩
 
 /-- Number of variables of an expression. -/
 noncomputable def size : Expr w → Nat
@@ -1034,23 +1205,25 @@ noncomputable def size : Expr w → Nat
   | .cat x y => size x + size y
   | @Expr.cmp n op x y => size x + (size y + ownCmp op n)
 
-/-- Meaning of the variables of an expression. -/
-noncomputable def mean (env : Env) : Expr w → Nat → Bool
-  | .input _, _ | .lit _, _ => false
-  | .inv x, i | .slice _ x, i | .zext x, i | .sext x, i => mean env x i
-  | .bin op x y, i =>
-    if i < size x then mean env x i
-    else if i - size x < size y then mean env y (i - size x)
-    else meanBin op (x.eval env) (y.eval env) (i - size x - size y)
-  | .mux s x y, i =>
-    if i < size s then mean env s i
-    else if i - size s < size x then mean env x (i - size s)
-    else if i - size s - size x < size y then mean env y (i - size s - size x)
+/-- Meaning of the variables of an expression of which n bits are read. -/
+noncomputable def mean (env : Env) : {w : Nat} → Nat → Expr w → Nat → Bool
+  | _, _, .input _, _ | _, _, .lit _, _ => false
+  | w, _, .inv x, i => mean env w x i
+  | w, _, .slice lo x, i => mean env (lo + w) x i
+  | _, _, @Expr.zext m _ x, i | _, _, @Expr.sext m _ x, i => mean env m x i
+  | w, n, .bin op x y, i =>
+    if i < size x then mean env w x i
+    else if i - size x < size y then mean env w y (i - size x)
+    else meanN n op (x.eval env) (y.eval env) (i - size x - size y)
+  | w, _, .mux s x y, i =>
+    if i < size s then mean env 1 s i
+    else if i - size s < size x then mean env w x (i - size s)
+    else if i - size s - size x < size y then mean env w y (i - size s - size x)
     else (if s.eval env = 1 then x.eval env else y.eval env).getLsbD (i - size s - size x - size y)
-  | .cat x y, i => if i < size x then mean env x i else mean env y (i - size x)
-  | .cmp op x y, i =>
-    if i < size x then mean env x i
-    else if i - size x < size y then mean env y (i - size x)
+  | _, _, @Expr.cat m n x y, i => if i < size x then mean env m x i else mean env n y (i - size x)
+  | _, _, @Expr.cmp m op x y, i =>
+    if i < size x then mean env m x i
+    else if i - size x < size y then mean env m y (i - size x)
     else meanCmp op (x.eval env) (y.eval env) (i - size x - size y)
 
 abbrev Lookup := Nat → Option (Nat × Bits)
@@ -1074,28 +1247,31 @@ theorem fetch_eq {e : Option (Nat × Bits)} {w : Nat} {k : Bits → Bool} (h : f
     · next e => rw [beq_iff] at e; subst e; exact ⟨l, rfl, h⟩
     · cases h
 
-/-- Pass on the clauses of an expression whose variables start at o. -/
-noncomputable def blast (get : Lookup) {w : Nat} (e : Expr w) : Nat → List Clause → Result → Bool :=
-  @Expr.rec (fun _ _ => Nat → List Clause → Result → Bool)
-    (fun {w} i o acc k => fetch (get i) w fun l => k l o acc)
-    (fun {w} x o acc k => force x.toNat fun n => k (constant w n) o acc)
-    (fun {_} _ hx o acc k => hx o acc fun a o acc => k (mapFlip a) o acc)
-    (fun {w} op _ _ hx hy o acc k => hx o acc fun a o acc => hy o acc fun b o acc =>
-      bin op w a b o acc fun r acc => force (Nat.add o (ownBin op w)) fun o => k r o acc)
-    (fun {w} _ _ _ hs hx hy o acc k => hs o acc fun s o acc => hx o acc fun a o acc => hy o acc fun b o acc =>
+/-- Pass on the clauses of an expression whose variables start at o, and the literals of its first n bits. -/
+noncomputable def blastN (get : Lookup) {w : Nat} (e : Expr w) : Nat → Nat → List Clause → Result → Bool :=
+  @Expr.rec (fun _ _ => Nat → Nat → List Clause → Result → Bool)
+    (fun {w} i _ o acc k => fetch (get i) w fun l => k l o acc)
+    (fun {w} x _ o acc k => force x.toNat fun n => k (constant w n) o acc)
+    (fun {w} _ hx _ o acc k => hx w o acc fun a o acc => k (mapFlip a) o acc)
+    (fun {w} op _ _ hx hy n o acc k => hx w o acc fun a o acc => hy w o acc fun b o acc =>
+      binN n op w a b o acc fun r acc => force (Nat.add o (ownBin op w)) fun o => k r o acc)
+    (fun {w} _ _ _ hs hx hy _ o acc k => hs 1 o acc fun s o acc => hx w o acc fun a o acc => hy w o acc fun b o acc =>
       zip (gMux (last s)) 64 a b o acc fun r acc => force (Nat.add o w) fun o => k r o acc)
-    (fun {_ _} _ _ hx hy o acc k => hx o acc fun a o acc => hy o acc fun b o acc => k (append b a) o acc)
-    (fun {_ w} lo _ hx o acc k => hx o acc fun a o acc => k (take 64 w (drop a lo)) o acc)
-    (fun {w} op _ _ hx hy o acc k => hx o acc fun a o acc => hy o acc fun b o acc =>
+    (fun {m n} _ _ hx hy _ o acc k => hx m o acc fun a o acc => hy n o acc fun b o acc => k (append b a) o acc)
+    (fun {_ w} lo _ hx _ o acc k => hx (Nat.add lo w) o acc fun a o acc => k (take 64 w (drop a lo)) o acc)
+    (fun {w} op _ _ hx hy _ o acc k => hx w o acc fun a o acc => hy w o acc fun b o acc =>
       cmp op w a b o acc fun r acc => force (Nat.add o (ownCmp op w)) fun o => k r o acc)
-    (fun {_ w} _ hx o acc k => hx o acc fun a o acc => k (take 64 w a) o acc)
-    (fun {_ w} _ hx o acc k => hx o acc fun a o acc => k (take (last a) w a) o acc) w e
+    (fun {m w} _ hx _ o acc k => hx m o acc fun a o acc => k (take 64 w a) o acc)
+    (fun {m w} _ hx _ o acc k => hx m o acc fun a o acc => k (take (last a) w a) o acc) w e
 
-theorem blast_input (get : Lookup) (w i o : Nat) (acc : List Clause) (k : Result) :
-    blast get (.input i : Expr w) o acc k = fetch (get i) w fun l => k l o acc := rfl
+/-- The same for all bits. -/
+noncomputable def blast (get : Lookup) {w : Nat} (e : Expr w) : Nat → List Clause → Result → Bool := blastN get e w
 
-theorem blast_lit (get : Lookup) (x : BitVec w) (o : Nat) (acc : List Clause) (k : Result) :
-    blast get (.lit x) o acc k = force x.toNat fun n => k (constant w n) o acc := rfl
+theorem blastN_input (get : Lookup) (w i n o : Nat) (acc : List Clause) (k : Result) :
+    blastN get (.input i : Expr w) n o acc k = fetch (get i) w fun l => k l o acc := rfl
+
+theorem blastN_lit (get : Lookup) (x : BitVec w) (n o : Nat) (acc : List Clause) (k : Result) :
+    blastN get (.lit x) n o acc k = force x.toNat fun n => k (constant w n) o acc := rfl
 
 /-- Every table entry gives the literals of its wire. -/
 def Fits (v : Valuation) (get : Lookup) (env : Env) : Prop :=
@@ -1112,29 +1288,31 @@ theorem take_rep {v : Valuation} {w m d : Nat} {x : BitVec m} {y : BitVec w} {a 
   · rw [← low i hi b]; exact h.pads d i b
   · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none (by rw [h.1]; omega)]; exact high i hi (by omega)
 
-theorem blast_sound {v : Valuation} (zero : v 32 = false) {get : Lookup} {env : Env} (fits : Fits v get env)
-    {w : Nat} (e : Expr w) (o : Nat) (acc : List Clause) (k : Result) (h : blast get e o acc k = true) (big : 32 ≤ o)
-    (own : ∀ i, i < size e → v (o + i) = mean env e i) :
-    ∃ r acc', k r (o + size e) acc' = true ∧ Rep v (e.eval env) r ∧ (Sat v acc → Sat v acc') := by
-  induction e generalizing o acc k with
+theorem blastN_sound {v : Valuation} (zero : v 32 = false) {get : Lookup} {env : Env} (fits : Fits v get env)
+    {w : Nat} (e : Expr w) (n o : Nat) (acc : List Clause) (k : Result) (h : blastN get e n o acc k = true) (big : 32 ≤ o)
+    (own : ∀ i, i < size e → v (o + i) = mean env n e i) :
+    ∃ r acc', k r (o + size e) acc' = true ∧ Near v n (e.eval env) r ∧ (Sat v acc → Sat v acc') := by
+  induction e generalizing n o acc k with
   | input i =>
-    rw [blast_input] at h
+    rw [blastN_input] at h
     obtain ⟨l, e, h⟩ := fetch_eq h
-    exact ⟨l, acc, h, fits _ _ _ e, id⟩
+    exact ⟨l, acc, h, (fits _ _ _ e).near n, id⟩
   | lit x =>
-    rw [blast_lit, force_eq] at h
-    exact ⟨_, acc, h, constant_lits zero _ _, id⟩
+    rw [blastN_lit, force_eq] at h
+    exact ⟨_, acc, h, Rep.near (constant_lits zero _ _) n, id⟩
   | inv x ih =>
-    obtain ⟨a, acc₁, h, ha, s₁⟩ := ih _ _ _ h big own
-    exact ⟨_, _, h, mapFlip_rep ha, s₁⟩
+    obtain ⟨a, acc₁, h, ha, s₁⟩ := ih _ _ _ _ h big own
+    exact ⟨_, _, h, (mapFlip_rep (ha.1 (Nat.le_refl _))).near n, s₁⟩
   | bin op x y hx hy =>
     simp only [size] at own ⊢
-    obtain ⟨a, acc₁, h, ha, s₁⟩ := hx _ _ _ h big (fun i hi => by rw [own i (by omega), mean, ite_eq_left hi])
-    obtain ⟨b, acc₂, h, hb, s₂⟩ := hy _ _ _ h (by omega) (fun i hi => by
+    obtain ⟨a, acc₁, h, ha, s₁⟩ := hx _ _ _ _ h big (fun i hi => by rw [own i (by omega), mean, ite_eq_left hi])
+    obtain ⟨b, acc₂, h, hb, s₂⟩ := hy _ _ _ _ h (by omega) (fun i hi => by
       rw [Nat.add_assoc, own _ (by omega), mean, ite_eq_right (by omega)]
       have : size x + i - size x = i := by omega
       rw [this, ite_eq_left hi])
-    obtain ⟨r, acc₃, h, hr, s₃⟩ := bin_sound zero op h (by omega) ha hb (fun i hi => by
+    replace ha := ha.1 (Nat.le_refl _)
+    replace hb := hb.1 (Nat.le_refl _)
+    obtain ⟨r, acc₃, h, hr, s₃⟩ := binN_sound zero n op h (by omega) ha hb (fun i hi => by
       have e : o + size x + size y + i = o + (size x + size y + i) := by omega
       rw [e, own _ (by omega), mean, ite_eq_right (by omega), ite_eq_right (by omega)]
       congr 1; omega)
@@ -1142,16 +1320,19 @@ theorem blast_sound {v : Valuation} (zero : v 32 = false) {get : Lookup} {env : 
     exact ⟨r, acc₃, by rw [← Nat.add_assoc, ← Nat.add_assoc]; exact h, hr, fun s => s₃ (s₂ (s₁ s))⟩
   | mux s x y hs hx hy =>
     simp only [size] at own ⊢
-    obtain ⟨c, acc₀, h, hc, s₀⟩ := hs _ _ _ h big (fun i hi => by rw [own i (by omega), mean, ite_eq_left hi])
-    obtain ⟨a, acc₁, h, ha, s₁⟩ := hx _ _ _ h (by omega) (fun i hi => by
+    obtain ⟨c, acc₀, h, hc, s₀⟩ := hs _ _ _ _ h big (fun i hi => by rw [own i (by omega), mean, ite_eq_left hi])
+    obtain ⟨a, acc₁, h, ha, s₁⟩ := hx _ _ _ _ h (by omega) (fun i hi => by
       rw [Nat.add_assoc, own _ (by omega), mean, ite_eq_right (by omega)]
       have : size s + i - size s = i := by omega
       rw [this, ite_eq_left hi])
-    obtain ⟨b, acc₂, h, hb, s₂⟩ := hy _ _ _ h (by omega) (fun i hi => by
+    obtain ⟨b, acc₂, h, hb, s₂⟩ := hy _ _ _ _ h (by omega) (fun i hi => by
       have e : o + size s + size x + i = o + (size s + size x + i) := by omega
       rw [e, own _ (by omega), mean, ite_eq_right (by omega), ite_eq_right (by omega)]
       have : size s + size x + i - size s - size x = i := by omega
       rw [this, ite_eq_left hi])
+    replace hc := hc.1 (Nat.le_refl _)
+    replace ha := ha.1 (Nat.le_refl _)
+    replace hb := hb.1 (Nat.le_refl _)
     have sel : (s.eval env).msb = decide (s.eval env = 1) := by
       generalize s.eval env = b; revert b; decide
     have eq : ∀ i, ((Expr.mux s x y).eval env).getLsbD i =
@@ -1171,21 +1352,23 @@ theorem blast_sound {v : Valuation} (zero : v 32 = false) {get : Lookup} {env : 
         congr 1; omega)
     replace h := force_true h
     exact ⟨r, acc₃, by rw [← Nat.add_assoc, ← Nat.add_assoc, ← Nat.add_assoc]; exact h,
-      ⟨l.trans ha.1, hr.congr fun i _ => (eq i).symm⟩, fun s => s₃ (s₂ (s₁ (s₀ s)))⟩
-  | @cat m n x y hx hy =>
+      Rep.near ⟨l.trans ha.1, hr.congr fun i _ => (eq i).symm⟩ n, fun s => s₃ (s₂ (s₁ (s₀ s)))⟩
+  | @cat m q x y hx hy =>
     simp only [size] at own ⊢
-    obtain ⟨a, acc₁, h, ha, s₁⟩ := hx _ _ _ h big (fun i hi => by rw [own i (by omega), mean, ite_eq_left hi])
-    obtain ⟨b, acc₂, h, hb, s₂⟩ := hy _ _ _ h (by omega) (fun i hi => by
+    obtain ⟨a, acc₁, h, ha, s₁⟩ := hx _ _ _ _ h big (fun i hi => by rw [own i (by omega), mean, ite_eq_left hi])
+    obtain ⟨b, acc₂, h, hb, s₂⟩ := hy _ _ _ _ h (by omega) (fun i hi => by
       rw [Nat.add_assoc, own _ (by omega), mean, ite_eq_right (by omega)]
       congr 1; omega)
-    refine ⟨_, _, by rw [← Nat.add_assoc]; exact h, ⟨?_, append_lits (hb.2.congr fun i hi => ?_) (ha.2.congr fun i hi => ?_)⟩,
+    replace ha := ha.1 (Nat.le_refl _)
+    replace hb := hb.1 (Nat.le_refl _)
+    refine ⟨_, _, by rw [← Nat.add_assoc]; exact h, Rep.near ⟨?_, append_lits (hb.2.congr fun i hi => ?_) (ha.2.congr fun i hi => ?_)⟩ n,
       fun s => s₂ (s₁ s)⟩
     · rw [append_eq, List.length_append, ha.1, hb.1, Nat.add_comm]
     · rw [hb.1] at hi; simp [Expr.eval, BitVec.getLsbD_append, hi]
     · rw [hb.1]; simp [Expr.eval, BitVec.getLsbD_append]
   | @slice m w lo x ih =>
-    obtain ⟨a, acc₁, h, ha, s₁⟩ := ih _ _ _ h big own
-    refine ⟨_, _, h, ?_, s₁⟩
+    obtain ⟨a, acc₁, h, ha, s₁⟩ := ih _ _ _ _ h big own
+    refine ⟨_, _, h, Rep.near ?_ n, s₁⟩
     obtain ⟨l, t⟩ := take_spec 64 w (drop a lo)
     refine ⟨l, Pads.lits (d := 64) fun i hi => ?_⟩
     rw [l] at hi
@@ -1194,35 +1377,46 @@ theorem blast_sound {v : Valuation} (zero : v 32 = false) {get : Lookup} {env : 
       rw [BitVec.getLsbD_extractLsb']; simp [hi]
     simp only [Expr.eval, e]
     by_cases b : lo + i < m
-    · exact ha.pads 64 _ b
-    · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none (by rw [ha.1]; omega), BitVec.getLsbD_of_ge _ _ (by omega)]
+    · exact ha.2.1 _ (Nat.add_lt_add_left hi lo) b
+    · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none (by have := ha.2.2; omega), BitVec.getLsbD_of_ge _ _ (by omega)]
       exact is_false zero
-  | @cmp n op x y hx hy =>
+  | @cmp q op x y hx hy =>
     simp only [size] at own ⊢
-    obtain ⟨a, acc₁, h, ha, s₁⟩ := hx _ _ _ h big (fun i hi => by rw [own i (by omega), mean, ite_eq_left hi])
-    obtain ⟨b, acc₂, h, hb, s₂⟩ := hy _ _ _ h (by omega) (fun i hi => by
+    obtain ⟨a, acc₁, h, ha, s₁⟩ := hx _ _ _ _ h big (fun i hi => by rw [own i (by omega), mean, ite_eq_left hi])
+    obtain ⟨b, acc₂, h, hb, s₂⟩ := hy _ _ _ _ h (by omega) (fun i hi => by
       rw [Nat.add_assoc, own _ (by omega), mean, ite_eq_right (by omega)]
       have : size x + i - size x = i := by omega
       rw [this, ite_eq_left hi])
+    replace ha := ha.1 (Nat.le_refl _)
+    replace hb := hb.1 (Nat.le_refl _)
     obtain ⟨r, acc₃, h, hr, s₃⟩ := cmp_sound zero op h (by omega) ha hb (fun i hi => by
       have e : o + size x + size y + i = o + (size x + size y + i) := by omega
       rw [e, own _ (by omega), mean, ite_eq_right (by omega), ite_eq_right (by omega)]
       congr 1; omega)
     replace h := force_true h
-    exact ⟨r, acc₃, by rw [← Nat.add_assoc, ← Nat.add_assoc]; exact h, hr, fun s => s₃ (s₂ (s₁ s))⟩
+    exact ⟨r, acc₃, by rw [← Nat.add_assoc, ← Nat.add_assoc]; exact h, hr.near n, fun s => s₃ (s₂ (s₁ s))⟩
   | @zext m w x ih =>
-    obtain ⟨a, acc₁, h, ha, s₁⟩ := ih _ _ _ h big own
-    refine ⟨_, _, h, take_rep ha (fun i hi _ => ?_) (fun i hi g => ?_), s₁⟩
+    obtain ⟨a, acc₁, h, ha, s₁⟩ := ih _ _ _ _ h big own
+    replace ha := ha.1 (Nat.le_refl _)
+    refine ⟨_, _, h, Rep.near (take_rep ha (fun i hi _ => ?_) (fun i hi g => ?_)) n, s₁⟩
     · simp [Expr.eval, hi]
     · have : ((Expr.zext x : Expr w).eval env).getLsbD i = false := by
         simp only [Expr.eval, BitVec.getLsbD_setWidth]; rw [BitVec.getLsbD_of_ge _ _ g]; simp
       rw [this]; exact is_false zero
   | @sext m w x ih =>
-    obtain ⟨a, acc₁, h, ha, s₁⟩ := ih _ _ _ h big own
-    refine ⟨_, _, h, take_rep ha (fun i hi g => ?_) (fun i hi g => ?_), s₁⟩
+    obtain ⟨a, acc₁, h, ha, s₁⟩ := ih _ _ _ _ h big own
+    replace ha := ha.1 (Nat.le_refl _)
+    refine ⟨_, _, h, Rep.near (take_rep ha (fun i hi g => ?_) (fun i hi g => ?_)) n, s₁⟩
     · rw [Expr.eval, BitVec.getLsbD_signExtend, ite_eq_left g, decide_eq_true hi, Bool.true_and]
     · have : ((Expr.sext x : Expr w).eval env).getLsbD i = (x.eval env).msb := by
         rw [Expr.eval, BitVec.getLsbD_signExtend, ite_eq_right (by omega), decide_eq_true hi, Bool.true_and]
       rw [this]; exact last_rep zero ha
+
+theorem blast_sound {v : Valuation} (zero : v 32 = false) {get : Lookup} {env : Env} (fits : Fits v get env)
+    {w : Nat} (e : Expr w) (o : Nat) (acc : List Clause) (k : Result) (h : blast get e o acc k = true) (big : 32 ≤ o)
+    (own : ∀ i, i < size e → v (o + i) = mean env w e i) :
+    ∃ r acc', k r (o + size e) acc' = true ∧ Rep v (e.eval env) r ∧ (Sat v acc → Sat v acc') := by
+  obtain ⟨r, acc', h, t, s⟩ := blastN_sound zero fits e w o acc k h big own
+  exact ⟨r, acc', h, t.1 (Nat.le_refl _), s⟩
 
 end Verilog2Lean.Blast

@@ -97,6 +97,18 @@ class Blaster:
             o += w
         return now
 
+    def look(self, o, w, a, count, need, step=1, n=0):
+        """The first `need` bits of a word after a shift to the right. The largest step goes first,
+        so that each step halves what is left. Stage n has the variables from o + n*w on."""
+        if n == len(count):
+            return (a + [FALSE]*need)[:need]
+        s = count[n]
+        if s == FALSE:
+            return self.look(o, w, a, count, need, 2*step, n+1)
+        r = self.look(o, w, a, count, min(w, need+step), 2*step, n+1)
+        o += n*w
+        return [self.gmux(s, o+k, r[k+step] if k+step < len(r) else FALSE, r[k]) for k in range(need)]
+
     def mul(self, o, w, a, b):
         total = [FALSE]*w
         for s in b:
@@ -116,8 +128,9 @@ class Blaster:
         signs = self.gxor(o+w, a[-1], b[-1])
         return self.gxor(o+w+1, signs, carry ^ 1)
 
-    def blast(self, get, t, o):
-        """Literals of a term and the next free variable. KeyError for an unknown wire."""
+    def blast(self, get, t, o, need=None):
+        """Literals of a term and the next free variable. KeyError for an unknown wire.
+        Only the first `need` bits have to be right."""
         tag, w = t[0], t[1]
         if tag == "input":
             word = get(t[2])
@@ -134,7 +147,7 @@ class Blaster:
             b, o = self.blast(get, t[3], o)
             return b + a, o
         if tag == "slice":
-            a, o = self.blast(get, t[3], o)
+            a, o = self.blast(get, t[3], o, t[2]+w)
             return (a[t[2]:] + [FALSE]*w)[:w], o
         if tag in ("zext", "sext"):
             a, o = self.blast(get, t[2], o)
@@ -166,6 +179,8 @@ class Blaster:
             return self.add(o, a, b, FALSE), end
         if op == "sub":
             return self.add(o, a, [x ^ 1 for x in b], TRUE), end
+        if op == "lshr" and need is not None and need < w:
+            return self.look(o, w, a, b, need), end
         if op in ("shl", "lshr", "ashr"):
             fill = a[-1] if op == "ashr" and a else FALSE
             return self.shift(o, op == "shl", w, fill, b, a), end

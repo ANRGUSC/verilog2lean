@@ -85,7 +85,7 @@ class Checker:
         """The condition under which the design is in reset, as text, or None."""
         names = {r["id"]: r["name"] for r in self.c.info["inputs"]}
         prover = Prover(self.c) if self.c.bindings["next"] else None
-        best = [(names[i], v) for start, _ in (beginnings(self.c, Explorer(self.c).starts, prover.next) if prover else ()) for i, v in start
+        best = [(names[i], v) for b in (beginnings(self.c, Explorer(self.c).starts, prover.next) if prover else ()) for i, v in b.start
                 if i in names and re.search(r"rst|reset|clr|clear", names[i], re.I)]
         if not best:
             for n, w in self.inputs.items():

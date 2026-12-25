@@ -176,7 +176,7 @@ class Explorer:
             return out
         become = [equal(after, v) for v in range(size)]
         best = None
-        options = [("start", k) for k in self.starts]
+        options = [("start", k) for k in ((), *self.starts)]    # Some facts hold after one sample from any state.
         initial = self.initial(group)
         if initial is not None:
             options.append(("initial", initial))
@@ -448,7 +448,7 @@ class Findings:
     def known(self, r):
         """Whether the behaviour already implies a reachable set."""
         b = self.behaviour
-        if not b or not b.invariant or r["kind"] == "start" and tuple(sorted(r["start"])) != tuple(sorted(b.start)):
+        if not b or not b.invariant or b.first > 1 or r["kind"] == "start" and tuple(sorted(r["start"])) != tuple(sorted(b.start)):
             return False
         if r["kind"] == "initial" and b.start:
             return False
@@ -501,7 +501,8 @@ def document(found):
         head.append(text)
         names += mine
         rows.append(dict(claim=f"claim_{k}", fact=said, assertion=r.get("name"),
-                         premise=readable(r["start"]) + " at the first sample" if r["kind"] == "start" else
+                         premise="any state, from 1 sample later on" if r["kind"] == "start" and not r["start"] else
+                         readable(r["start"]) + " at the first sample" if r["kind"] == "start" else
                          readable(r["start"]) + " at any sample" if r["kind"] == "reset" else
                          "the fact holds initially, as the declared initial values do" if r["kind"] == "initial" else "none",
                          kind="reset" if r["kind"] == "reset" else "assertion" if r.get("name") else "invariant"))

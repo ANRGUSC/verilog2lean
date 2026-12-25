@@ -134,7 +134,7 @@ class Falsifier:
         given = [same(0, *x) for x in state] + [same(f, *x) for f, r in enumerate(rows) for x in r]
         aims = [("at", 0, t) for t in start] + [("at", f, t) for f, t in always] + [("at", run.last, ("inv", 1, goal))]
         proof = certify(self.p, k, given, aims, seconds)
-        if proof[3] > LONG:
+        if proof.work > LONG:
             raise Unsupported("the proof about the run is too long")
         return state, rows, start, proof
 
@@ -160,7 +160,7 @@ def lean(falsifier, run, proof, n, name="failure"):
     """Lean text for one counterexample, with the names of its theorems."""
     from .induct import comment, listed, term
     from .expr import numeral
-    state, rows, start, (parts, steps, _, _) = proof
+    state, rows, start, proof = proof
     mine, p = f"{name}_{n}", falsifier.p
     lo, top = min([*p.gates, *p.outputs]), min(p.outputs)
     row = lambda x: f"⟨{x[0]}, {x[1]}, {numeral(x[2])}⟩"
@@ -168,7 +168,7 @@ def lean(falsifier, run, proof, n, name="failure"):
            f"  inputs := {listed(listed(map(row, r)) for r in rows)}",
            f"def {mine}_always : List (Expr 1) := {listed(map(term, falsifier.assumed))}",
            f"def {mine}_start : List (Expr 1) := {listed(map(term, start))}",
-           f"def {mine}_proof : Proof := ⟨{parts},\n  {steps}⟩",
+           f"def {mine}_proof : Proof := {proof.text()}",
            f"theorem {mine}_shape : shaped design {lo} {top} = true := by decide +kernel",
            f"theorem {mine}_proper : {mine}.proper design {lo} = true := by decide +kernel",
            f"theorem {mine}_given : check design {mine}_proof {mine}.facts (aims {mine}_always {mine}_start {term(wire(1, run.goal))} {run.last}) = true := by",

@@ -4,11 +4,13 @@ The search starts from many guesses (mine.py) and drops every guess that the
 solver refutes, until the rest holds after a reset and is preserved by each
 clock edge. The solver's final proofs are then replayed by Lean's kernel, which
 rebuilds all clauses from the circuit itself (Verilog2Lean/Induct.lean)."""
+from collections import deque, namedtuple
 import random
 import time
 
 from .blast import Blaster, emit, lookup
 from .expr import Unsupported, numeral
+from .inductive import Engine
 from .mine import implies, ASSERTED, Fact, Miner, const, eq, no, shifted, wire
 from .queues import Finder, laws
 from .refute import Clauses, Limit, SPARE, lean_steps, solve
@@ -42,10 +44,23 @@ def reach(t):
     return t[1]
 
 
-def weight(t):
-    """About the number of gates that a term needs."""
+def idle(t):
+    """How many low bits of a term are always zero."""
+    if t[0] == "lit":
+        return t[1] if not t[2] else (t[2] & -t[2]).bit_length() - 1
+    if t[0] == "zext":
+        return idle(t[2])
+    if t[0] == "bin" and t[2] in ("shl", "mul") and t[4][0] == "lit":
+        return min(t[1], idle(t[3]) + (t[4][2] if t[2] == "shl" else idle(t[4])))
+    return 0
+
+
+def weight(t, need=None):
+    """About the number of gates that a term needs, if only some of its bits are read."""
     if t[0] in ("input", "lit"):
         return 0
+    if t[0] == "slice":
+        return weight(t[3], t[2]+t[1])
     n = sum(weight(x) for x in t if type(x) is tuple)
     if t[0] == "mux":
         return n + t[1]
@@ -54,8 +69,15 @@ def weight(t):
     if t[0] != "bin":
         return n
     op, w = t[2], t[1]
-    if op in ("shl", "lshr", "ashr"):
-        return n + w*reach(t[4])
+    if op == "shl":     # Bits that no stage has reached stay constant.
+        return n + sum(min(w, reach(t[3]) + (2 << k)) for k in range(idle(t[4]), min(reach(t[4]), w)))
+    if op in ("lshr", "ashr"):
+        steps = range(idle(t[4]), min(reach(t[4]), w))
+        if op == "ashr" or need is None or need >= w:
+            return n + w*len(steps)
+        for k in steps:         # Each step doubles the bits that it needs.
+            n, need = n + need, min(w, need + (1 << k))
+        return n
     if op == "mul":
         return n + 3*w*(bin(t[4][2]).count("1") if t[4][0] == "lit" else w if w <= 10 else 1)
     return n + w*(3 if op in ("add", "sub") else 1)
@@ -104,6 +126,18 @@ class Prover:
         # Leaving out an assumption is always sound, so very large ones do not take part.
         self.assumed = [t for t in (wire(1, i) for i in sorted(self.sim.assumed))
                         if self.cone([(1, t)], 2, WEIGHT) is not None]
+
+    def reading(self, t):
+        return reads(t, [])
+
+    def heft(self, t):
+        return weight(t)
+
+    def judge(self, facts):
+        return Judge(self.sim, facts)
+
+    def judge_terms(self, terms):
+        return Judge(self.sim, [Fact(t, "") for t in terms])
 
     def info(self, t_id, bank):
         key = (bank, t_id)
@@ -201,28 +235,6 @@ class Prover:
     def true(model, l):
         return l == 65 or l > 65 and model[l >> 1] != (l & 1)
 
-    def reachable(self, facts, deadline, rng):
-        """Drop guesses until the rest is preserved by every edge."""
-        live = list(facts)
-        if not live:
-            return []
-        a = [((n, 0), 0, f.term) for n, f in enumerate(live)] + [((n, 1), 1, f.term) for n, f in enumerate(live)]
-        a += [(("assume", f, n), f, t) for f in (0, 1) for n, t in enumerate(self.assumed)]
-        clauses, variables, table, lits = self.encode(a, 2)
-        fixed = [l for key, l in lits.items() if key[0] == "assume"]
-        index = {id(f): n for n, f in enumerate(live)}
-        while live:
-            if time.monotonic() > deadline:
-                return None
-            model = self.ask(clauses, variables, fixed + [lits[index[id(f)], 0] for f in live],
-                             [lits[index[id(f)], 1] ^ 1 for f in live], min(20, deadline-time.monotonic()+1))
-            if model is None:
-                return live
-            bad = {id(f) for f in live if not self.true(model, lits[index[id(f)], 1])}
-            bad |= self.replay(live, table, model, 2, rng, bad)
-            live = [f for f in live if id(f) not in bad]
-        return live
-
     def guided(self, start, initial, rng, count=8, length=40, seconds=8):
         """Runs that meet assumptions which random inputs hardly ever meet. The solver
         completes random suggestions for the inputs to a sample that is allowed."""
@@ -269,20 +281,6 @@ class Prover:
                 break
         return out
 
-    def extend(self, invariant, rest, deadline, rng, size=8):
-        """Add facts in small groups to a proved set, so that a hard one costs only its own group."""
-        rest = sorted(rest, key=lambda f: (f.rank != ASSERTED, weight(f.term), len(f.text)))
-        groups = [rest[k:k+size] for k in range(0, len(rest), size)]
-        while groups and deadline-time.monotonic() > 1:
-            group = groups.pop(0)
-            more = attempt(self.reachable, invariant+group, min(deadline, time.monotonic()+5), rng)
-            if more is not None:
-                # The new facts may lean on each other, and the old ones stay inductive without them.
-                invariant = more
-            elif len(group) > 1 and group[0].rank == ASSERTED:
-                groups += [group[:len(group)//2], group[len(group)//2:]]
-        return invariant
-
     def assumptions(self, view):
         return all(view[self.sim.place[t[2]]] for t in self.assumed)
 
@@ -301,74 +299,19 @@ class Prover:
             odds = (.03, .1, .3)[n % 3]
             yield shake(state, self.sim.registers, odds), shake(u, self.sim.inputs, odds*2), shake(w, self.sim.inputs, .5)
 
-    def replay(self, live, table, model, k, rng, bad):
-        """Follow a counterexample and its variants in the simulator, which often refutes more guesses."""
-        out, judge, tried = set(bad), Judge(self.sim, live), 0
-        for state, u, w in self.variants(table, model, k, rng, 150):
-            view, after = self.sim.cycle(state, u)
-            if not self.assumptions(view):
-                continue
-            # The premise is that all remaining guesses hold in the first sample.
-            if any(id(f) not in out for f in judge.one(view)):
-                continue
-            tried += 1
-            view, after = self.sim.cycle(after, w)
-            if not self.assumptions(view):
-                continue
-            out |= {id(f) for f in judge.one(view)}
-            if tried < 8:
-                for view in self.sim.follow(after, rng, 12):
-                    out |= {id(f) for f in judge.one(view)}
-        return out
-
-    def entered(self, facts, start, initial, deadline, rng):
-        """Drop guesses that fail at the first claimed sample."""
-        live, k = list(facts), 1 if initial is not None else 2
-        begin = self.beginning(start, initial, facts)
-        a = [(n, k-1, f.term) for n, f in enumerate(live)] + [(("begin", n), 0, t) for n, t in enumerate(begin)]
-        a += [(("assume", f, n), f, t) for f in range(k) for n, t in enumerate(self.assumed)]
-        if not live:
-            return []
-        clauses, variables, table, lits = self.encode(a, k)
-        fixed = [l for key, l in lits.items() if type(key) is tuple]
-        index = {id(f): n for n, f in enumerate(live)}
-        starts = Judge(self.sim, [Fact(t, "") for t in begin])
-        while live:
-            if time.monotonic() > deadline:
-                return None
-            model = self.ask(clauses, variables, fixed, [lits[index[id(f)]] ^ 1 for f in live])
-            if model is None:
-                return live
-            bad, judge = {id(f) for f in live if not self.true(model, lits[index[id(f)]])}, Judge(self.sim, live)
-            for state, u, w in self.variants(table, model, k, rng, 150):
-                if initial is None:
-                    u = tuple(dict(start).get(i, v) for (i, _), v in zip(self.sim.inputs, u))
-                else:
-                    state = tuple(initial.get(i, v) for (i, _), v in zip(self.sim.registers, state))
-                view, after = self.sim.cycle(state, u)
-                if not self.assumptions(view) or starts.one(view):
-                    continue
-                if k == 2:
-                    view, _ = self.sim.cycle(after, w)
-                    if not self.assumptions(view):
-                        continue
-                bad |= {id(f) for f in judge.one(view)}
-            live = [f for f in live if id(f) not in bad]
-        return live
-
-    def deepen(self, proved, open_, start, initial, depth, deadline):
+    def deepen(self, proved, open_, start, initial, depth, deadline, first=None, hold=1):
         """Facts that hold in the next cycle if all hold in several cycles in a row, and that
         hold in as many cycles from the start. Returns the largest such set that it finds."""
-        live, first = [*proved, *open_], 0 if initial is not None else 1
+        live, first = [*proved, *open_], first if first is not None else 0 if initial is not None else 1
         if self.cone([(depth, f.term) for f in live], depth+1, 4*TOTAL) is None:
             return None
         index = {id(f): n for n, f in enumerate(live)}
         def system(k, begin=()):
             a = [((n, f), f, g.term) for n, g in enumerate(live) for f in range(k)]
-            a += [(("begin", n), 0, t) for n, t in enumerate(begin)]
+            a += [(("begin", n), f, t) for n, (f, t) in enumerate(begin)]
             a += [(("assume", f, n), f, t) for f in range(k) for n, t in enumerate(self.assumed)]
             return self.encode(a, k)
-        step, base = system(depth+1), system(first+depth, self.beginning(start, initial, live, depth))
+        step, base = system(depth+1), system(first+depth, self.opening(start, initial, live, depth, hold))
         fixed = [[l for key, l in x[3].items() if type(key[0]) is str] for x in (step, base)]
         stable = 0
         while live and stable < 2:
@@ -388,7 +331,7 @@ class Prover:
             stable = 0
         return live
 
-    def strengthen(self, invariant, goals, atoms, full, start, initial, deadline, rng, rounds=400):
+    def strengthen(self, engine, invariant, goals, atoms, full, option, deadline, rng, rounds=400):
         """Look for the facts that some goals lack to be preserved by every cycle.
 
         A counterexample to a step begins in a state that meets all facts so far. If no
@@ -484,29 +427,8 @@ class Prover:
                 facts.append(Fact(no(term(cube[0])) if len(cube) == 1 else implies([term(l) for l in cube[:-1]], no(term(cube[-1]))),
                                   "not (" + " and ".join(map(said, cube)) + ")", rank=3))
         facts += [f for n, f in enumerate(invariant) if n not in live]
-        facts = attempt(self.entered, facts, start, initial, deadline + 5, rng)
-        return facts and attempt(self.reachable, facts, deadline + 10, rng)
-
-    def consequences(self, facts, invariant, deadline, rng):
-        """Drop guesses about one or two samples that do not follow from the invariant.
-
-        Works on groups of guesses, so that a hard one costs only its own group."""
-        done, todo = [], [facts[k:k+GROUP] for k in range(0, len(facts), GROUP)]
-        given = Judge(self.sim, invariant)
-        while todo:
-            group = todo.pop(0)
-            left = deadline - time.monotonic()
-            if left < .5:
-                break
-            try:
-                result = self.implied(group, invariant, given, time.monotonic() + left/(len(todo)+1)*(1.5 if todo else 1), rng)
-            except Limit:
-                result = None
-            if result is not None:
-                done += result
-            elif len(group) > 6:
-                todo += [group[:len(group)//2], group[len(group)//2:]]
-        return done
+        facts = engine.entered(facts, option, deadline + 5)
+        return facts and engine.preserved(facts, deadline + 10)
 
     def implied(self, facts, invariant, given, deadline, rng):
         live = list(facts)
@@ -582,6 +504,10 @@ class Prover:
         parts = self.cone([(k, t) for k in range(depth) for t in [*(f.term for f in facts), *self.assumed]], depth)
         return [eq(wire(w, i), const(w, initial[i])) for i, w in parts[0]["free"] if i in initial]
 
+    def opening(self, start, initial, facts, depth=1, hold=1):
+        """The same with their samples. The start inputs last for `hold` samples."""
+        return [(f, t) for f in range(hold) for t in self.beginning(start, initial, facts, depth)]
+
     def settling(self, reset):
         """The values that a reset gives, without registers whose logic is too large for a proof."""
         begin, values = reset_facts(self, reset)
@@ -591,31 +517,9 @@ class Prover:
         return {i: reset["values"][i] for i, _ in keep}
 
     def affordable(self, facts, step=False):
-        """Drop guesses that depend on too much logic, and stop at the total.
-        Assertions of the source come first and may cost more."""
-        out = []
-        for f in facts:
-            cap = 3*TOTAL if f.rank == ASSERTED else WEIGHT
-            if self.cone([(None if f.step else 0 if step else 1, f.term)], 2, cap) is not None:
-                out.append(f)
-        asserted = sum(f.rank == ASSERTED for f in out)
-        while out:
-            total = 3*TOTAL if len(out) <= asserted else TOTAL if not asserted else 2*TOTAL
-            if self.cone([(None if f.step else 0 if step else 1, f.term) for f in out], 2, total) is not None:
-                break
-            out = out[:max(asserted, len(out)*2//3) if len(out) > asserted else len(out)*2//3]
-        return out
-
-
-    @staticmethod
-    def simple(facts):
-        """All assertions and the shortest quarter of the guesses."""
-        rest = [f for f in facts if f.rank != ASSERTED]
-        return [f for f in facts if f.rank == ASSERTED] + sorted(rest, key=lambda f: len(f.text))[:len(rest)//4]
-
-    def light(self, facts):
-        """Facts with little logic behind them."""
-        return [f for f in facts if self.cone([(None if f.step else 1, f.term)], 2, WEIGHT//3) is not None]
+        """Drop guesses that depend on too much logic. Assertions of the source may cost more."""
+        return [f for f in facts if self.cone([(None if f.step else 0 if step else 1, f.term)], 2,
+                                              3*TOTAL if f.rank == ASSERTED else WEIGHT) is not None]
 
 
 def screen(sim, facts, runs, first):
@@ -634,6 +538,11 @@ def screen(sim, facts, runs, first):
     return live
 
 
+Option = namedtuple("Option", "start initial first hold")
+Option.__doc__ = """A way to begin: input values during the first `hold` samples, usually a reset, or declared initial
+values of registers, or neither. Facts are claimed from sample `first` on."""
+
+
 def initial_values(circuit):
     """Registers with a declared initial value for every bit."""
     out = {}
@@ -645,38 +554,69 @@ def initial_values(circuit):
 
 
 def beginnings(circuit, starts, following):
-    """Ways to begin: reset inputs in the first sample, or the declared initial values."""
+    """Ways to begin. A reset lasts for several samples if it needs them to reach more registers.
+    Without any reset or initial value, facts may still hold after a few samples from any state."""
     out, best = [], None
     for start in starts:
         values, _ = settled(circuit, start, following)
-        if values and (best is None or len(values) > best[0]):
-            best = (len(values), start)
+        if values and (best is None or len(values) > len(best[0])):
+            best = (values, start)
     if best:
-        out.append((best[1], None))
+        values, start = best
+        hold = k = 1
+        while k < 8:
+            more, _ = settled(circuit, start, following, values)
+            if len(more) > len(values):
+                hold = k+1
+            elif more == values:
+                break
+            values, k = more, k+1
+        out.append(Option(start, None, hold, hold))
     initial = initial_values(circuit)
     if initial:
-        out.append(((), initial))
-    return out or [((), None)]
+        out.append(Option((), initial, 0, 1))
+    return out or [Option((), None, depth(circuit, following), 1)]
+
+
+def depth(circuit, following, most=4):
+    """Samples until the registers of a pipeline no longer depend on their first values."""
+    gates, behind = {i: e.tree for i, e in circuit.bindings["gates"]}, {}
+    for i, t in following.items():
+        seen, todo = set(), [x[2] for x in reads(t, [])]
+        while todo:
+            j = todo.pop()
+            if j not in seen:
+                seen.add(j)
+                if j in gates:
+                    todo += [x[2] for x in reads(gates[j], [])]
+        behind[i] = seen & following.keys()
+    level, late = {i: 1 for i in following}, {i for i in following if i in behind[i]}
+    for _ in range(most):
+        for i in following:
+            level[i] = max(level[i], 1 + max((level[j] for j in behind[i] if j not in late), default=0))
+    return min(most, max((n for i, n in level.items() if i not in late), default=1))
 
 
 class Result:
     """Facts that the solver confirmed, with the way the circuit begins."""
-    def __init__(self, prover, start, initial, invariant, relations):
-        self.prover, self.start, self.initial = prover, start, initial
+    def __init__(self, prover, option, invariant, relations):
+        self.prover, self.option = prover, option
+        self.start, self.initial, self.first, self.hold = option
         self.invariant, self.relations, self.groups, self.parts = invariant, relations, [], []
+        self.engine = None
         self.queues = []    # Queues with their laws.
         self.shallow = []   # Smaller invariants with their depths, if this one needs more cycles.
         self.depth = 1      # Cycles in a row that the induction assumes.
         self.witness = 0    # Length of a random run that meets the start and all assumptions.
 
     @property
-    def first(self):
-        return 1 if self.start else 0
-
-    @property
     def links(self):
         """All facts about one or two samples."""
         return self.relations + [f for _, rows in self.queues for f in rows]
+
+    @property
+    def score(self):
+        return 2*len(self.invariant) + len(self.relations) + 20*len(self.queues) + 50*sum(f.rank == ASSERTED for f in self.invariant)
 
 
 def attempt(search, *args):
@@ -687,125 +627,115 @@ def attempt(search, *args):
         return None
 
 
+def union(*sets):
+    """Sets that are each preserved are preserved together."""
+    return list({id(f): f for facts in sets for f in facts or ()}.values())
+
+
 def discover(circuit, starts, seconds=60, seed=1):
     """The best set of proved facts over the possible beginnings, or None."""
     if not circuit.bindings["next"]:
         return None
-    prover = Prover(circuit)
-    sim, rng = prover.sim, random.Random(seed)
+    prover, rng = Prover(circuit), random.Random(seed)
+    engine = Engine(prover, rng)
     deadline, best = time.monotonic() + seconds, None
     options = beginnings(circuit, starts, prover.next)
-    for n, (start, initial) in enumerate(options):
-        first = 1 if start else 0
-        runs = sim.runs(start, initial, seed=seed)
-        if prover.assumed and sum(map(len, runs)) < 400:
-            runs += prover.guided(start, initial, rng)
-        if not runs:
-            # No run meets the assumptions, so every claim would be empty.
-            continue
-        miner = Miner(circuit, sim, runs, first, start)
-        began = time.monotonic()
-        queues = [(q, screen(sim, laws(q), runs, first)) for q in Finder(miner).find()]
-        queues = [(q, rows) for q, rows in queues if len(rows) == len(laws(q))]
-        deadline += time.monotonic() - began    # Looking for queues does not shorten the rest.
-        depth, shallow = 1, []
-        invariant, stop = [], time.monotonic() + (deadline-time.monotonic())*(.6 if n+1 == len(options) else .4)
-        if start or initial is not None:
-            guesses = prover.affordable(screen(sim, miner.assertions() + [f for q, rows in queues for f in [*(x for x in rows if not x.step), *q["extra"]]] + miner.invariants(), runs, first))
-            asserted, base, slow = [f for f in guesses if f.rank == ASSERTED], None, 0
-            if len(asserted) > 3 and len(guesses) > len(asserted):
-                # People often write assertions that carry each other. They need no guesses then.
-                began = time.monotonic()
-                limit = began + (deadline-began)*.4
-                base = attempt(prover.entered, asserted, start, initial, limit, rng)
-                base = base and attempt(prover.reachable, base, limit, rng)
-                slow = time.monotonic() - began
-                stop = max(stop, time.monotonic() + (deadline-time.monotonic())*.4)
-            entered = attempt(prover.entered, guesses, start, initial, stop, rng)
-            if entered is None:
-                entered = attempt(prover.entered, prover.light(guesses), start, initial, stop + 5, rng)
-            if entered is None:
-                # Too much at once. The assertions with the simplest guesses may still go through.
-                entered = attempt(prover.entered, prover.light(prover.simple(guesses)), start, initial,
-                                  time.monotonic() + (deadline-time.monotonic())*.3, rng)
-            pool = entered or []
-            for smaller in (prover.simple, prover.light, None):
-                if not pool or base and (stop - time.monotonic() < 2*slow or pool is not entered):
-                    break       # With all guesses the same search takes longer.
-                invariant = attempt(prover.reachable, pool, stop, rng)
-                if invariant is not None or smaller is None:
-                    break
-                # Out of time. Assertions and the simplest guesses may still go through.
-                pool = smaller(pool)
-                stop = time.monotonic() + (deadline-time.monotonic())*.4
-            invariant, depth = invariant or [], 1
-            if base and sum(f.rank == ASSERTED for f in invariant) < len(base):
-                invariant = base
-            if entered and (pool is not entered or invariant is base):
-                here = {id(f) for f in ([] if invariant is base else pool)} | {id(f) for f in invariant}
-                invariant = prover.extend(invariant, [f for f in entered if id(f) not in here],
-                                          time.monotonic() + (deadline-time.monotonic())*.5, rng)
-            here = {id(f) for f in invariant}
-            missing = [f for f in entered or [] if f.rank == ASSERTED and id(f) not in here]
-            end = time.monotonic() + (deadline-time.monotonic())*.45
-            for k, goal in enumerate(list(missing)):
-                left = end - time.monotonic()
-                if left < 2:
-                    break
-                if id(goal) in {id(f) for f in invariant}:
-                    continue
-                atoms, full = miner.conditions_for(prover, [goal])
-                more = attempt(prover.strengthen, invariant, [goal], atoms, full, start, initial,
-                               time.monotonic() + max(2, left/(len(missing)-k)), rng)
-                if more and any(f is goal for f in more):
-                    invariant = more
-            here = {id(f) for f in invariant}
-            missing = [f for f in missing if id(f) not in here]
-            shallow = [(invariant, 1)]
-            for deeper in (3, 8):
-                if not missing or deadline-time.monotonic() < 4:
-                    break
-                try:
-                    more = prover.deepen(invariant, missing, start, initial, deeper,
-                                         time.monotonic() + (deadline-time.monotonic())*.4)
-                except Limit:
-                    break
-                if more is not None and len(more) > len(invariant):
-                    shallow.append((more, deeper))
-                    invariant, depth, here = more, deeper, {id(f) for f in more}
-                    missing = [f for f in missing if id(f) not in here]
-        held = []
-        for q, rows in queues:
-            while q and not prover.queue(rows, invariant, time.monotonic() + (deadline-time.monotonic())*.3, rng):
-                q = q.get("inner") or q["again"] and q["again"]()
-                rows = laws(q) if q else []
-            if q:
-                held.append((q, rows))
-        queues = held
-        relations = prover.affordable(screen(sim, miner.visible() + miner.transitions(), runs, first), step=True)
-        relations = prover.consequences(relations, invariant, deadline, rng) or []
-        invariant = prover.distinct(invariant, [], deadline)
-        relations = prover.distinct(relations, invariant, deadline)
-        result = Result(prover, start, initial, invariant, relations)
-        score = 2*len(invariant) + len(relations) + 20*len(queues) + 50*sum(f.rank == ASSERTED for f in invariant)
-        result.witness, result.depth, result.queues = max(map(len, runs)), depth, queues
-        result.shallow = shallow[:-1]
-        if best is None or score > best[0]:
-            best = (score, result)
-        if time.monotonic() > deadline:
+    for n, option in enumerate(options):
+        left = deadline - time.monotonic()
+        if best and left < seconds*.2:
             break
-    return best[1] if best and best[0] else None
+        result = explore(prover, engine, option, time.monotonic() + left*(.65 if n+1 < len(options) else 1), seed)
+        if result and result.score and (best is None or result.score > best.score):
+            best = result
+    return best
+
+
+def explore(prover, engine, option, deadline, seed):
+    """Facts for one way to begin."""
+    sim, rng, first = prover.sim, engine.rng, option.first
+    runs = sim.runs(option.start, option.initial, seed=seed, hold=option.hold)
+    if prover.assumed and sum(map(len, runs)) < 400:
+        runs += prover.guided(option.start, option.initial, rng)
+    runs = [r for r in runs if len(r) > first]
+    if not runs:
+        return None     # No run meets the assumptions, so every claim would be empty.
+    share = lambda part: time.monotonic() + max(0, deadline-time.monotonic())*part
+    miner = Miner(prover.c, sim, runs, first, option.start)
+    began = time.monotonic()
+    queues = [(q, screen(sim, laws(q), runs, first)) for q in Finder(miner).find()]
+    queues = [(q, rows) for q, rows in queues if len(rows) == len(laws(q))]
+    deadline += time.monotonic() - began    # Looking for queues does not shorten the rest.
+    asserted = miner.assertions() if option.start or option.initial is not None else []
+    hints = [f for q, rows in queues for f in [*(x for x in rows if not x.step), *q["extra"]]]
+    guesses = prover.affordable(screen(sim, asserted + hints + miner.invariants(), runs, first))
+    asserted = [f for f in guesses if f.rank == ASSERTED]
+    entered = engine.entered(guesses, option, share(.25))
+    invariant = engine.preserved(entered, share(.45))
+    goals = [f for f in entered if f.rank == ASSERTED]
+    if any(id(f) not in {id(x) for x in invariant} for f in goals) and len(goals) > 1:
+        # People often write assertions that carry each other. Fewer guesses leave more time for each.
+        invariant = union(invariant, engine.preserved(goals, share(.35)))
+    here = {id(f) for f in invariant}
+    missing, end = [f for f in goals if id(f) not in here], share(.5)
+    for k, goal in enumerate(missing):
+        left = end - time.monotonic()
+        if left < 2:
+            break
+        if id(goal) in {id(f) for f in invariant}:
+            continue
+        atoms, full = miner.conditions_for(prover, [goal])
+        more = attempt(prover.strengthen, engine, engine.related([goal], invariant), [goal], atoms, full, option,
+                       time.monotonic() + max(2, left/(len(missing)-k)), rng)
+        if more and any(f is goal for f in more):
+            invariant = union(invariant, more)
+    level, shallow = 1, [(invariant, 1)]
+    for deeper in (3, 8):
+        here = {id(f) for f in invariant}
+        missing = [f for f in missing if id(f) not in here]
+        if not missing or deadline-time.monotonic() < 4:
+            break
+        more = attempt(prover.deepen, invariant, missing, option.start, option.initial, deeper, share(.4), first, option.hold)
+        if more is not None and len(more) > len(invariant):
+            shallow.append((more, deeper))
+            invariant, level = more, deeper
+    held = []
+    for q, rows in queues:
+        while q and not prover.queue(rows, invariant, share(.3), rng):
+            q = q.get("inner") or q["again"] and q["again"]()
+            rows = laws(q) if q else []
+        if q:
+            held.append((q, rows))
+    relations = prover.affordable(screen(sim, miner.visible() + miner.transitions(), runs, first), step=True)
+    relations = engine.follow(relations, invariant, share(.8))
+    invariant = prover.distinct(invariant, [], share(.5))
+    relations = prover.distinct(relations, invariant, share(.9))
+    result = Result(prover, option, invariant, relations)
+    result.engine, result.queues, result.depth, result.shallow = engine, held, level, shallow[:-1]
+    result.witness = max(map(len, runs))
+    return result
 
 
 WORK = 90000        # Longest proof about samples that the kernel should replay in one theorem.
-PART = 240000       # The same for a part of the induction step.
+PART = 240000       # The same for a part of the induction step that cannot be split.
 ALL = 4000000       # For all parts of the step together.
 GROUP = 48          # Facts about one or two samples in one theorem.
 
 
-def certify(p, k, given, goals, seconds):
-    """A proof that the given facts imply the goals, as (Lean text of what it uses, Lean text of
-    its steps, clauses, work). Work counts the clauses, the hints, and twice the literals of derived clauses."""
+class Proof:
+    """A solver's proof for Lean: the wires that it uses, its steps, and the keys of the premises that it needs.
+    Work counts the clauses, the hints, and twice the literals of derived clauses."""
+    def __init__(self, wires, steps, needs, clauses, work):
+        self.wires, self.steps, self.needs, self.clauses, self.work = wires, steps, needs, clauses, work
+
+    def text(self, place=None):
+        """The term for Lean. `place` gives the position of each premise, or the keys are the positions."""
+        at = [place[key] for key in self.needs] if place else self.needs
+        gaps = [n - m - 1 for m, n in zip([-1, *at], at)]
+        return f"⟨{self.wires}, {gaps},\n  {self.steps}⟩"
+
+
+def certify(p, k, given, goals, seconds, keys=None):
+    """A proof that the given facts imply the goals."""
     parts, rows = p.cone([(f[1] if f[0] == "at" else None, f[-1]) for f in given + goals], k), []
     clauses, _ = emit(k, p.jobs(parts) + [("given", f) for f in given] + [("goal", f) for f in goals], rows)
     model, steps = solve(clauses, seconds, proof=True)
@@ -814,122 +744,126 @@ def certify(p, k, given, goals, seconds):
     premises, less = range(len(given)), slim(p, k, parts, given, goals, steps, clauses, rows)
     if less:
         parts, premises, steps, clauses = less
-    gaps = [n - m - 1 for m, n in zip([-1, *premises], premises)]
-    return f"{uses(parts)}, {gaps}", lean_steps(steps, clauses), len(clauses), len(clauses)//4 + sum(len(h) + 2*len(c) for c, h in steps)
+    return Proof(uses(parts), lean_steps(steps, clauses), [keys[n] for n in premises] if keys else list(premises),
+                 len(clauses), len(clauses)//4 + sum(len(h) + 2*len(c) for c, h in steps))
 
 
-def essential(result, seconds):
-    """The assertions with only those facts that their proof uses, directly or not."""
-    p, depth, deadline = result.prover, result.depth, time.monotonic() + seconds
-    facts, keep = result.invariant, {n for n, f in enumerate(result.invariant) if f.rank == ASSERTED}
-    todo = set(keep)
-    while todo and time.monotonic() < deadline:
-        given = [("at", k, t) for k in range(depth+1) for t in p.assumed]
-        skip = len(given)
-        given += [("at", k, f.term) for k in range(depth) for f in facts]
-        goals = [("at", depth, facts[n].term) for n in sorted(todo)]
-        parts, rows = p.cone([(f[1], f[2]) for f in given + goals], depth+1), []
-        jobs = p.jobs(parts)
-        clauses, _ = emit(depth+1, jobs + [("given", f) for f in given] + [("goal", f) for f in goals], rows)
-        model, steps = solve(clauses, deadline-time.monotonic(), proof=True)
-        if model is not None:
-            return None
-        used = {h for _, hints in steps for h in hints}
-        marks = [len(clauses)-x[1] for x in rows[len(jobs):len(jobs)+len(given)]]     # The clause that states each premise.
-        todo = {(n-skip) % len(facts) for n, m in enumerate(marks) if n >= skip and m in used} - keep
-        keep |= todo
-    return None if todo else [facts[n] for n in sorted(keep)]
+class Finisher:
+    """Proofs of the beginning and of the step, in parts of the invariant.
+
+    A fact whose proof is too hard or too long is dropped, and only parts that need it are proved again."""
+    def __init__(self, result, deadline):
+        self.r, self.p, self.deadline = result, result.prover, deadline
+        self.engine = result.engine
+        self.groups = [g.facts for g in self.engine.grouped(result.invariant)]
+        self.order = {id(f): n for n, f in enumerate(f for g in self.groups for f in g)}
+        self.live = {id(f): f for g in self.groups for f in g}
+        self.parts = []     # Rows of facts, base and step.
+
+    def always(self, k):
+        return [(("always", f, n), ("at", f, t)) for f in range(k) for n, t in enumerate(self.p.assumed)]
+
+    def prove(self, group):
+        r, p, left = self.r, self.p, lambda: max(1, min(60, self.deadline-time.monotonic()))
+        pool = sorted(self.engine.related(group, list(self.live.values())), key=lambda f: self.order[id(f)])
+        rows = self.always(r.depth+1) + [((k, id(f)), ("at", k, f.term)) for k in range(r.depth) for f in pool]
+        step = certify(p, r.depth+1, [x for _, x in rows], [("at", r.depth, f.term) for f in group], left(), [key for key, _ in rows])
+        if step.work > (PART if len(group) == 1 else PART//3):      # Short ones need less memory at a time.
+            raise Limit("too long")
+        end = r.first + r.depth
+        rows = [(("begin", f, t), ("at", f, t)) for f, t in p.opening(r.start, r.initial, group, r.depth, r.hold)] + self.always(end)
+        base = certify(p, end, [x for _, x in rows], [("at", k, f.term) for k in range(r.first, end) for f in group], left(), [key for key, _ in rows])
+        if base.work > 4*WORK:
+            raise Limit("too long")
+        return [group, base, step]
+
+    def drop(self, facts):
+        """Take facts away. Returns the groups that need a new proof."""
+        gone, again = {id(f) for f in facts}, []
+        for i in gone:
+            self.live.pop(i, None)
+        for part in list(self.parts):
+            group, _, step = part
+            if any(id(f) in gone for f in group) or any(key[1] in gone for key in step.needs if key[0] != "always"):
+                self.parts.remove(part)
+                again.append([f for f in group if id(f) not in gone])
+        return again
+
+    def run(self, total=ALL):
+        todo = deque(self.groups)
+        while True:
+            while todo:
+                group = [f for f in todo.popleft() if id(f) in self.live]
+                if not group:
+                    continue
+                try:
+                    if self.deadline < time.monotonic():
+                        raise Limit("no time")
+                    self.parts.append(self.prove(group))
+                except (Limit, Unsupported):
+                    if len(group) > 1 and self.deadline > time.monotonic():
+                        todo += [group[:len(group)//2], group[len(group)//2:]]
+                    else:
+                        todo += self.drop(group)
+            work = lambda part: part[1].work + part[2].work
+            if sum(map(work, self.parts)) <= total:
+                break
+            rest = [part for part in self.parts if not any(f.rank == ASSERTED for f in part[0])] or self.parts
+            todo += self.drop(max(rest, key=lambda part: work(part)/len(part[0]))[0])
+        self.parts.sort(key=lambda part: self.order[id(part[0][0])])
+        self.r.parts = [part[0] for part in self.parts]
+        self.r.invariant = [f for group in self.r.parts for f in group]
+        return {f"{name}_{n}": part[k] for n, part in enumerate(self.parts) for k, name in ((1, "base"), (2, "step"))}
 
 
-class TooLong(Unsupported):
-    """A proof that the kernel should not replay. Names the facts that cause it, if known."""
-    def __init__(self, facts=()):
-        super().__init__("the proof of the invariant is too long")
-        self.facts = facts
-
-
-def finish_invariant(result, seconds):
-    """Proofs of the start and of the step, the latter in parts of the invariant."""
-    p, first, depth, deadline = result.prover, result.first, result.depth, time.monotonic() + seconds
-    always = lambda k: [("at", f, t) for f in range(k) for t in p.assumed]
-    begin = [("at", 0, t) for t in p.beginning(result.start, result.initial, result.invariant, depth)]
-    def step(group):
-        given = always(depth+1) + [("at", k, f.term) for k in range(depth) for f in facts]
-        return certify(p, depth+1, given, [("at", depth, f.term) for f in group], max(1, deadline-time.monotonic()))
-    facts, parts, hard, total = result.invariant, [], [], 0
-    todo = [facts]
-    while todo:
-        group = todo.pop(0)
-        proof = step(group)
-        if proof[3] <= (PART if len(group) == 1 else PART//3):     # Short ones need less memory at a time.
-            parts.append((group, proof))
-            total += proof[3]
-        elif len(group) > 1:
-            todo[:0] = [group[:len(group)//2], group[len(group)//2:]]
-        else:
-            hard += group
-        if total > ALL:
-            heavy = sorted(parts, key=lambda x: -x[1][3]/len(x[0]))[:max(1, len(parts)//4)]
-            hard += [f for g, _ in heavy for f in g]
-            break
-    if hard:
-        raise TooLong(hard)
-    # The invariant takes the order of its parts, and the proofs name their premises in that order.
-    facts = [f for group, _ in parts for f in group]
-    if len(parts) > 1:
-        parts = [(group, step(group)) for group, _ in parts]
-    at = [("at", k, f.term) for k in range(first, first+depth) for f in facts]
-    base = certify(p, first+depth, begin + always(first+depth), at, seconds)
-    if base[3] > 4*WORK:
-        raise TooLong()
-    result.invariant, result.parts = facts, [group for group, _ in parts]
-    return dict(base=base, **{f"step_{n}": proof for n, (_, proof) in enumerate(parts)})
+def layout(result):
+    """Positions of the premises in Claim.base and Claim.step, by their keys."""
+    p, n, m, first = result.prover, len(result.prover.assumed), len(result.invariant), result.first
+    begin = p.opening(result.start, result.initial, result.invariant, result.depth, result.hold)
+    base = {("begin", f, t): k for k, (f, t) in enumerate(begin)}
+    base.update({("always", f, k): len(begin) + f*n + k for f in range(first+result.depth) for k in range(n)})
+    step = {("always", f, k): f*n + k for f in range(result.depth+1) for k in range(n)}
+    step.update({(k, id(f)): (result.depth+1)*n + k*m + j for k in range(result.depth) for j, f in enumerate(result.invariant)})
+    return base, step
 
 
 def finish(result, seconds=60):
     """Proofs of the start, the step and the groups of relations. Facts whose proof
     would be too long for the kernel are dropped from the result."""
     p, deadline, done, before = result.prover, time.monotonic() + seconds, {}, len(result.invariant)
-    hard = set()
-    def smaller():
-        """Ever smaller invariants for the case that the proof is too long."""
-        yield result.invariant, result.depth
-        yield attempt(essential, result, seconds), result.depth
-        for facts, depth in reversed(result.shallow):
-            yield facts, depth
-            yield attempt(essential, result, seconds), depth
-        rest = result.invariant
-        for _ in range(8):
-            # Leave out the facts with the longest proofs, and all that depends on them.
-            rest = [f for f in rest if id(f) not in hard]
-            rest = attempt(p.reachable, rest, time.monotonic()+seconds/4, random.Random(1)) or p.light(rest)[:-1]
-            yield rest, 1
+    engine = result.engine = result.engine or Engine(p, random.Random(1))
     if result.invariant:
-        for facts, depth in smaller():
-            if not facts:
+        asserted, best = lambda facts: sum(f.rank == ASSERTED for f in facts), None
+        for facts, depth in [(result.invariant, result.depth), *reversed(result.shallow)]:
+            # The proof over fewer cycles is shorter, and may keep more.
+            if best and asserted(facts) <= asserted(best[0]):
                 continue
             result.invariant, result.depth = facts, depth
-            try:
-                done = finish_invariant(result, seconds)
-                break
-            except (Limit, Unsupported) as e:
-                hard.update(id(f) for f in getattr(e, "facts", ()))
-        else:
-            raise Unsupported("no proof of the invariant is short enough")
+            done = Finisher(result, time.monotonic() + seconds*.6).run()
+            if best is None or asserted(result.invariant) > asserted(best[0]):
+                best = result.invariant, result.depth, result.parts, done
+        result.invariant, result.depth, result.parts, done = best
+    deadline = max(deadline, time.monotonic() + seconds*.3)
     if len(result.invariant) != before:
-        result.relations = p.consequences(result.relations, result.invariant, deadline, random.Random(1))
-    both = [("at", k, t) for k in (0, 1) for t in [*p.assumed, *(f.term for f in result.invariant)]]
+        result.relations = engine.follow(result.relations, result.invariant, deadline)
+    n, m = len(p.assumed), len(result.invariant)
+    place = {id(f): j for j, f in enumerate(result.invariant)}
     def proofs(groups, room, whole=False):
         """The groups that have a proof, split where it is too long. All or nothing if `whole`."""
         out = []
         while groups:
             group = groups.pop(0)
             goals = [("over", f.term) if f.step else ("at", 0, f.term) for f in group]
+            # The premises are all assumptions and invariants of both samples. Only related ones go to the solver.
+            state = set().union(*(engine.reached(f)[1] for f in group))
+            rows = [(k*(n+m) + j, ("at", k, t)) for k in (0, 1) for j, t in enumerate(p.assumed)]
+            rows += [(k*(n+m) + n + place[id(f)], ("at", k, f.term)) for k, f in engine.useful(state, result.invariant)]
+            rows.sort(key=lambda x: x[0])
             try:
-                proof = certify(p, 2, both, goals, max(1, min(20, deadline-time.monotonic())))
+                proof = certify(p, 2, [x for _, x in rows], goals, max(1, min(20, deadline-time.monotonic())), [key for key, _ in rows])
             except (Limit, Unsupported):
                 proof = None
-            if proof is not None and proof[3] <= room:
+            if proof is not None and proof.work <= room:
                 out.append((group, proof))
             elif len(group) > 1 and time.monotonic() < deadline:
                 groups[:0] = [group[:len(group)//2], group[len(group)//2:]]
@@ -939,12 +873,12 @@ def finish(result, seconds=60):
     queues, result.queues = result.queues, []
     for q, rows in queues:
         proved = proofs([rows], WORK, True)
-        if proved and sum(proof[3] for _, proof in proved) <= ALL:
+        if proved and sum(proof.work for _, proof in proved) <= ALL:
             q["groups"] = [group for group, _ in proved]
             for k, (_, proof) in enumerate(proved):
                 done[f"queue_{len(result.queues)}_{k}"] = proof
             result.queues.append((q, rows))
-    found = proofs([result.relations[k:k+GROUP] for k in range(0, len(result.relations), GROUP)], WORK)
+    found = proofs([group for group, _ in engine.together(result.relations, GROUP)], WORK)
     result.groups = [group for group, _ in found]
     done.update((f"links_{n}", proof) for n, (_, proof) in enumerate(found))
     result.relations = [f for g in result.groups for f in g]
@@ -961,15 +895,15 @@ def reset_facts(prover, reset):
 def lean_reset(prover, reset, said, seconds=30, name="reset"):
     """A theorem for all registers that a reset sets to constants, from any state."""
     begin, values = reset_facts(prover, reset)
-    parts, steps, _, work = certify(prover, 2, [("at", 0, t) for t in begin], [("at", 1, t) for t in values], seconds)
-    if work > 4*WORK:
+    proof = certify(prover, 2, [("at", 0, t) for t in begin], [("at", 1, t) for t in values], seconds)
+    if proof.work > 4*WORK:
         raise Unsupported("the proof of the reset is too long")
     lo, top = min([*prover.gates, *prover.outputs]), min(prover.outputs)
     names = [f"{name}_shape", f"{name}_given", f"{name}_after"]
     return "\n".join([
         comment(said), f"def {name}_when : List (Expr 1) := {listed(map(term, begin))}",
         f"def {name}_values : List (Expr 1) := {listed(map(term, values))}",
-        f"def {name}_proof : Proof := ⟨{parts},\n  {steps}⟩",
+        f"def {name}_proof : Proof := {proof.text()}",
         f"theorem {name}_shape : shaped design {lo} {top} = true := by decide +kernel",
         f"theorem {name}_given : check design {name}_proof ({name}_when.map (.at 0)) ({name}_values.map (.at 1)) = true := by decide +kernel",
         f"theorem {name}_after (s : Env) (u : Nat → Env) (t : Nat) (h : ∀ e ∈ {name}_when, e.eval (trace design s u t) = 1) :",
@@ -1013,7 +947,7 @@ def transfer(result, circuit):
     if initial:
         declared = initial_values(circuit)
         initial = {i: declared.get(i, v) for i, v in initial.items()}
-    moved = Result(prover, start, initial, *facts)
+    moved = Result(prover, result.option._replace(start=start, initial=initial), *facts)
     moved.depth = result.depth
     return moved
 
@@ -1022,7 +956,7 @@ def refuted(result, seed=7):
     """A random run on which some fact fails."""
     sim = result.prover.sim
     judge = Judge(sim, result.invariant + result.links)
-    for r in sim.runs(result.start, result.initial, seed=seed):
+    for r in sim.runs(result.start, result.initial, seed=seed, hold=result.hold):
         for k in range(result.first, len(r)):
             if judge.one(r[k]) or k+1 < len(r) and judge.two(r[k], r[k+1]):
                 return True
@@ -1033,7 +967,7 @@ def broken(result, seconds=20):
     """Whether the solver finds a gap in the same proof on this circuit."""
     p, first, depth = result.prover, result.first, result.depth
     always = lambda k: [(("a", f, n), f, t) for f in range(k) for n, t in enumerate(p.assumed)]
-    begin = [(("b", n), 0, t) for n, t in enumerate(p.beginning(result.start, result.initial, result.invariant, result.depth))]
+    begin = [(("b", n), f, t) for n, (f, t) in enumerate(p.opening(result.start, result.initial, result.invariant, depth, result.hold))]
     j = lambda frames, tag: [((tag, k, n), k, f.term) for k in frames for n, f in enumerate(result.invariant)]
     parts = []
     if result.invariant:
@@ -1119,7 +1053,8 @@ def lean(result, done, name="behaviour"):
     top = min(p.outputs)
     label = {r["id"]: r["name"] for k in ("inputs", "events") for r in c.info[k]}
     if result.start:
-        premise = " and ".join(f"{label.get(i, i)} = {v}" for i, v in result.start) + " at the first sample"
+        premise = " and ".join(f"{label.get(i, i)} = {v}" for i, v in result.start) + \
+            (" at the first sample" if result.hold == 1 else f" at the first {result.hold} samples")
     elif result.initial:
         premise = "the registers hold their declared initial values at the first sample"
     else:
@@ -1128,31 +1063,35 @@ def lean(result, done, name="behaviour"):
         premise += (f", and the assumptions in the source hold at every sample"
                     f" (a random run of {result.witness} samples meets them)")
     begin = p.beginning(result.start, result.initial, result.invariant, result.depth) if result.invariant else []
+    if result.invariant and result.first > result.hold or not result.start and result.initial is None and result.invariant:
+        premise = f"{premise if result.start else 'any state'}, from {result.first} sample{'s' if result.first > 1 else ''} later on"
     parts = " ++ ".join(f"{name}_part_{n}" for n in range(len(result.parts))) if result.invariant else "[]"
     out = [f"def {name}_part_{n} : List (Expr 1) := {listed([term(f.term) for f in group])}"
            for n, group in enumerate(result.parts if result.invariant else [])]
     out += [f"def {name} : Claim where", f"  always := {listed(map(term, p.assumed))}",
-           f"  start := {listed(map(term, begin))}", f"  first := {result.first if result.invariant else 0}",
+           f"  start := {listed(map(term, begin))}", f"  hold := {result.hold}", f"  first := {result.first if result.invariant else 0}",
            f"  invariant := {parts}",
            f"theorem {name}_shape : shaped design {lo} {top} = true := by decide +kernel"]
     names, rows = [f"{name}_shape"], []
-    for part, (parts, steps, _, _) in done.items():
-        out.append(f"def {name}_{part}_proof : Proof := ⟨{parts},\n  {steps}⟩")
+    base, step = layout(result) if result.invariant else (None, None)
+    for part, proof in done.items():
+        out.append(f"def {name}_{part}_proof : Proof := {proof.text(dict(base=base, step=step).get(part.split('_')[0]))}")
     context = f"(s : Env) (u : Nat → Env) (h : {name}.Assumed design s u) (t : Nat)"
     late = f" (late : {name}.first ≤ t)" if result.invariant else ""
     if result.invariant:
-        out += [f"theorem {name}_base : {name}.base design {result.depth} {name}_base_proof = true := by decide +kernel",
-                *(f"theorem {name}_step_{n} : {name}.step design {result.depth} {name}_step_{n}_proof {name}_part_{n} = true := by decide +kernel"
-                  for n in range(len(result.parts)))]
-        kept = f"Claim.kept {name}_shape {name}_step_0"
-        for n in range(1, len(result.parts)):
-            kept = f"({kept}).append (Claim.kept {name}_shape {name}_step_{n})"
-        out.append(f"theorem {name}_step : {name}.Kept design {result.depth} {name}.invariant := {kept}")
-        names += [f"{name}_base", *(f"{name}_step_{n}" for n in range(len(result.parts))), f"{name}_step"]
+        numbers = range(len(result.parts))
+        for kind, whole, one in (("base", "Begun", "begun"), ("step", "Kept", "kept")):
+            out += [f"theorem {name}_{kind}_{n} : {name}.{kind} design {result.depth} {name}_{kind}_{n}_proof {name}_part_{n} = true := by decide +kernel"
+                    for n in numbers]
+            all_ = f"Claim.{one} {name}_shape {name}_{kind}_0"
+            for n in numbers[1:]:
+                all_ = f"({all_}).append (Claim.{one} {name}_shape {name}_{kind}_{n})"
+            out.append(f"theorem {name}_{kind} : {name}.{whole} design {result.depth} {name}.invariant := {all_}")
+            names += [*(f"{name}_{kind}_{n}" for n in numbers), f"{name}_{kind}"]
         for k, f in enumerate(result.invariant):
             out += [comment(f.text), f"theorem {name}_{k} {context}{late} :",
                     f"    ({term(f.term)} : Expr 1).eval (trace design s u t) = 1 :=",
-                    f"  Claim.fact {k} rfl {name}_shape {name}_base {name}_step s u h t late"]
+                    f"  Claim.fact {k} rfl {name}_base {name}_step s u h t late"]
             names.append(f"{name}_{k}")
             rows.append(dict(claim=names[-1], fact=f.text, premise=premise, kind="invariant"))
     count = 0

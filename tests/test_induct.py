@@ -107,6 +107,9 @@ class Encoder(unittest.TestCase):
                 terms += [("cmp", 1, op, a, second) for op in ("eq", "ult", "ule", "slt", "sle")]
                 terms += [("cat", 2*w, a, second), ("slice", w, 1, ("cat", 2*w, a, second)), ("inv", w, a),
                           ("zext", w+2, a), ("sext", w+2, a), ("mux", w, ("input", 1, 3), a, second)]
+                # A shift of which only some bits are read, as in a memory.
+                terms += [("slice", 1, low, ("bin", w, "lshr", a, second)) for low in range(min(w, 3))]
+                terms += [("slice", 2, 1, ("bin", 4*w, "lshr", ("cat", 4*w, ("cat", 2*w, a, second), ("cat", 2*w, second, a)), ("zext", 4*w, a)))]
                 for t in terms:
                     free = [(w, 1), (w, 2), (1, 3), (t[1], 4)]
                     goal = ("cmp", 1, "eq", t, ("input", t[1], 4))

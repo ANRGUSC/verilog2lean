@@ -4,6 +4,7 @@ Three kinds: invariants of the registers, facts that link the outputs of a
 sample to its registers and inputs, and transitions from one sample to the
 next. All of them are guesses for the prover in induct.py."""
 from collections import Counter
+import functools
 import random
 import math
 import re
@@ -109,7 +110,7 @@ class Miner:
         self.events = {r["id"] for r in info["events"]}
         self.event = {r["id"]: r["event"] for r in info["registers"] if r.get("event")}
         # An output that just shows a register adds nothing to the facts about the register.
-        shows = {i: e.tree for i, e in circuit.bindings["outputs"]}
+        shows = self.shows = {i: e.tree for i, e in circuit.bindings["outputs"]}
         self.outputs = [i for i, w in sim.outputs if self.name[i] not in self.checks and w <= WIDE
                         and not (shows[i][0] == "input" and shows[i][2] in self.kind)]
 
@@ -127,6 +128,11 @@ class Miner:
 
     def w(self, i):
         return wire(self.width[i], i)
+
+    @functools.cached_property
+    def paths(self):
+        from .paths import Paths
+        return Paths(self)
 
     # Conditions
 
@@ -181,7 +187,8 @@ class Miner:
         if len(seen) == max(seen) + 1:
             pass    # All values up to a bound.
         elif w <= STATES + 1 and len(seen) <= 1 << w >> 1 or len(seen) <= 6 and self.n > 200 and \
-                all(v in self.sim.constants.get(w, ()) or v == 0 or v & (v-1) == 0 for v in seen):
+                all(v in self.sim.constants.get(w, ()) or v == 0 or v & (v-1) == 0 for v in seen) or \
+                w > STATES + 1 and len(seen) <= 32 and min(Counter(col).values()) > 4:     # A small table, seen often enough.
             terms = [eq(x, const(w, v)) for v in sorted(seen)]
             t = terms[0]
             for u in terms[1:]:
@@ -191,7 +198,9 @@ class Miner:
             out += [Fact(no(eq(x, const(w, v))), f"{name} != {v}", rank=1) for v in range(1 << w) if v not in seen]
         high, low = max(seen), min(seen)
         known = sorted(self.sim.constants.get(w, ()))
-        near = sorted({high} | {k for c in known for k in (c-1, c, c+1) if high <= k < top})[:5]
+        # A counter may stop at a constant that no sample reached.
+        near = sorted({high} | {k for c in known for k in (c-1, c, c+1) if high <= k < top})
+        near = near[:5] + [k for k in near[5:] if k in known or k+1 in known][:60]
         if high < top:
             out += [Fact(ule(x, const(w, v)), f"{name} <= {number(v)}", rank=4 if v == high else 2) for v in near if v < top]
         if low > 0:
@@ -375,6 +384,42 @@ class Miner:
         found.sort(key=lambda x: (-x[0], x[1]))
         return out, [f for _, _, f in found[:limit]]
 
+    def triples(self, atoms, limit=300, most=56):
+        """Implications between three conditions, where no two of them exclude each other.
+        States, pointers and valid bits of a design often fix each other in this way."""
+        n, full, seen = self.n, (1 << self.n)-1, set()
+        atoms = sorted(atoms, key=lambda a: (self.width[a.about[0]] > STATES, self.width[a.about[0]]))
+        rows = []
+        for a in atoms:
+            if a.mask in seen or full ^ a.mask in seen:
+                continue
+            seen.add(a.mask)
+            if len(rows) < 2*most:
+                rows += [(a.mask, a, True), (full ^ a.mask, a, False)]
+        about = [set(a.about[:2]) if a.term[0] == "cmp" and a.term[4][0] == "input" else {a.about[0]} for _, a, _ in rows]
+        size, found = [m.bit_count() for m, _, _ in rows], []
+        count = len(rows)
+        meet = [[x[0] & y[0] for y in rows] for x in rows]
+        for i in range(count):
+            for j in range(i+1, count):
+                both = meet[i][j]
+                if not both or about[i] & about[j] or size[i]*size[j] < 6*n:
+                    continue
+                worth = size[i]*size[j]
+                for k in range(j+1, count):
+                    if both & rows[k][0] == 0 and meet[i][k] and meet[j][k] and worth*size[k] > 6*n*n and \
+                            not (about[k] & about[i] or about[k] & about[j]):
+                        found.append((worth*size[k], i, j, k))
+        found.sort(key=lambda x: -x[0])
+        said = lambda a, v: a.text if v else f"not {a.text}" if " " in a.text else f"{a.text} = 0"
+        out = []
+        for _, *three in found[:limit]:
+            # The condition that reads best as a conclusion goes last.
+            (_, a, v), (_, b, w), (_, c, x) = sorted((rows[k] for k in three), key=lambda r: (" " not in r[1].text, r[2]))
+            out.append(Fact(implies([a.term if v else no(a.term), b.term if w else no(b.term)], no(c.term) if x else c.term),
+                            f"{said(a, v)} and {said(b, w)} -> {said(c, not x)}", rank=2))
+        return out
+
     def invariants(self, limit=240):
         if not self.rows:
             return []
@@ -384,8 +429,9 @@ class Miner:
         out += self.relations()
         atoms = self.atoms(self.registers)[:160]
         out += self.counts(atoms)
-        same, maybe = self.logic(atoms + self.equalities(self.registers), limit)
-        return out + same + maybe
+        atoms += self.equalities(self.registers)
+        same, maybe = self.logic(atoms, limit)
+        return out + same + maybe + self.triples(atoms)
 
     def conditions_for(self, prover, goals, limit=220):
         """Conditions on the registers behind some goals, the nearest first, and the set of all samples."""
@@ -710,12 +756,19 @@ class Miner:
                     return int("".join(data[k] for k in reversed(now)) or "0", 2)
                 settings[event] = (now, quiet, said, room, self.literals(self.conditions(), pick, room) if now else [])
             return settings[event]
-        out = []
+        out, ruled, following = [], set(), {i: e.tree for i, e in self.c.bindings["next"]}
+        for i in self.kind:
+            if self.kind[i] not in ("$mem_v2", "$previous") and self.width[i] <= 1024:
+                rules, whole = self.paths.rules(shifted(self.w(i), 2, 1), self.name[i]+"'", following[i], True)
+                out += rules
+                if whole and len(rules) < 9:
+                    ruled.add(i)
+        limit += len(out)
         for i in [*self.registers, *(m[0] for m in self.memories() if m[0] not in self.registers), *self.outputs]:
             if len(out) >= limit:
                 break
             w, col, name = self.width[i], self.columns[i], self.name[i]
-            if len(set(col)) < 2:
+            if len(set(col)) < 2 or i in ruled:
                 continue
             now, quiet, before_, room, literals = setting(self.event.get(i))
             if len(now) < 20:
@@ -881,6 +934,15 @@ class Miner:
         for i in self.outputs:
             if len(set(self.columns[i])) == 1 or self.width[i] > 1:
                 out += self.ranges(i)[:3]
+        ruled = set()
+        for i in [*self.outputs, *self.named]:
+            tree = self.shows.get(i) or self.gates.get(i)
+            if tree is not None:
+                rules, whole = self.paths.rules(self.w(i), self.name[i], tree, False)
+                out += rules
+                if whole and len(rules) < 5:
+                    ruled.add(i)
+        limit += len(out)
         sources = [*self.registers, *self.inputs]
         atoms = [a for a in self.conditions() if a.about[0] in self.kind or a.about[0] in self.inputs]
         atoms += self.atoms([i for i, _ in self.resets]) + self.orders(sources)
@@ -890,7 +952,7 @@ class Miner:
             by_mask.setdefault(g, (a, v))
         for i in [*self.outputs, *self.named]:
             w, col = self.width[i], self.columns[i]
-            if len(set(col)) < 2 or len(out) >= limit:
+            if len(set(col)) < 2 or len(out) >= limit or i in ruled:
                 continue
             if w == 1:
                 m = bits(col)
