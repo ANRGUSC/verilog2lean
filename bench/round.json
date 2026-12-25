@@ -1,0 +1,47 @@
+{
+ "runs": [
+  {
+   "name": "faults-tune",
+   "args": "--split retired --half tune --every 2",
+   "shards": 5
+  },
+  {
+   "name": "faults-check",
+   "args": "--split retired --half check --every 2",
+   "shards": 5
+  },
+  {
+   "name": "faults-dev",
+   "args": "--split development-2 --every 4",
+   "shards": 2
+  },
+  {
+   "name": "rules-tune",
+   "args": "--split retired --half tune --rules",
+   "shards": 2
+  },
+  {
+   "name": "rules-check",
+   "args": "--split retired --half check --rules",
+   "shards": 2
+  },
+  {
+   "name": "formal",
+   "args": "--split development --formal",
+   "shards": 3,
+   "workers": 2
+  },
+  {
+   "name": "formal-dev2",
+   "args": "--split development-2 --formal",
+   "shards": 1,
+   "workers": 2
+  },
+  {
+   "name": "formal-retired",
+   "args": "--split retired --formal --half tune",
+   "shards": 1,
+   "workers": 2
+  }
+ ]
+}

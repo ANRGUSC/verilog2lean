@@ -31,7 +31,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.setrecursionlimit(20000)
-from bench.corpus import SPLITS  # noqa: E402
+from bench.corpus import SPLITS, sha  # noqa: E402
 from bench.run import TIMEOUT  # noqa: E402
 from verilog2lean.automatic import automatic  # noqa: E402
 from verilog2lean.expr import Unsupported  # noqa: E402
@@ -51,6 +51,10 @@ CHECKED = ("proved", "behaviour only", "reset only", "only failures")
 LIMIT = 600         # Seconds for one design with all its faults.
 MEMORY = 3500 << 10  # KiB for one design with its tools.
 LARGE = 6000 << 10  # The same for assertion suites, which need longer proofs.
+TOTAL = max(LARGE, os.sysconf("SC_PHYS_PAGES")*os.sysconf("SC_PAGE_SIZE")//1024*3//4)  # For all together.
+# Held-out sets that no longer measure generality. Their families are split again: the designs of one
+# half may be opened, the other half is a rehearsal of the next held-out score.
+RETIRED = ("heldout", "heldout-2", "heldout-3")
 SWAP = {"$eq": "$ne", "$ne": "$eq", "$add": "$sub", "$sub": "$add", "$and": "$or", "$or": "$and",
         "$lt": "$le", "$le": "$lt", "$gt": "$ge", "$ge": "$gt", "$logic_and": "$logic_or", "$logic_or": "$logic_and"}
 
@@ -144,7 +148,7 @@ def supervise(jobs, workers):
                 yield row
             else:
                 sizes[id(entry)] = (sum(members.values()), entry, members)
-        if len(sizes) > 1 and sum(s for s, _, _ in sizes.values()) > LARGE:
+        if len(sizes) > 1 and sum(s for s, _, _ in sizes.values()) > TOTAL:
             _, entry, members = max(sizes.values(), key=lambda x: x[0])
             alone.append(entry[2])
             stop(entry, members)
@@ -308,10 +312,18 @@ def violate(seed, c, proved):
     return dict(faults=counts["faults"], caught=counts["caught"], visible=counts["visible"], visible_caught=counts["visible_caught"])
 
 
+def half(d):
+    """The half of the retired sets that a design belongs to, by its family."""
+    return "check" if int(sha("half:" + d["family"])[:8], 16) % 2 else "tune"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--split", choices=SPLITS, required=True)
+    parser.add_argument("--split", choices=[*SPLITS, "retired"], required=True)
+    parser.add_argument("--half", choices=["tune", "check"], help="only this half of the families of a retired set")
+    parser.add_argument("--shard", default="1/1", help="K/N: every Nth of the chosen designs, from the Kth on")
+    parser.add_argument("--only", help="only designs whose id contains this")
     parser.add_argument("--corpus", type=Path, default=Path("build/bench/corpus.json"))
     parser.add_argument("--formal", action="store_true",
                         help="only modules with a FORMAL section: prove the authors' assertions, without faults")
@@ -321,24 +333,36 @@ def main():
     parser.add_argument("--offset", type=int, default=0, help="first module to take with --every")
     parser.add_argument("--workers", type=int, default=2)
     args = parser.parse_args()
-    designs = [d for d in json.loads(args.corpus.read_text()) if d["split"] == args.split][args.offset::args.every]
+    splits = RETIRED if args.split == "retired" else (args.split,)
+    designs = [d for d in json.loads(args.corpus.read_text()) if d["split"] in splits]
+    if args.half:
+        if not set(splits) <= set(RETIRED):
+            raise SystemExit("only retired sets have halves")
+        designs = [d for d in designs if half(d) == args.half]
+    # Only totals of a held-out set, and of the half for rehearsals, are written.
+    readable = args.split.startswith("development") or args.half == "tune"
+    designs = designs[args.offset::args.every]
+    if args.only:
+        designs = [d for d in designs if args.only in d["id"]]
     out = args.corpus.parent.resolve()
     os.chdir(args.root)
     if args.formal:
         designs = [d for d in designs if suite(d)]
+    k, n = map(int, args.shard.split("/"))
+    designs = designs[k-1::n]
     track = "formal" if args.formal else "rules" if args.rules else "faults"
     name = {"faults": "proofs"}.get(track, track)
     rows = []
     for row in supervise([(d, track) for d in designs], args.workers):
         rows.append(row)
-        if args.split.startswith("development"):
+        if readable:
             with (out/f"{name}.jsonl").open("w" if len(rows) == 1 else "a") as f:
                 f.write(json.dumps(row) + "\n")
     sequential = [r for r in rows if r["grade"] not in ("not translated", "combinational", "no assertion", "no rule")]
     for r in sequential:
         for k in ("invariants", "transitions", "samples", "queues", "assertions", "open_assertions", "failures", "checked_failures", "reset_registers"):
             r.setdefault(k, 0)
-    summary = dict(split=args.split, modules=len(rows), grades=dict(Counter(r["grade"] for r in rows)),
+    summary = dict(split=args.split, half=args.half, modules=len(rows), grades=dict(Counter(r["grade"] for r in rows)),
                    sequential=len(sequential), proved=sum(r["grade"] == "proved" for r in sequential),
                    behaviour=sum(r["grade"] in ("proved", "behaviour only") for r in sequential),
                    invariants=sum(r["invariants"] for r in sequential if r["grade"] == "proved"),

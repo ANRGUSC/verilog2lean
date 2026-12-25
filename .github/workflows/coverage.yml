@@ -1,0 +1,92 @@
+# Temporary: measures proof coverage on the branch agent/coverage. Dropped before the merge.
+name: Coverage round
+on:
+  push:
+    branches: [agent/coverage]
+    paths: ['bench/round.json']
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: corpus
+        uses: actions/cache@v4
+        with:
+          path: corpus.tar.zst
+          key: corpus-v1-${{ hashFiles('bench/projects.json', 'bench/corpus.py') }}
+      - if: steps.corpus.outputs.cache-hit != 'true'
+        run: |
+          python3 - <<'P'
+          import json, os, shutil, subprocess
+          from pathlib import Path
+          root = Path("/tmp/rtl"); root.mkdir()
+          keep = {".v", ".sv", ".vh", ".svh", ".svi", ".h", ".inc", ".mem", ".hex", ".dat", ".txt", ".coe", ".mif", ".bin", ".init", ".def"}
+          for p in json.load(open("bench/projects.json"))["projects"]:
+              where = root/p["repo"].replace("/", "__")
+              subprocess.run(["git", "init", "-q", where], check=True)
+              git = ["git", "-C", where]
+              subprocess.run([*git, "fetch", "-q", "--depth", "1", f"https://github.com/{p['repo']}", p["commit"]], check=True)
+              subprocess.run([*git, "checkout", "-q", "FETCH_HEAD"], check=True, env=dict(os.environ, GIT_LFS_SKIP_SMUDGE="1"))
+              shutil.rmtree(where/".git")
+              for f in where.rglob("*"):
+                  if f.is_file() and not f.is_symlink() and (f.stat().st_size > 5_000_000 or f.suffix not in keep and f.stat().st_size > 200_000):
+                      if f.suffix not in (".v", ".sv", ".vh", ".svh"):
+                          f.unlink()
+          P
+          python3 -m bench.corpus index --root /tmp/rtl
+          cp build/bench/corpus.json /tmp/rtl/corpus.json
+          tar -C /tmp -c rtl | zstd -T0 -3 -o corpus.tar.zst
+          ls -la corpus.tar.zst
+      - id: plan
+        run: |
+          python3 - <<'P' >> "$GITHUB_OUTPUT"
+          import json
+          rows = [dict(name=r["name"], args=r["args"], workers=r.get("workers", 4), shard=f"{k}/{r['shards']}", tag=f"{r['name']}-{k}")
+                  for r in json.load(open("bench/round.json"))["runs"] for k in range(1, r["shards"]+1)]
+          print("matrix=" + json.dumps(dict(include=rows)))
+          P
+  shard:
+    needs: prepare
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 14
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
+    steps:
+      - name: Install prerequisites
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl zstd elan python3 python3-venv build-essential yosys iverilog
+          python3 -m venv /opt/formal
+          /opt/formal/bin/pip install yowasp-yosys==0.72.0.0.post1310
+          echo /opt/formal/bin >> "$GITHUB_PATH"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: corpus.tar.zst
+          key: corpus-v1-${{ hashFiles('bench/projects.json', 'bench/corpus.py') }}
+          fail-on-cache-miss: true
+      - run: |
+          elan toolchain install "$(cat lean-toolchain)"
+          lake build
+          mkdir -p build/bench
+          zstd -dc corpus.tar.zst | tar -C /tmp -x
+          mv /tmp/rtl/corpus.json build/bench/
+      - run: python3 -m bench.proofs --root /tmp/rtl ${{ matrix.args }} --shard ${{ matrix.shard }} --workers ${{ matrix.workers }}
+      - if: always()
+        run: mkdir -p out && cp build/bench/*.jsonl out/ || true; cp build/bench/*-*.json out/ || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.tag }}
+          path: out
