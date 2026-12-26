@@ -98,6 +98,7 @@ How the counts work, also fixed beforehand:
 
 * The rates for rules and faults have the denominators of the tables below: designs whose proof Lean finished.
   `rules_written` also counts the rules of designs that ran out of time or memory, and is published beside them.
+  *Correction of December 26, 2026, after the run:* it counts those of designs whose Lean proof failed. The rules of a design that was stopped at the time or memory limit are in neither number.
 * A rule or assertion that fails on a run without a checked proof of that run counts as undecided.
 * The rate for assertions counts every assertion of each suite whose search finished, also if Lean did not.
   Suites that do not translate or whose search ran out of time or memory are in `grades`.
@@ -347,12 +348,16 @@ rules [51955937079](https://github.com/ANRGUSC/verilog2lean/actions/runs/5195593
 * *Invariants.* The mark is met by one design, and runs of the same tool differ by about two in a hundred designs. So read it as about 70%, not as above 70%. The gain of
   42 designs over the old tool is far larger than that.
 * *Rules.* 250 proved and 43 broken by a run, against 188 and 14. The new tool finishes many designs for which the old one ran out of memory, 2 against 16, so the two
-  rates have different denominators. Of all 341 rules that were written, also those of a design whose proof failed, 85.9% are decided. In 22 of the runs that break a rule, the
-  run depends on inputs that belong to no recognized interface. A broken rule is no proof of a bug.
+  rates have different denominators. One design with 10 more rules ended with an error of Lean. With them,
+  85.9% of 341 are decided. The rules of the 2 designs that ran out of memory are in neither number.
+* *Failures in the run for rules.* Together with the authors' assertions in the same modules, the new tool found 84, of which Lean checked 82. Icarus could replay 80 on the source and
+  **confirmed 46**. The other 34 were not seen there, and the cause was not studied. 22 of the 84 depend on inputs that belong to no recognized interface. The totals do not say how many of these
+  are rules. A broken rule is no proof of a bug.
 * *Assertions of the authors.* 1,321 proved and 213 false on some run, against 1,334 and 186, of which 6 were not checked. **There is no gain in the rate.** The old tool lost 5 suites to its memory
-  limit and the new one none. In 55 of the 83 suites every assertion is proved, against 58 of 86.
+  limit and the new one none, but the new tool does not translate 3 more, 37 against 34. In 55 of the 83 suites every assertion is proved, against 58 of 86.
 * *Queues.* **Slightly worse:** a queue is proved in 13 designs, against 16. In earlier held-out sets no queue was found.
-* *Lost.* 7 designs exceeded the memory limit in the proofs, and one in the rules ended with an error of Lean. All count as misses, except that a rule rate leaves its design out.
+* *Lost.* 7 designs exceeded the memory limit in the proofs, against 12, and count as misses. Designs that are not translated leave the denominators: 225 with both tools in the proofs, and in
+  the run for rules 472 against 469. Faults are only put into designs with a proof that Lean finished.
 
 **Acceptance and simulation.** 221 modules do not elaborate alone, and 5 have nothing to observe. Of the 653 accepted models, 555 agree with simulation, 5 of them up to open bits and one where Icarus sides with
 the model against Verilator. One differs under a declared reading. 78 were skipped, 15 were too slow, one ended with an error in Lean and one is undecided.
