@@ -467,6 +467,7 @@ def document(found, name):
     p = r.prover
     lo = min([*p.gates, *p.outputs])
     text, names, _ = lean(r, found.done)
+    text = "".join(text)
     out = [namespaced(found.circuit, name), "section", *HEAD, text, *block_text(face)]
     same = [t[0] == "input" for t in found.fns]
     out += [f"/-- The words inside: {view.said}. -/",

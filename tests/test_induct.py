@@ -5,12 +5,14 @@ import random
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
+from verilog2lean import induct, inductive
 from verilog2lean.__main__ import translate_auto
 from verilog2lean.blast import emit
 from verilog2lean.clock import clock
 from verilog2lean.induct import Coder, Fact, HELPERS, Option, Prover, Result, finish, lean as lean_text, term
-from verilog2lean.invariants import Findings, document
+from verilog2lean.invariants import Findings, document, verify
 from verilog2lean.refute import lean_steps, solve
 from verilog2lean.replay import rebuild
 
@@ -30,14 +32,14 @@ FIFO = """module dut(input clk, input rst, input push, input pop, input [3:0] di
   end
 endmodule
 """
+ENV = dict(os.environ, LEAN_PATH=str(Path(".lake/build/lib/lean").absolute()))
 BINARY = ["and", "or", "xor", "add", "sub", "mul", "shl", "lshr", "ashr"]
 
 
 def lean(text, directory):
     path = Path(directory)/"Check.lean"
     path.write_text(text)
-    env = dict(os.environ, LEAN_PATH=str(Path(".lake/build/lib/lean").absolute()))
-    return subprocess.run(["lean", "-DwarningAsError=true", "-s", "64000", str(path)], env=env,
+    return subprocess.run(["lean", "-DwarningAsError=true", "-s", "64000", str(path)], env=ENV,
                           capture_output=True, text=True, timeout=300)
 
 
@@ -236,8 +238,52 @@ class Behaviour(unittest.TestCase):
         result = Result(prover, Option(start, None, 1, 1), found, [])
         result.depth = 6
         text = "\n".join(["import Verilog2Lean.Induct", c.emit(), "namespace Generated",
-                          "open Verilog2Lean.Induct Verilog2Lean.Refute", lean_text(result, finish(result))[0], "end Generated", ""])
+                          "open Verilog2Lean.Induct Verilog2Lean.Refute", *lean_text(result, finish(result))[0], "end Generated", ""])
         self.assertEqual(lean(text, self.dir).returncode, 0)
+
+    def counters(self, count=12):
+        """Counters without any connection, so that each has an invariant of its own."""
+        rows = [f"if (rst) n{k} <= 0; else if (d[{k}]) n{k} <= n{k} == {k+3} ? 0 : n{k} + 1;" for k in range(count)]
+        ports = "".join(f", output reg [7:0] n{k}" for k in range(count))
+        return self.circuit(f"module dut(input clk, rst, input [{count-1}:0] d{ports}); always @(posedge clk) begin {' '.join(rows)} end endmodule")
+
+    def test_an_invariant_in_stages(self):
+        """Each stage stands without the later ones, and all of them together are the invariant."""
+        c = self.counters()
+        with patch.object(induct, "STAGE", 3000), patch.object(inductive, "SIZE", 3):
+            found = Findings(c, seconds=30)
+        self.assertGreater(len(found.behaviour.stages), 2)
+        text, names, rows = document(found)
+        path = self.dir/"Stages.lean"
+        done, extra, whole, log = verify(path, text, names, ENV, 300)
+        self.assertTrue(whole, log[-2000:])
+        self.assertEqual(path.read_text(), text)
+        # Without its last theorems, as when the time is up, the file still holds what the first stage says.
+        cut = text.index("def behaviour_part_", text.index("theorem behaviour_stage_1_step "))
+        for name, broken in (("time", text[:cut] + "#eval (IO.sleep 1000000 : IO Unit)\n" + text[cut:]),
+                             ("error", text[:cut] + "theorem wrong : 1 = 2 := by decide +kernel\n" + text[cut:])):
+            with self.subTest(name=name):
+                done, _, whole, log = verify(path, broken, names, ENV, 40 if name == "time" else 300)
+                self.assertFalse(whole)
+                if name == "error":
+                    self.assertEqual(done, [])
+                    continue
+                self.assertIn("behaviour_stage_1_step", done)
+                self.assertEqual(lean(path.read_text(), self.dir).returncode, 0)
+                every = len(found.behaviour.invariant)
+                kept = found.keep(done, rows)
+                self.assertTrue(0 < len(found.behaviour.invariant) < every)
+                self.assertEqual({r["claim"] for r in kept if r["kind"] == "invariant"} - set(done), set())
+                self.assertFalse(found.behaviour.relations)
+
+    def test_a_table_with_an_enable(self):
+        """Without a reset the register can hold anything until the enable loads it from the table."""
+        rows = " ".join(f"{k}: q <= {(k*k*37) % 200};" for k in range(16))
+        found, facts = self.facts(self.circuit(
+            f"module dut(input clk, en, input [3:0] a, output reg [7:0] q); always @(posedge clk) if (en) case (a) {rows} endcase endmodule"))
+        self.assertTrue(found.behaviour.invariant, facts)
+        self.assertEqual([v for _, v in found.behaviour.start], [1])
+        self.assertEqual(lean(document(found)[0], self.dir).returncode, 0)
 
     def test_a_missing_reset_gives_no_invariant(self):
         source = "module dut(input clk, input d, output reg [3:0] n); always @(posedge clk) if (d) n <= n + 3; endmodule"

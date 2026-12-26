@@ -11,14 +11,19 @@ A separate claim lists every register that the reset sets to a constant.
 
 For an assertion without a proof, falsify.py looks for a run on which it fails.
 
+Lean checks the claims in the order of the file, the invariants first. If it needs too
+much time or memory, the claims that it has finished stay, and the file ends there.
+
 RTL assertions exposed by --assertions are guesses for the first method and
 goals for the second, under the invariant of the registers that they read."""
 import argparse
 import json
 import os
 from pathlib import Path
+import pty
 import re
 import resource
+import select
 import subprocess
 import time
 
@@ -337,7 +342,7 @@ class Explorer:
 
     def reset_said(self, result):
         values = result["values"]
-        said = "reset sets " + ", ".join(f"{self.reg[i]['name']} = {v if v < 1 << 64 else hex(v)}" for i, v in list(values.items())[:40])
+        said = "reset sets " + ", ".join(f"{self.reg[i]['name']} = {v if v < 1 << 64 else hex(v)}" for i, v in sorted(values.items(), key=lambda x: self.reg[x[0]]["name"])[:40])
         return said + (f" and {len(values)-40} more" if len(values) > 40 else "")
 
     def reset_certificate(self, k, result):
@@ -460,6 +465,32 @@ class Findings:
         except Limit:
             return False
 
+    def keep(self, names, rows):
+        """Forget what Lean has not finished. Returns the rows of the claims that stay."""
+        names, b = set(names), self.behaviour
+        ready = {id(x) for claim, x in self.claims.items() if claim in names}
+        before = self.assertions()
+        if b:
+            stay, start = [], 0
+            for size in b.stages:       # A stage counts as a whole, because its facts carry each other.
+                facts = [f for group in b.parts[start:start+size] for f in group]
+                start += size
+                if not all(id(f) in ready for f in facts):
+                    break
+                stay += facts
+            lost = {id(f) for f in b.invariant} - {id(f) for f in stay}
+            ready -= lost
+            b.invariant, b.relations = stay, [f for f in b.relations if id(f) in ready]
+            b.queues = [q for q in b.queues if id(q) in ready]
+            if not b.invariant and not b.links:
+                self.behaviour = None
+        if id(self.reset) not in ready:
+            self.reset = None
+        self.exact, self.goals = ([r for r in x if id(r) in ready] for x in (self.exact, self.goals))
+        self.failures = [(r, proof if id(r) in ready else None) for r, proof in self.failures]
+        self.open += [x for x in before if x not in self.assertions()]
+        return [row for row in rows if id(self.claims[row["claim"]]) in ready]
+
     def __bool__(self):
         return bool(self.behaviour or self.reset or self.exact or self.goals or self.failures)
 
@@ -475,12 +506,13 @@ def document(found):
     c, explorer = found.c, found.explorer
     # Lean keeps less in memory if it checks one theorem after the other.
     head = ["import Verilog2Lean.Sweep\nimport Verilog2Lean.Queue\nimport Verilog2Lean.Play\n" + c.emit(), "set_option Elab.async false", "namespace Generated"]
-    names, rows = ["compiled_trace"], []
-    if found.behaviour:
-        text, mine, rows = lean(found.behaviour, found.proofs)
-        head += ["section", "set_option maxRecDepth 1000000",
-                 "open Verilog2Lean.Induct Verilog2Lean.Refute", text, "end"]
+    names, rows, links, b = ["compiled_trace"], [], None, found.behaviour
+    found.claims = {}       # What each claim is about.
+    if b:
+        (core, links), mine, rows = lean(b, found.proofs)
+        head += ["section", "set_option maxRecDepth 1000000", "open Verilog2Lean.Induct Verilog2Lean.Refute", core, "end"]
         names += mine
+        found.claims = {row["claim"]: x for row, x in zip(rows, [*b.invariant, *b.relations, *b.queues], strict=True)}
         named = set(found.assertions())
         for row in rows:
             row["assertion"] = row["fact"] if row["fact"] in named else None
@@ -494,6 +526,7 @@ def document(found):
         text, mine = found.reset_text
         head += ["section", "set_option maxRecDepth 1000000", "open Verilog2Lean.Induct Verilog2Lean.Refute", text, "end"]
         names += mine
+        found.claims[mine[-1]] = found.reset
         rows.append(dict(claim=mine[-1], fact=explorer.reset_said(found.reset), assertion=None, kind="reset",
                          premise=readable(found.reset["start"]) + " at any sample"))
     results = ([found.reset] if found.reset and not found.reset_text else []) + found.exact + found.goals
@@ -504,6 +537,7 @@ def document(found):
         text, mine, said = (explorer.reset_certificate if r["kind"] == "reset" else explorer.certificate)(k, r)
         head.append(text)
         names += mine
+        found.claims[f"claim_{k}"] = r
         rows.append(dict(claim=f"claim_{k}", fact=said, assertion=r.get("name"),
                          premise="any state, from 1 sample later on" if r["kind"] == "start" and not r["start"] else
                          readable(r["start"]) + " at the first sample" if r["kind"] == "start" else
@@ -519,10 +553,72 @@ def document(found):
             text, mine = lean_failure(found.searcher, r, proof, k)
             head.append(text)
             names += mine
+            found.claims[mine[-1]] = r
             rows.append(dict(claim=mine[-1], fact=f"{r.name} fails in sample {r.last} of a run", assertion=r.name, kind="failure",
                              premise="none: the run is in the report"))
         head.append("end")
+    if links and b.groups:      # Last, because these can take the longest.
+        head += ["section", "set_option maxRecDepth 1000000", "open Verilog2Lean.Induct Verilog2Lean.Refute", links, "end"]
     return "\n".join(head + ["end Generated"]) + "\n", names, rows
+
+
+AUDIT = re.compile(r"^#print axioms (\w+)$", re.MULTILINE)
+
+
+def shown(path, env, seconds):
+    """The output of Lean, and its exit code or None if the time was up. A terminal gets each message at once."""
+    ours, theirs = pty.openpty()
+    p = subprocess.Popen(["lean", "-DwarningAsError=true", "-s", "64000", str(path)], env=env, stdin=subprocess.DEVNULL,
+                         stdout=theirs, stderr=theirs)
+    os.close(theirs)
+    out, deadline, late = [], time.monotonic() + seconds, False
+    try:
+        while not late:
+            if select.select([ours], [], [], max(0, min(1, deadline-time.monotonic())))[0]:
+                try:
+                    data = os.read(ours, 1 << 16)
+                except OSError:     # Linux says so when the other end is closed.
+                    break
+                if not data:
+                    break
+                out.append(data)
+            late = time.monotonic() > deadline
+    finally:
+        if late:
+            p.kill()
+        code = p.wait()
+        os.close(ours)
+    return b"".join(out).decode(errors="replace").replace("\r\n", "\n"), None if late else code
+
+
+def verify(path, text, expected, env, seconds):
+    """Check a document with Lean, and keep what it finishes within its time and memory.
+
+    Returns the names of the checked theorems, further axioms, whether that is all, and Lean's output.
+    If something is missing, the file at `path` ends after the last checked theorem. No names
+    at all mean that Lean rejected something."""
+    path.write_text(text)
+    log, code = shown(path, env, seconds)
+    names, extra = audit_names(log)
+    order = [m[1] for m in AUDIT.finditer(text)]
+    if code == 0 and not extra and names == order and sorted(names) == sorted(expected):
+        return names, [], True, log
+    error = re.search(r": error:.*", log)
+    # Only a lack of time, memory or stack ends a file early. After any other error nothing counts.
+    if error and re.search(r"memory|resource", error[0]):
+        names, extra = audit_names(log[:error.start()])
+    elif error or code is not None and code >= 0:
+        return [], extra, False, log
+    if extra or not names or names != order[:len(names)]:
+        return [], extra, False, log
+    part, scopes = text[:next(m.end() for m in AUDIT.finditer(text) if m[1] == names[-1])], []
+    for line in part.splitlines():
+        if line == "section" or line.startswith("namespace "):
+            scopes.append(line)
+        elif re.fullmatch(r"end( \w+)?", line):
+            scopes.pop()
+    path.write_text("\n".join([part, *(x.replace("section", "end").replace("namespace", "end") for x in scopes[::-1])]) + "\n")
+    return names, [], False, log
 
 
 def read(c, proof):
@@ -546,14 +642,13 @@ def check(model, dest, timeout=900):
         report.write_text(json.dumps(result, indent=2) + "\n")
         raise Unsupported("no fact or assertion within the search limits")
     text, expected, rows = document(found)
-    dest.write_text(text)
-    env = environment()
     searched = time.monotonic() - started
-    p = subprocess.run(["lean", "-DwarningAsError=true", "-s", "64000", str(dest)], env=env, text=True,
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
-    dest.with_suffix(".log").write_text(p.stdout)
-    names, extra = audit_names(p.stdout)
-    ok = p.returncode == 0 and sorted(names) == sorted(expected) and not extra
+    names, extra, whole, log = verify(dest, text, expected, environment(), timeout)
+    dest.with_suffix(".log").write_text(log)
+    every = len(rows)
+    if names and not whole:
+        rows = found.keep(names, rows)
+    ok = bool(names) and bool(rows)
     def told_failure(n):
         run, proof = found.failures[n]
         trace = dict(told(found.searcher.sim, run), checked=bool(proof) and ok, reads=read(c, proof))
@@ -562,13 +657,13 @@ def check(model, dest, timeout=900):
     result.update(status="checked" if ok else "unresolved", claims=rows, unproved_assertions=found.open,
                   failures=[told_failure(n) for n in range(len(found.failures))],
                   open_assertions_hold_for=found.depth,
-                  search_trouble=found.trouble,
-                  unexpected_axioms=extra, model_sha256=meta["lean_sha256"], proof_sha256=digest(text.encode()),
+                  search_trouble=found.trouble, claims_left_out=every-len(rows),
+                  unexpected_axioms=extra, model_sha256=meta["lean_sha256"], proof_sha256=digest(dest.read_bytes()),
                   search_seconds=round(searched, 3), lean_seconds=round(time.monotonic()-started-searched, 3),
                   peak_child_rss_kib=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
     report.write_text(json.dumps(result, indent=2) + "\n")
     if not ok:
-        raise Unsupported(f"Lean rejected the certificates, see {dest.with_suffix('.log')}")
+        raise Unsupported(f"Lean {'rejected the certificates' if ': error' in log else 'finished no claim within its limits'}, see {dest.with_suffix('.log')}")
     return result
 
 
@@ -588,6 +683,8 @@ def main():
             premise = row["premise"]
             print(f"Premise: {premise}")
         print(f"  {row['claim']}: " + (f"assertion {row['assertion']}" if row["assertion"] else row["fact"]))
+    if result["claims_left_out"]:
+        print(f"Lean reached its limit. {result['claims_left_out']} further facts are not checked and not in the file. --timeout SECONDS gives it more time.")
     for x in result["failures"]:
         note = "Lean checked the run" if x["checked"] else "Lean did not check the run"
         print(f"FALSE: {x['assertion']} ({x['source']}) fails in sample {x['failing_sample']} of a run in the report. "

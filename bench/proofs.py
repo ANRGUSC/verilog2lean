@@ -41,6 +41,7 @@ from verilog2lean.confirm import confirm  # noqa: E402
 from verilog2lean.falsify import falsify, told  # noqa: E402
 from verilog2lean.induct import Prover, broken, observable, refuted, transfer  # noqa: E402
 from verilog2lean.interfaces import build  # noqa: E402
+from verilog2lean import invariants as tool  # noqa: E402
 from verilog2lean.invariants import Explorer, Findings, document, read  # noqa: E402
 from verilog2lean.known import audit_names  # noqa: E402
 from verilog2lean.lower import Circuit  # noqa: E402
@@ -50,6 +51,7 @@ from verilog2lean.sweep import settled  # noqa: E402
 FAULTS = 12
 CHECKED = ("proved", "behaviour only", "reset only", "only failures")
 LIMIT = 600         # Seconds for one design with all its faults.
+AFTER = 120         # Of these, what the work after Lean may need.
 MEMORY = 3500 << 10  # KiB for one design with its tools.
 LARGE = 6000 << 10  # The same for assertion suites, which need longer proofs.
 SWAP = {"$eq": "$ne", "$ne": "$eq", "$add": "$sub", "$sub": "$add", "$and": "$or", "$or": "$and",
@@ -166,6 +168,16 @@ def suite(d):
     return re.search(r"`ifdef\s+FORMAL\b", text) is not None
 
 
+def counted(found):
+    """How many facts of each kind there are."""
+    b, reset = found.behaviour, found.reset
+    return dict(invariants=(len(b.invariant) if b else 0) + len(found.exact), transitions=sum(f.step for f in b.relations) if b else 0,
+                samples=sum(not f.step for f in b.relations) if b else 0, queues=len(b.queues) if b else 0,
+                assertions=len(found.assertions()), open_assertions=len(found.open),
+                failures=len(found.failures), checked_failures=sum(proof is not None for _, proof in found.failures),
+                reset_registers=len(reset["values"]) if reset else 0)
+
+
 def measure(job):
     d, track = job
     mutate = track == "faults"
@@ -189,14 +201,7 @@ def measure(job):
     if not c.info["registers"]:
         return dict(row, grade="combinational")
     found = Findings(c, seconds=120 if track == "formal" else 60, exact=12 if mutate else 0)
-    explorer, reset, b = found.explorer, found.reset, found.behaviour
-    invariants = (len(b.invariant) if b else 0) + len(found.exact)
-    row.update(gates=len(c.info["gates"]), registers=len(c.info["registers"]), invariants=invariants,
-               transitions=sum(f.step for f in b.relations) if b else 0,
-               samples=sum(not f.step for f in b.relations) if b else 0, queues=len(b.queues) if b else 0,
-               assertions=len(found.assertions()), open_assertions=len(found.open),
-               failures=len(found.failures), checked_failures=sum(proof is not None for _, proof in found.failures),
-               reset_registers=len(reset["values"]) if reset else 0, search=round(time.time()-started, 1),
+    row.update(gates=len(c.info["gates"]), registers=len(c.info["registers"]), **counted(found), search=round(time.time()-started, 1),
                proof_hints={k: v.work if hasattr(v, "work") else v[3] for k, v in found.proofs.items()})
     if found.trouble:
         row["trouble"] = found.trouble
@@ -205,7 +210,7 @@ def measure(job):
     text, expected, claims = document(found)
     row["claims"] = [x["fact"] for x in claims]
     with TemporaryDirectory() as directory:
-        path = Path(directory)/"Proof.lean"
+        path, whole = Path(directory)/"Proof.lean", True
         path.write_text(text)
         env = dict(os.environ, LEAN_PATH=str(TOOL/".lake/build/lib/lean"), LEAN_NUM_THREADS="1")
         try:
@@ -213,10 +218,23 @@ def measure(job):
             with open(Path(gettempdir())/"verilog2lean-bench.lock", "w") as lock:
                 if track == "formal":
                     fcntl.flock(lock, fcntl.LOCK_EX)
-                p = subprocess.run(["lean", "-DwarningAsError=true", "-s", "64000", str(path)], env=env,
-                                   capture_output=True, text=True, timeout=200 if mutate else 900)
+                seconds = 200 if mutate else 900
+                if hasattr(tool, "verify"):     # This tool keeps what Lean has finished when the time is up.
+                    room = seconds if track == "formal" else min(seconds, max(30, LIMIT-AFTER-(time.time()-started)))
+                    names, _, whole, log = tool.verify(path, text, expected, env, room)
+                    p = subprocess.CompletedProcess([], 0 if names else 1, log, "")
+                else:
+                    p = subprocess.run(["lean", "-DwarningAsError=true", "-s", "64000", str(path)], env=env,
+                                       capture_output=True, text=True, timeout=seconds)
         except subprocess.TimeoutExpired:
             return dict(row, grade="Lean timeout")
+    if not whole and not p.returncode:
+        claims = found.keep(names, claims)
+        row.update(counted(found), claims=[x["fact"] for x in claims], cut=True)
+        expected = audit_names(p.stdout)[0]
+        if not claims:
+            return dict(row, grade="Lean timeout")
+    reset, b = found.reset, found.behaviour
     names, extra = audit_names(p.stdout)
     if p.returncode < 0 or "memory" in p.stdout[-400:] + p.stderr[-400:]:
         return dict(row, grade="Lean out of resources")
@@ -224,7 +242,7 @@ def measure(job):
         # A claim that the kernel evaluates to false would mean a wrong search.
         false = "evaluated" in p.stdout and "false" in p.stdout
         return dict(row, grade="claim false in Lean" if false else "other Lean error", detail=p.stdout[:600])
-    row["grade"] = "proved" if invariants or row["assertions"] else "behaviour only" if b else "reset only" if reset else "only failures"
+    row["grade"] = "proved" if row["invariants"] or row["assertions"] else "behaviour only" if b else "reset only" if reset else "only failures"
     if mutate:
         row.update(inject(d["id"], c, found))
     if checker:
@@ -342,6 +360,7 @@ def totals(rows, track):
                    false_assertions=sum(r["checked_failures"] for r in sequential if r["grade"] in CHECKED),
                    false_unchecked=sum(r["failures"] - r["checked_failures"]*(r["grade"] in CHECKED) for r in sequential),
                    all_assertions=sum(r["assertions"] + r["open_assertions"] + r["failures"] for r in sequential),
+                   cut_short=sum(r.get("cut", False) for r in sequential),
                    complete=sum(r["grade"] == "proved" and r["assertions"] > 0 and not r["open_assertions"] for r in sequential),
                    **{k: sum(r.get(k, 0) for r in rows) for k in ("faults", "caught", "visible", "visible_caught")})
     if track == "rules":

@@ -674,6 +674,18 @@ theorem Claim.Kept.append {c : Claim} {n : Netlist} {d : Nat} {a b : List (Expr 
   · exact ha s u t x y e m
   · exact hb s u t x y e m
 
+/-- The same claim with more conditions in its invariant. -/
+def Claim.more (c : Claim) (rest : List (Expr 1)) : Claim := { c with invariant := c.invariant ++ rest }
+
+/-- What begins with a claim also begins with a larger one. -/
+theorem Claim.Begun.more {c : Claim} {n : Netlist} {d : Nat} {post : List (Expr 1)} (rest : List (Expr 1))
+    (h : c.Begun n d post) : (c.more rest).Begun n d post := h
+
+/-- A larger invariant keeps what a smaller one keeps. -/
+theorem Claim.Kept.more {c : Claim} {n : Netlist} {d : Nat} {post : List (Expr 1)} (rest : List (Expr 1))
+    (h : c.Kept n d post) : (c.more rest).Kept n d post :=
+  fun s u t x y => h s u t x fun f hf e he => y f hf e (List.mem_append_left _ he)
+
 theorem Claim.holds {c : Claim} {n : Netlist} {d : Nat} (base : c.Begun n d c.invariant) (step : c.Kept n d c.invariant)
     (s : Env) (u : Nat → Env) (h : c.Assumed n s u) (t : Nat) (late : c.first ≤ t) :
     ∀ e ∈ c.invariant, e.eval (trace n s u t) = 1 := by

@@ -708,7 +708,57 @@ def beginnings(circuit, starts, following):
     initial = initial_values(circuit)
     if initial:
         out.append(Option((), initial, 0, 1))
-    return out or [Option((), None, depth(circuit, following), 1)]
+    if not out:
+        out.append(Option((), None, depth(circuit, following), 1))
+        load = loading(circuit, following)
+        if load:
+            out.append(Option((load,), None, 1, 1))
+    return out
+
+
+def loading(circuit, following):
+    """The value of a one-bit input that gives most registers a new value, whatever they held before, if they
+    otherwise can keep the old one. The output register of a table with an enable is an example. None if there is no such input."""
+    gates = {i: e.tree for i, e in circuit.bindings["gates"]}
+    def reading(known):
+        """For each register, the registers that its next value reads if some input is known."""
+        done = {}
+        def look(t):
+            """The value of a term, if it is certain, and the registers behind it."""
+            tag, w = t[0], t[1]
+            if tag == "lit":
+                return t[2], frozenset()
+            if tag == "input":
+                i = t[2]
+                if i in known:
+                    return known[i], frozenset()
+                if i in gates:
+                    if i not in done:
+                        done[i] = look(gates[i])
+                    return done[i]
+                return None, frozenset([i]) if i in following else frozenset()
+            if tag == "mux":
+                s, more = look(t[2])
+                if s is not None:
+                    return look(t[3] if s else t[4])
+                return None, more | look(t[3])[1] | look(t[4])[1]
+            parts = [look(x) for x in t if type(x) is tuple]
+            if tag == "inv" and parts[0][0] is not None:
+                return parts[0][0] ^ (1 << w) - 1, frozenset()
+            if tag == "bin" and t[2] in ("and", "or"):
+                strong = 0 if t[2] == "and" else (1 << w) - 1
+                if any(v == strong for v, _ in parts):
+                    return strong, frozenset()
+            return None, frozenset().union(*(r for _, r in parts))
+        return {i: look(t)[1] for i, t in following.items()}
+    always, best = reading({}), (0, None)
+    for r in circuit.info["inputs"]:
+        for v in (1, 0) if r["width"] == 1 else ():
+            now = reading({r["id"]: v})
+            fresh = sum(i in always[i] and not now[i] for i in following)
+            if fresh > best[0]:
+                best = fresh, (r["id"], v)
+    return best[1]
 
 
 def depth(circuit, following, most=4):
@@ -736,6 +786,7 @@ class Result:
         self.prover, self.option = prover, option
         self.start, self.initial, self.first, self.hold = option
         self.invariant, self.relations, self.groups, self.parts = invariant, relations, [], []
+        self.stages = []    # How many parts each stage of the proof has.
         self.engine = None
         self.queues = []    # Queues with their laws.
         self.shallow = []   # Smaller invariants with their depths, if this one needs more cycles.
@@ -917,6 +968,7 @@ WORK = 90000        # Longest proof about samples that the kernel should replay 
 PART = 240000       # The same for a part of the induction step that cannot be split.
 ALL = 450000        # For all proofs together, about a minute and 2 GB in Lean.
 SUITE = 1600000     # The same for a design with assertions.
+STAGE = 100000      # Cost after which a part of the invariant stands on its own, 10 to 20 seconds in Lean.
 GROUP = 48          # Facts about one or two samples in one theorem.
 
 
@@ -925,6 +977,8 @@ class Proof:
     Work counts the clauses, the hints, and twice the literals of derived clauses."""
     def __init__(self, wires, steps, needs, clauses, work):
         self.wires, self.steps, self.needs, self.clauses, self.work = wires, steps, needs, clauses, work
+        # Lean spends about three times as long on a clause of the circuit as on a unit of the rest.
+        self.cost = 3*clauses + work - clauses//4
 
     def text(self, place=None):
         """The term for Lean. `place` gives the position of each premise, or the keys are the positions."""
@@ -956,7 +1010,9 @@ class Finisher:
     def __init__(self, result, deadline):
         self.r, self.p, self.deadline = result, result.prover, deadline
         self.engine = result.engine
-        self.groups = [g.facts for g in self.engine.grouped(result.invariant)]
+        # Neither the order nor the names of the theorems depend on the numbers of the wires.
+        plain = lambda f: (len(f.text), f.text)
+        self.groups = sorted((sorted(g.facts, key=plain) for g in self.engine.grouped(result.invariant)), key=lambda g: plain(g[0]))
         self.order = {id(f): n for n, f in enumerate(f for g in self.groups for f in g)}
         self.live = {id(f): f for g in self.groups for f in g}
         self.parts = []     # Rows of facts, base and step.
@@ -994,6 +1050,42 @@ class Finisher:
                 again.append([f for f in group if id(f) not in gone])
         return again
 
+    def staged(self):
+        """The parts in stages, cheap ones first. Each stage and those before it are an invariant without
+        the later ones, so what Lean has finished is worth something when its time is up."""
+        owner = {id(f): n for n, part in enumerate(self.parts) for f in part[0]}
+        needs = [{owner[key[1]] for key in part[2].needs if key[0] != "always"} for part in self.parts]
+        cost = [part[1].cost + part[2].cost for part in self.parts]
+        def closed(n):
+            out, todo = set(), [n]
+            while todo:
+                k = todo.pop()
+                if k not in out:
+                    out.add(k)
+                    todo += needs[k] - out
+            return out
+        whole, stages, done, new = [closed(n) for n in range(len(self.parts))], [], set(), set()
+        while len(done) + len(new) < len(self.parts):
+            rest = (n for n in range(len(self.parts)) if n not in done and n not in new)
+            new |= min((whole[n] - done - new for n in rest), key=lambda c: (sum(cost[k] for k in c), min(c)))
+            if sum(cost[k] for k in new) >= STAGE or len(done) + len(new) == len(self.parts):
+                stages.append([self.parts[k] for k in sorted(new)])
+                done, new = done | new, set()
+        return stages
+
+    def ordered(self, stages):
+        """The same parts, with premises in the order of the stages. A proof that has them in another order is made again."""
+        at = {id(f): n for n, f in enumerate(f for stage in stages for part in stage for f in part[0])}
+        place, depth = lambda key: (0, *key[1:]) if key[0] == "always" else (1, key[0], at[key[1]]), self.r.depth
+        def again(part):
+            group, base, step = part
+            keys = sorted(step.needs, key=place)
+            if keys == list(step.needs):
+                return part
+            rows = [("at", key[1], self.p.assumed[key[2]]) if key[0] == "always" else ("at", key[0], self.live[key[1]].term) for key in keys]
+            return [group, base, certify(self.p, depth+1, rows, [("at", depth, f.term) for f in group], 60, keys)]
+        return [[again(part) for part in stage] for stage in stages]
+
     def run(self, total):
         todo = deque(self.groups)
         while True:
@@ -1016,19 +1108,27 @@ class Finisher:
             rest = [part for part in self.parts if not any(f.rank == ASSERTED for f in part[0])] or self.parts
             todo += self.drop(max(rest, key=lambda part: work(part)/len(part[0]))[0])
         self.parts.sort(key=lambda part: self.order[id(part[0][0])])
+        stages = self.staged()
+        if len(stages) > 1:
+            try:
+                stages = self.ordered(stages)
+            except (Limit, Unsupported):
+                stages = [self.parts]
+        self.parts = [part for stage in stages for part in stage]
         self.r.parts = [part[0] for part in self.parts]
+        self.r.stages = [len(stage) for stage in stages]
         self.r.invariant = [f for group in self.r.parts for f in group]
         return {f"{name}_{n}": part[k] for n, part in enumerate(self.parts) for k, name in ((1, "base"), (2, "step"))}
 
 
-def layout(result):
-    """Positions of the premises in Claim.base and Claim.step, by their keys."""
-    p, n, m, first = result.prover, len(result.prover.assumed), len(result.invariant), result.first
-    begin = p.opening(result.start, result.initial, result.invariant, result.depth, result.hold)
+def layout(result, most=None):
+    """Positions of the premises in Claim.base and Claim.step, by their keys, for the first `most` facts of the invariant."""
+    p, n, invariant, first = result.prover, len(result.prover.assumed), result.invariant[:most], result.first
+    m, begin = len(invariant), p.opening(result.start, result.initial, result.invariant, result.depth, result.hold)
     base = {("begin", f, t): k for k, (f, t) in enumerate(begin)}
     base.update({("always", f, k): len(begin) + f*n + k for f in range(first+result.depth) for k in range(n)})
     step = {("always", f, k): f*n + k for f in range(result.depth+1) for k in range(n)}
-    step.update({(k, id(f)): (result.depth+1)*n + k*m + j for k in range(result.depth) for j, f in enumerate(result.invariant)})
+    step.update({(k, id(f)): (result.depth+1)*n + k*m + j for k in range(result.depth) for j, f in enumerate(invariant)})
     return base, step
 
 
@@ -1047,8 +1147,8 @@ def finish(result, seconds=60):
             result.invariant, result.depth = facts, depth
             done = Finisher(result, clock() + seconds*.6).run(total*3//4)
             if best is None or asserted(result.invariant) > asserted(best[0]):
-                best = result.invariant, result.depth, result.parts, done
-        result.invariant, result.depth, result.parts, done = best
+                best = result.invariant, result.depth, result.parts, result.stages, done
+        result.invariant, result.depth, result.parts, result.stages, done = best
     deadline = max(deadline, clock() + seconds*.3)
     if len(result.invariant) != before:
         result.relations = engine.follow(result.relations, result.invariant, deadline)
@@ -1258,7 +1358,8 @@ def comment(text):
 
 
 def lean(result, done, name="behaviour"):
-    """Lean text for the proved facts, the names of its theorems, and one row for each fact."""
+    """Lean text for the proved facts, the names of its theorems, and one row for each fact. The text has two parts:
+    the invariant and the queues, then facts about one or two samples, which no other theorem needs."""
     p, c = result.prover, result.prover.c
     lo = min([*p.gates, *p.outputs])
     top = min(p.outputs)
@@ -1276,58 +1377,65 @@ def lean(result, done, name="behaviour"):
     begin = p.beginning(result.start, result.initial, result.invariant, result.depth) if result.invariant else []
     if result.invariant and result.first > result.hold or not result.start and result.initial is None and result.invariant:
         premise = f"{premise if result.start else 'any state'}, from {result.first} sample{'s' if result.first > 1 else ''} later on"
-    parts = " ++ ".join(f"{name}_part_{n}" for n in range(len(result.parts))) if result.invariant else "[]"
-    out = [f"def {name}_part_{n} : List (Expr 1) := {listed([term(f.term) for f in group])}"
-           for n, group in enumerate(result.parts if result.invariant else [])]
-    out += [f"def {name} : Claim where", f"  always := {listed(map(term, p.assumed))}",
-           f"  start := {listed(map(term, begin))}", f"  hold := {result.hold}", f"  first := {result.first if result.invariant else 0}",
-           f"  invariant := {parts}",
-           f"theorem {name}_shape : shaped design {lo} {top} = true := by decide +kernel"]
-    names, rows = [f"{name}_shape"], []
-    base, step = layout(result) if result.invariant else (None, None)
-    for part, proof in done.items():
-        out.append(f"def {name}_{part}_proof : Proof := {proof.text(dict(base=base, step=step).get(part.split('_')[0]))}")
+    out, names, rows = [], [], []
+    def theorem(n, *lines):
+        """Each theorem comes with its audit, so that the output shows how far Lean came."""
+        out.extend([*lines, f"#print axioms {n}"])
+        names.append(n)
+    theorem(f"{name}_shape", f"theorem {name}_shape : shaped design {lo} {top} = true := by decide +kernel")
+    def head(claim, parts):
+        return [f"def {claim} : Claim where", f"  always := {listed(map(term, p.assumed))}", f"  start := {listed(map(term, begin))}",
+                f"  hold := {result.hold}", f"  first := {result.first if result.invariant else 0}", f"  invariant := {parts}"]
     context = f"(s : Env) (u : Nat → Env) (h : {name}.Assumed design s u) (t : Nat)"
     late = f" (late : {name}.first ≤ t)" if result.invariant else ""
-    if result.invariant:
-        numbers = range(len(result.parts))
-        for kind, whole, one in (("base", "Begun", "begun"), ("step", "Kept", "kept")):
-            out += [f"theorem {name}_{kind}_{n} : {name}.{kind} design {result.depth} {name}_{kind}_{n}_proof {name}_part_{n} = true := by decide +kernel"
-                    for n in numbers]
-            all_ = f"Claim.{one} {name}_shape {name}_{kind}_0"
-            for n in numbers[1:]:
-                all_ = f"({all_}).append (Claim.{one} {name}_shape {name}_{kind}_{n})"
-            out.append(f"theorem {name}_{kind} : {name}.{whole} design {result.depth} {name}.invariant := {all_}")
-            names += [*(f"{name}_{kind}_{n}" for n in numbers), f"{name}_{kind}"]
-        for k, f in enumerate(result.invariant):
-            out += [comment(f.text), f"theorem {name}_{k} {context}{late} :",
+    if not result.invariant:
+        out += head(name, "[]")
+    stages, start, said = result.stages or [len(result.parts)], 0, 0
+    for stage, size in enumerate(stages if result.invariant else []):
+        last, claim = stage == len(stages)-1, name if stage == len(stages)-1 else f"{name}_stage_{stage}"
+        numbers, before = range(start, start+size), f"{name}_stage_{stage-1}"
+        start += size
+        out += [f"def {name}_part_{n} : List (Expr 1) := {listed([term(f.term) for f in result.parts[n]])}" for n in numbers]
+        mine = " ++ ".join(f"{name}_part_{n}" for n in numbers)
+        out += [f"def {claim} : Claim := {before}.more ({mine})"] if stage else head(claim, mine)
+        count = said + sum(len(result.parts[n]) for n in numbers)
+        for kind, whole, one, place in zip(("base", "step"), ("Begun", "Kept"), ("begun", "kept"), layout(result, count)):
+            for n in numbers:
+                theorem(f"{name}_{kind}_{n}", f"def {name}_{kind}_{n}_proof : Proof := {done[f'{kind}_{n}'].text(place)}",
+                        f"theorem {name}_{kind}_{n} : {claim}.{kind} design {result.depth} {name}_{kind}_{n}_proof {name}_part_{n} = true := by decide +kernel")
+            each = [f"(Claim.{one} {name}_shape {name}_{kind}_{n})" for n in numbers]
+            new = functools.reduce(lambda a, b: f"({a}.append {b})", each)
+            proof = f"Claim.{whole}.append (Claim.{whole}.more ({mine}) {before}_{kind}) {new}" if stage else new
+            theorem(f"{claim}_{kind}", f"theorem {claim}_{kind} : {claim}.{whole} design {result.depth} {claim}.invariant := {proof}")
+        mine = context.replace(f"{name}.", f"{claim}.") + late.replace(f"{name}.", f"{claim}.")
+        for k in range(said, count):
+            f = result.invariant[k]
+            theorem(f"{name}_{k}", comment(f.text), f"theorem {name}_{k} {mine} :",
                     f"    ({term(f.term)} : Expr 1).eval (trace design s u t) = 1 :=",
-                    f"  Claim.fact {k} rfl {name}_base {name}_step s u h t late"]
-            names.append(f"{name}_{k}")
+                    f"  Claim.fact {k} rfl {claim}_base {claim}_step s u h t late")
             rows.append(dict(claim=names[-1], fact=f.text, premise=premise, kind="invariant"))
-    count = 0
+        said = count
+    held = []
+    for n, (q, _) in enumerate(result.queues):
+        out += [f"def {name}_{part}_proof : Proof := {proof.text()}" for part, proof in done.items() if part.startswith(f"queue_{n}_")]
+        text, mine = lean_queue(name, n, q, f"{context} (late : {name}.first ≤ t)", bool(result.invariant))
+        out += text + [f"#print axioms {x}" for x in mine]
+        names += mine
+        held.append(dict(claim=mine[-2], fact=q["text"], premise=premise, kind="queue"))
+    core, out, count = out, [], 0
     for n, group in enumerate(result.groups):
         facts = [f"(.over {term(f.term)})" if f.step else f"(.at 0 {term(f.term)})" for f in group]
         links = f"{name}_links_{n}"
-        out += [f"def {links} : List Fact :=\n  {listed(facts)}",
-                f"theorem {links}_given : {name}.gives design {links}_proof {links} = true := by decide +kernel"]
-        names.append(f"{links}_given")
+        theorem(f"{links}_given", f"def {links}_proof : Proof := {done[f'links_{n}'].text()}", f"def {links} : List Fact :=\n  {listed(facts)}",
+                f"theorem {links}_given : {name}.gives design {links}_proof {links} = true := by decide +kernel")
         for k, (f, text) in enumerate(zip(group, facts)):
-            out += [comment(f.text), f"theorem {name}_fact_{count} {context}{late} :",
-                    f"    ({text} : Fact).Holds 2 (from_ design s u t) :="]
-            if result.invariant:
-                out.append(f"  Claim.link {k} rfl {name}_shape {name}_base {name}_step {links}_given s u h t late")
-            else:
-                out.append(f"  Claim.free {k} rfl {name}_shape rfl {links}_given s u h t")
-            names.append(f"{name}_fact_{count}")
+            proof = f"Claim.link {k} rfl {name}_shape {name}_base {name}_step {links}_given s u h t late" if result.invariant else \
+                f"Claim.free {k} rfl {name}_shape rfl {links}_given s u h t"
+            theorem(f"{name}_fact_{count}", comment(f.text), f"theorem {name}_fact_{count} {context}{late} :",
+                    f"    ({text} : Fact).Holds 2 (from_ design s u t) :=", f"  {proof}")
             rows.append(dict(claim=names[-1], fact=f.text, premise=premise, kind="step" if f.step else "sample"))
             count += 1
-    for n, (q, _) in enumerate(result.queues):
-        text, mine = lean_queue(name, n, q, f"{context} (late : {name}.first ≤ t)", bool(result.invariant))
-        out += text
-        names += mine
-        rows.append(dict(claim=mine[-2], fact=q["text"], premise=premise, kind="queue"))
-    return "\n".join(out + [f"#print axioms {n}" for n in names]) + "\n", names, rows
+    return ["\n".join(core) + "\n", "\n".join(out) + "\n"], names, rows + held
 
 
 def lean_queue(name, n, q, context, late=True):
