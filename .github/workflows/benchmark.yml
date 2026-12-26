@@ -1,37 +1,171 @@
 name: Benchmark
+run-name: ${{ inputs.track }} on ${{ inputs.split }} ${{ inputs.half }}, tool ${{ inputs.tool_ref || github.ref_name }}
 on:
   workflow_dispatch:
     inputs:
       split:
-        description: Held-out runs publish totals only
+        description: Modules to grade. A sealed split publishes totals only
         type: choice
-        options: [heldout, development]
-        default: heldout
+        options: [development, development-2, heldout, heldout-2, heldout-3, heldout-4, retired]
+        default: development
+      half:
+        description: "retired: its half to open, or the one that gives totals only"
+        type: choice
+        options: ['', tune, check]
+        default: ''
+      track:
+        description: Translation, general proofs, interface rules or the authors' assertions
+        type: choice
+        options: [translate, proofs, rules, formal]
+        default: translate
+      simulate:
+        description: "translate: simulate every Nth module, 0 for none"
+        default: '1'
+      every:
+        description: Take every Nth module (1 on a sealed split)
+        default: '1'
+      shards:
+        description: Number of parallel jobs
+        default: '8'
+      tool_ref:
+        description: Commit of the translator to grade with this branch's benchmark. Empty for this branch
+        default: ''
+      confirm:
+        description: A sealed split needs score-heldout-4 here. It is scored once
+        default: ''
 permissions:
   contents: read
 jobs:
-  grade:
+  corpus:
     runs-on: ubuntu-latest
     container: debian:trixie
-    timeout-minutes: 350
+    timeout-minutes: 90
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      key: ${{ steps.plan.outputs.key }}
+    env:
+      SPLIT: ${{ inputs.split }}
+      SHARDS: ${{ inputs.shards }}
+      EVERY: ${{ inputs.every }}
+      SIMULATE: ${{ inputs.simulate }}
+      TRACK: ${{ inputs.track }}
+      CONFIRM: ${{ inputs.confirm }}
     steps:
       - name: Install prerequisites
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends git ca-certificates curl zstd elan python3 python3-venv build-essential ccache yosys verilator
+          apt-get install -y --no-install-recommends git ca-certificates python3 zstd
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: plan
+        name: Check the request
+        run: python3 -m bench.shards --plan >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            rtl
+            build/bench/corpus.json
+          key: ${{ steps.plan.outputs.key }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          python3 -m bench.corpus fetch --root rtl --slim ${{ steps.plan.outputs.sealed }}
+          python3 -m bench.corpus index --root rtl --keep "$SPLIT" ${{ steps.plan.outputs.sealed }}
+  grade:
+    needs: corpus
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.corpus.outputs.shards) }}
+    env:
+      SPLIT: ${{ inputs.split }}
+      EVERY: ${{ inputs.every }}
+      SIMULATE: ${{ inputs.simulate }}
+      TRACK: ${{ inputs.track }}
+      CONFIRM: ${{ inputs.confirm }}
+      SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+      HALF: ${{ inputs.half }}
+    steps:
+      - name: Install prerequisites
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl unzip zstd elan python3 python3-venv build-essential ccache yosys verilator iverilog
           python3 -m venv /opt/formal
           /opt/formal/bin/pip install yowasp-yosys==0.72.0.0.post1310
+          curl -fsSLo /tmp/sv2v.zip https://github.com/zachjs/sv2v/releases/download/v0.0.13/sv2v-Linux.zip
+          echo "552799a1d76cd177b9b4cc63a3e77823a3d2a6eb4ec006569288abeff28e1ff8  /tmp/sv2v.zip" | sha256sum -c
+          unzip -j /tmp/sv2v.zip '*/sv2v' -d /opt/formal/bin
+          chmod +x /opt/formal/bin/sv2v
           echo /opt/formal/bin >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: elan toolchain install "$(cat lean-toolchain)"
-      - run: lake build
-      - run: python3 -m bench.corpus fetch --root /tmp/rtl
-      - run: python3 -m bench.corpus index --root /tmp/rtl
-      - run: python3 -m bench.run --root /tmp/rtl --split ${{ inputs.split }} --simulate 2 --workers 4
+      - name: Check out the translator to grade
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tool_ref }}
+          path: tool
+          persist-credentials: false
+      - name: Build its Lean library
+        run: |
+          cd tool
+          elan toolchain install "$(cat lean-toolchain)"
+          lake build
+          echo "V2L_TOOL=$PWD" >> "$GITHUB_ENV"
+          echo "ELAN_TOOLCHAIN=$(cat lean-toolchain)" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            rtl
+            build/bench/corpus.json
+          key: ${{ needs.corpus.outputs.key }}
+          fail-on-cache-miss: true
+      - name: Grade
+        run: |
+          yosys -V; verilator --version; sv2v --version; lean --version
+          set -- --root rtl --split "$SPLIT" --every "$EVERY" --shard "$SHARD" --workers 4 --confirm "$CONFIRM"
+          case "$TRACK" in
+            translate) python3 -m bench.run "$@" --simulate "$SIMULATE" ;;
+            proofs) python3 -m bench.proofs "$@" ${HALF:+--half "$HALF"} ;;
+            *) python3 -m bench.proofs "$@" ${HALF:+--half "$HALF"} "--$TRACK" ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-totals-${{ matrix.shard }}
+          path: |
+            build/bench/*.json
+            !build/bench/corpus.json
+          if-no-files-found: error
+      - name: Detailed rows of open splits
+        if: inputs.split != 'heldout-4'
+        uses: actions/upload-artifact@v4
+        with:
+          name: part-rows-${{ matrix.shard }}
+          path: build/bench/*.jsonl
+  merge:
+    needs: grade
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          path: parts
+      - run: python3 -m bench.shards parts --out build/bench | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
       - uses: actions/upload-artifact@v4
         with:
           name: totals
-          path: build/bench/*-summary.json
+          path: build/bench/*.json
           if-no-files-found: error
+      - if: inputs.split != 'heldout-4'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rows
+          path: build/bench/*.jsonl
