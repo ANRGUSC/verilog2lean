@@ -51,7 +51,7 @@ class Engine:
         p = self.p
         return sum(p.info(i, "gates" if i in p.gates else "outputs")[1] for i in gates)
 
-    def grouped(self, facts):
+    def grouped(self, facts, most=GATES):
         """Split facts into groups with shared logic."""
         rows = []
         for f in facts:
@@ -67,7 +67,7 @@ class Engine:
             for g in groups[-40:]:
                 if len(g[0]) < SIZE:
                     more = self.cost(gates - g[1])
-                    if g[2] + more <= max(GATES, g[2]) and more <= cost*.7 + 200 and (best is None or more < best[0]):
+                    if g[2] + more <= max(most, g[2]) and more <= cost*.7 + 200 and (best is None or more < best[0]):
                         best = (more, g)
             if best:
                 g = best[1]

@@ -10,6 +10,7 @@ import random
 
 from .clock import clock
 from .blast import Blaster, emit, lookup
+from .bounds import widen
 from .expr import Unsupported, numeral
 from .inductive import Engine
 from .mine import implies, ASSERTED, Fact, Miner, const, eq, no, shifted, wire
@@ -200,6 +201,18 @@ class Prover:
         return gates, leaves
 
     @functools.cached_property
+    def cuts(self):
+        """Bits of each register at which some expression begins or ends to read it."""
+        out, todo = {}, [t for bank in (self.gates, self.outputs, self.next) for t in bank.values()]
+        while todo:
+            t = todo.pop()
+            if t[0] == "slice" and t[3][0] == "input":
+                out.setdefault(t[3][2], set()).update((t[2], t[2]+t[1]))
+            else:
+                todo += [x for x in t if type(x) is tuple]
+        return out
+
+    @functools.cached_property
     def surroundings(self):
         """For each assumption the registers and inputs that it reads, without those that most of them read."""
         rows = [self.behind(t)[1] for t in self.assumed]
@@ -264,8 +277,11 @@ class Prover:
         return (tuple(value(i, w) for i, w in self.sim.registers), tuple(value(i, w) for i, w in self.sim.inputs))
 
     def ask(self, clauses, variables, units, goal, seconds=20):
+        return self.solve(clauses, seconds, variables, [*((u,) for u in units), tuple(goal)])
+
+    def solve(self, clauses, seconds, variables, more):
         self.calls += 1
-        return solve(clauses, seconds, variables=variables, more=[*((u,) for u in units), tuple(goal)])[0]
+        return solve(clauses, seconds, variables=variables, more=more)[0]
 
     @staticmethod
     def true(model, l):
@@ -710,6 +726,13 @@ def explore(prover, engine, option, deadline, seed):
     asserted = [f for f in guesses if f.rank == ASSERTED]
     entered = engine.entered(guesses, option, share(.25))
     invariant = engine.preserved(entered, share(.45))
+    spread = attempt(widen, engine, miner, invariant, share(.3)) or []
+    if spread:
+        spread = engine.preserved(engine.entered(spread, option, share(.2)), share(.3), invariant)
+        if spread:      # Some guesses only lacked these facts.
+            invariant = union(invariant, spread)
+            here = {id(f) for f in invariant}
+            invariant = union(invariant, engine.preserved([f for f in entered if id(f) not in here], share(.3), invariant))
     goals = [f for f in entered if f.rank == ASSERTED]
     if any(id(f) not in {id(x) for x in invariant} for f in goals) and len(goals) > 1:
         # People often write assertions that carry each other. Fewer guesses leave more time for each.

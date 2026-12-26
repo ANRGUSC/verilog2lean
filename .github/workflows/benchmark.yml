@@ -140,11 +140,12 @@ jobs:
             build/bench/*.json
             !build/bench/corpus.json
           if-no-files-found: error
-      - name: The same rows as annotations, which the API serves
+      - name: The rows without their claims as annotations, which the API serves in pieces of 4096 letters
         if: inputs.split != 'heldout-4' && inputs.half != 'check'
         run: |
           for f in build/bench/*.jsonl; do
-            zstd -19 -c "$f" | base64 -w 60000 | awk -v n="$(basename "$f")" '{print "::notice title=" n " " NR "::" $0}'
+            python3 -c 'import json, sys; [print(json.dumps({k: v for k, v in json.loads(l).items() if k not in ("claims", "file", "proof_hints")})) for l in sys.stdin]' < "$f" |
+              zstd -19 -c | base64 -w 4000 | head -10 | awk -v n="$(basename "$f")" '{print "::notice title=" n " " NR "::" $0}'
           done
       - name: Detailed rows of open splits
         if: inputs.split != 'heldout-4'
