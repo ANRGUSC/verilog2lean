@@ -1,8 +1,5 @@
 # Install
 
-<!-- PENDING(release): remove this paragraph when version 0.1.0 is published. -->
-Version 0.1.0 is not published yet. Until then the address in step 2 does not work. Install [from a checkout](#from-a-checkout).
-
 There are two parts. The Python commands read your Verilog and search for proofs. The Lean library holds the
 theorems that the proofs use. Both come from one package.
 
