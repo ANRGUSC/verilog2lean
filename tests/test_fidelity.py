@@ -3,9 +3,11 @@
 The independent fixtures and a spent held-out set found these. Each test is the smallest
 source with the same cause."""
 import json
+import os
 from pathlib import Path
 from random import Random
 import re
+import shutil
 import tempfile
 import unittest
 
@@ -119,6 +121,13 @@ class Fidelity(unittest.TestCase):
         path = self.write(source.replace('"table.uc"', '"table"').replace("(F,", '({F, ".uc"},'))
         _, meta = settle([str(path)], "dut", {}, [], Options(), 60)
         self.assertEqual([Path(r["path"]).name for r in meta["dependencies"]], ["table.uc"])
+
+    @unittest.skipUnless(shutil.which(os.environ.get("SV2V", "sv2v")), "sv2v is not installed")
+    def test_long_shift_counts_through_sv2v(self):
+        """Yosys ran in another directory, did not find the map for shifts and went on without it."""
+        path = self.write("module dut(input [7:0] a, output [7:0] y); assign y = a << 40'h1_0000_0001; endmodule")
+        module, _ = elaborate([str(path)], "dut", {}, [], options=Options(sv2v=True))
+        self.assertEqual(module["ports"]["y"]["bits"], ["0"]*8)
 
     def test_cast_to_a_signed_type(self):
         source = """module dut(input [7:0] u, input signed [7:0] s, output [15:0] a, b, c, output d);

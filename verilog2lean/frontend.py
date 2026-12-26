@@ -457,6 +457,8 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
         copies = {} if options.sv2v else place_copies(rewritten, td)
         def settled(text, back=False):
             """Commands name a copy by a mark, so that they do not depend on the directory."""
+            if options.sv2v and not back:       # Yosys runs in the directory of the converted source.
+                text = text.replace(shifts(), "techmap -map split-shifts.v")
             for n, path in enumerate(originals):
                 if path in copies:
                     text = text.replace(copies[path], path) if back else text.replace(f"@{n}@/{Path(path).name}", copies[path])
@@ -464,6 +466,7 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
         if converted is not None:
             # A stable relative name keeps Yosys source annotations reproducible.
             (Path(td)/"converted.v").write_bytes(converted)
+            (Path(td)/"split-shifts.v").write_bytes(Path(__file__).with_name("shifts.v").read_bytes())
             for row in deps:
                 literal = row.get("literal")
                 if literal and not literal.startswith("/") and ".." not in literal:
@@ -476,8 +479,10 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
             """Add what Yosys read under a name that the source computes, such as a parameter with the name of a memory image."""
             for name in opened(makefile):
                 path = (home if options.sv2v else Path(".")).joinpath(name).resolve()
-                if path.is_relative_to(home) or str(path) in known:
+                if path.is_file() and (path.is_relative_to(home) or str(path) in known):
                     continue
+                if not path.is_file():      # `techmap` goes on without a word if it finds no map.
+                    raise Unsupported(f"Yosys did not find {name}")
                 known.add(str(path))
                 deps.append(dict(path=simple(os.path.relpath(path)), kind="data", sha256=digest(path.read_bytes())))
                 deps.sort(key=lambda row: row["path"])

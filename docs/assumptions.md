@@ -132,7 +132,7 @@ There may be more constructs of this kind. The tests above are the only evidence
 ### Wrong calls and checks inside the tool
 
 `use simple filenames without spaces or metacharacters`, `expected a plain identifier, got 'x'`, `choose one SystemVerilog front end`,
-`choose event inputs or sampled clock levels`, `--sv2v requested but sv2v was not found`, `yosys was not found`,
+`choose event inputs or sampled clock levels`, `--sv2v requested but sv2v was not found`, `yosys was not found`, `Yosys did not find shifts.v`,
 `Yosys memory limit must be positive`, `unknown elaboration option in metadata`, `unknown lowering feature`,
 `missing top after elaboration`, `automatic settings did not settle`.
 
