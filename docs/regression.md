@@ -31,6 +31,7 @@ GHDL. `picorv32` needs a native `yosys` and the network, and `corpus` needs Veri
 | core | `tests/test_known.py` | certificates that survive a changed model, a timeout or a foreign axiom |
 | core | `tests/test_compose.py`, `tests/Compose.lean`, `examples/compose/check.sh` | a contract for a broken block, a system whose circuit, claim or connections were changed, a misread reset |
 | core | `tests/test_install.py` | commands that work only inside the repository, a Yosys that is too old, a library of another version |
+| core | `tests/test_bench.py` | measurements on a sealed set that show more than totals, lost or repeated designs when a run is split |
 | core | `tests/test_docs.py` | documents whose commands or links do not work, versions that differ |
 | core | `differential/run.py`, `differential/test_runner.py` | models that differ from Icarus Verilog on arithmetic, shifts, memories and hierarchy, and a runner that accepts bad data |
 | core | `differential/hardware.py` | a model that fixes a bit which four-state simulation leaves unknown, on latches, gated clocks, pads, division and memories |
@@ -69,6 +70,8 @@ Each of these errors once gave a wrong model, a wrong claim or a wrong count. Ea
 | A diagnostic behind a file name was not judged | `test_history.test_a_diagnostic_behind_a_file_name_is_seen` |
 | Two equal assertions became one | `test_history.test_two_assertions_of_one_condition_keep_their_names` |
 | The benchmark counted shared tri-state nets as conflicts | `test_history.test_a_shared_tristate_net_is_no_conflict` |
+| A search for facts about a large memory took all memory of the machine | `test_induct.test_a_large_memory_stays_small_for_the_solver` |
+| Proved rules counted as open after sv2v dropped their names | `test_interfaces.test_rules_keep_their_place_after_sv2v` |
 | YoWASP Yosys did not see files below `/tmp` | `test_install.test_yowasp_below_tmp` |
 
 <!-- PENDING(V2): add a row for each error that the work on fidelity fixes. -->
@@ -76,7 +79,7 @@ Each of these errors once gave a wrong model, a wrong claim or a wrong count. Ea
 ## Gaps
 
 * The four disagreements of the third held-out set have no test, because their cause is not known. <!-- PENDING(V2): or is it now? -->
-* The benchmark harness has one unit test. Errors in its counting would show only in review.
+* The benchmark harness has few unit tests. Errors in its counting would show only in review.
 * No test runs `verilog2lean crosscheck` on a design on which the two front ends differ.
 * CI runs the suite with Yosys 0.52. With YoWASP Yosys 0.72 as the only Yosys, it runs the tutorials and the Python tests. The parts `quick`, `core`,
   `assertions`, `reader`, `widths`, `adder` and `tutorials` passed with it by hand on December 25, 2026.
