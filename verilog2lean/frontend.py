@@ -206,13 +206,22 @@ def real_numbers(texts, top):
     return None
 
 
+def copied(texts, top):
+    """An inout argument, which is copied in and out (IEEE 1800-2017, 13.5). Yosys only copies it out,
+    and sv2v turns it into an output."""
+    for path, body in reached(texts, top, lambda x: x):
+        for m in re.finditer(r"\b(task|function)\b.*?\bend\1\b", body, re.S):
+            if re.search(r"\binout\b", m[0]):
+                return f"does not copy an inout argument in ({path}: {' '.join(m[0].split()[:4])})"
+    return None
+
+
 TYPED = r"(?:byte|shortint|int|integer|longint)"
 
 
 def misparsed(texts, top):
     """A construct in the modules in use whose value the Yosys parser changes, or None.
     A cast to a type gets the sign of that type (IEEE 1800-2017, 6.24.1). Yosys only changes the width.
-    An inout argument is copied in and out (13.5). Yosys only copies it out.
     The first bit of a memory word [0:15] is its highest. Yosys writes to a part of it from the wrong end."""
     outside = reached(texts, top, lambda x: x)
     names = {m[1] for _, body in outside for m in re.finditer(r"\btypedef\b[^;{]*(?:\{[^}]*\})?\s*(\w+)\s*;", body)}
@@ -220,9 +229,6 @@ def misparsed(texts, top):
     for path, body in outside:
         if m := cast.search(body):
             return f"casts to a type without its sign ({path}: {m[0]}...)"
-        for m in re.finditer(r"\b(task|function)\b.*?\bend\1\b", body, re.S):
-            if re.search(r"\binout\b", m[0]):
-                return f"does not copy an inout argument in ({path}: {' '.join(m[0].split()[:4])})"
     up = {name for _, body in outside for text, name in re.findall(r"\btypedef\b[^;{]*\[([^][]*)\]\s*(\w+)\s*;", body) if rising(text)}
     word = re.compile(rf"\b(?:(?:reg|logic|bit)\b(?:\s+(?:un)?signed\b)?\s*\[([^][]*)\]|{'|'.join(sorted(up)) or '(?!)'})\s*(\w+(?:\s*\[[^][]*\])+[^;=()]*)")
     for path, body in outside:
@@ -265,6 +271,39 @@ def low_selects(rtlil):
     for _, name, body in cells:
         hit = re.search(r"^    connect \\A \{ 1'0 (\S+)_Y \}$", body, re.M)
         if hit and hit[1] in low:
+            found.append(name.split("$")[2].rsplit(":", 1)[0])
+    return found
+
+
+def crossings(rtlil, partial):
+    """Selects such as `p[i][j]` whose inner index may leave its dimension, as places in the text.
+    Such a bit does not exist: a write to it is dropped, a read is x (IEEE 1800-2017, 11.5.1).
+    Yosys takes the next element, as it adds up one position in the whole vector. A plain index
+    that is too narrow to leave its dimension is safe, unless the text has part selects like
+    `[i][j +: 4]` (`partial`)."""
+    cells = {}
+    for kind, name, body in re.findall(r"^  cell (\$\w+) (\S+:0\$\d+)\n(.*?)^  end$", rtlil, re.M | re.S):
+        pins = dict(re.findall(r"^    connect \\(\w+) (.*)$", body, re.M))
+        cells[name + "_Y"] = kind, pins, dict(re.findall(r"^    parameter \\(\w+) (\d+)$", body, re.M))
+    fixed = lambda x: re.fullmatch(r"\d+(?:'[01]+)?", x)
+    size = lambda x: int(x.split("'")[-1], 2 if "'" in x else 10)
+    def stride(x):      # The size of the element that the outer index chooses.
+        kind, pins, _ = cells.get(x, (None, {}, {}))
+        return size(pins["B"]) if kind == "$mul" and fixed(pins["B"]) else None
+    def most(x, width):     # One more than the largest position that an index reaches.
+        kind, pins, sizes = cells.get(x, (None, {}, {}))
+        if kind == "$mul" and fixed(pins["B"]):
+            return size(pins["B"]) << int(sizes["A_WIDTH"])
+        return 1 << width if not x.startswith("$") else 1 << 64
+    outer, found = {x for x in cells if stride(x)}, []
+    for name, (kind, pins, sizes) in cells.items():     # Yosys writes inner sums first.
+        if kind != "$add" or not (pins["A"] in outer or fixed(pins["A"]) and size(pins["A"])):
+            continue
+        outer.add(name)
+        if fixed(pins["B"]):
+            continue
+        room = stride(pins["A"]) or 0
+        if partial or sizes.get("B_SIGNED") == "1" or most(pins["B"], int(sizes["B_WIDTH"])) > room:
             found.append(name.split("$")[2].rsplit(":", 1)[0])
     return found
 
@@ -356,7 +395,9 @@ def passes(options, asserted=False):
     # Port sharing would mix the bits of separate writes and hide their enables.
     # Priority masks stay as the processes imply them. A missing priority means
     # that the source leaves a collision open, which lowering represents.
-    steps += ["opt_mem", "memory_collect"]
+    # `opt_mem` stays out. It turns a memory bit that is only ever written with 0
+    # into the constant 0, although its value before the first write is open.
+    steps.append("memory_collect")
     if options.expand_memory:
         steps.append("memory_map -keepdc")
     return "; ".join(steps + ["opt -keepdc", "check"])
@@ -385,7 +426,7 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
     ones = None if options.slang or options.sv2v else constant_ones(texts, top)
     if ones and drops_ones():
         raise Unsupported(f"this Yosys reads '1 as 1 in a constant ({ones}); use the slang front end or a newer Yosys")
-    wrong = None if options.slang or options.sv2v else misparsed(texts, top)
+    wrong = None if options.slang else copied(texts, top) or (None if options.sv2v else misparsed(texts, top))
     if wrong:
         raise Unsupported(f"Yosys {wrong}; use the slang front end")
     # Concurrent assertions become immediate ones in a copy of the file.
@@ -487,7 +528,7 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
         else:
             log = yosys(f"{script}; write_json {place(dst.name)}")
         triage(log, options)
-        falling = any(b"-:" in t for t in texts.values())
+        falling = any(re.search(rb"-:|\]\s*\[", t) for t in texts.values())
         if not options.slang and (falling or WIDENED.search(log)):
             if not staged:
                 yosys(f"{begin}; write_rtlil {place('raw.il')}")
@@ -495,6 +536,9 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
             low = low_selects(text)
             if low:
                 raise Unsupported(f"Yosys drops a write to a part select that may begin below the vector ({low[0]}); use the slang front end")
+            cross = crossings(text, any(re.search(rb"\]\s*\[[^][]*[+-]:", t) for t in texts.values()))
+            if cross:
+                raise Unsupported(f"Yosys lets an index leave its dimension and takes the next element ({cross[0]}); use the slang front end")
             narrow = narrow_ports(log, text)
             if narrow:
                 raise Unsupported(f"Yosys drops the carry of an expression at a wider port ({', '.join(narrow[:4])}); use the slang front end")

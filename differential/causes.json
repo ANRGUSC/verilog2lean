@@ -57,7 +57,7 @@
   "Icarus rejects the source": "Icarus 12 parses neither the assignment pattern nor what sv2v makes of it. The reference alone judges the model, at the sample before each edge."
  },
  "subprogram/task_arguments": {
-  "refused": "Unsupported: an inout argument of a task. Yosys does not copy it in (IEEE 1800-2017, 13.5) and slang does not support it. sv2v keeps the task for Yosys."
+  "refused": "Unsupported: an inout argument of a task. Yosys does not copy it in (IEEE 1800-2017, 13.5) slang does not support it, and sv2v turns it into an output."
  },
  "system/arbiters": {
   "unknown in the source, fixed in the model": "One bit before the first reset. mask is unknown but has one value, and rr does not depend on it for this request. A four-state simulator forgets the relation and shows x."

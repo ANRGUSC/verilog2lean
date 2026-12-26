@@ -1,0 +1,158 @@
+"""Models against four-state Icarus on small sources that were once translated wrongly.
+
+The independent fixtures and a spent held-out set found these. Each test is the smallest
+source with the same cause."""
+import json
+from pathlib import Path
+from random import Random
+import re
+import tempfile
+import unittest
+
+from differential import lockstep
+from verilog2lean.automatic import automatic, settle
+from verilog2lean.expr import Unsupported
+from verilog2lean.frontend import Options, elaborate
+from verilog2lean.processes import scan
+
+
+class Fidelity(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=".")
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+
+    def write(self, text, name="dut.sv"):
+        path = self.dir/name
+        path.write_text(text)
+        return path
+
+    def refused(self, path, reason, **options):
+        with self.assertRaisesRegex(Unsupported, reason):
+            settle([str(path)], "dut", {}, [], Options(**options), 60)
+
+    def agrees(self, text, inputs, outputs, clocked=False, rows=120):
+        """The model has a run that shows every bit of Icarus, and no value where Icarus has none."""
+        path, rng = self.write(text), Random(3)
+        table = [{n: int(k < 3) if n == "rst" else rng.getrandbits(w) for n, w in inputs.items()} for k in range(rows)]
+        case = lockstep.Case("dut", inputs, outputs, {"clk": "posedge"} if clocked else {}, table)
+        trace = lockstep.icarus([path.resolve()], [case], self.dir)[0]
+        c, meta = automatic([str(path)], "dut", {}, [])
+        v = lockstep.judge(c, case, trace)
+        self.assertEqual((v.status, v.denied, v.fixed), ("agree", [], []))
+        self.assertIsNone(lockstep.differs(trace, lockstep.python_run(c, case, v.run)))
+        return path, c, meta
+
+    def test_part_of_an_upward_memory_word(self):
+        """Yosys wrote d[0:7] into word bits [8:15]. Held-out design RegisterFile."""
+        source = """module dut(input clk, rst, a, r, input [0:15] d, output [0:15] o);
+          reg [0:15] mem [0:1];
+          always @(posedge clk) if (rst) begin mem[0] <= 0; mem[1] <= 0; end else mem[a][0:7] <= d[0:7];
+          assign o = mem[r];
+        endmodule"""
+        path, _, _ = self.agrees(source, dict(rst=1, a=1, r=1, d=16), dict(o=16), True)
+        self.refused(path, "from the wrong end")
+        # Whole words and downward words stay with Yosys.
+        for text in (source.replace("mem[a][0:7] <= d[0:7]", "mem[a] <= d"),
+                     source.replace("reg [0:15]", "reg [15:0]").replace("mem[a][0:7]", "mem[a][7:0]")):
+            settle([str(self.write(text))], "dut", {}, [], Options(), 60)
+
+    def test_memory_images_of_any_name_are_recorded(self):
+        """The image 6805.uc was read but neither listed nor given to the simulators. Held-out designs jt6805*."""
+        self.write("a\n5\n3\nc\n", "table.uc")
+        path = self.write("""module dut(input [1:0] i, output [3:0] y);
+          reg [3:0] rom [0:3]; initial $readmemh("table.uc", rom); assign y = rom[i];
+        endmodule""")
+        _, meta = settle([str(path)], "dut", {}, [], Options(), 60)
+        self.assertEqual([(r["literal"], r["kind"]) for r in meta["dependencies"]], [("table.uc", "data")])
+
+    def test_cast_to_a_signed_type(self):
+        source = """module dut(input [7:0] u, input signed [7:0] s, output [15:0] a, b, c, output d);
+          typedef logic signed [4:0] low; typedef logic [4:0] plain;
+          assign a = byte'(u); assign b = low'(u); assign c = plain'(s); assign d = byte'(u) < 0;
+        endmodule"""
+        path, _, _ = self.agrees(source, dict(u=8, s=8), dict(a=16, b=16, c=16, d=1))
+        self.refused(path, "without its sign")
+        sized = self.write("module dut #(parameter W = 5) (input [7:0] u, output [15:0] y); assign y = W'(u); endmodule")
+        settle([str(sized)], "dut", {}, [], Options(), 60)
+
+    def test_part_select_that_begins_below_the_vector(self):
+        """For i < 3 the bits inside the range are written. Yosys dropped them."""
+        for bounds in ("[9:0]", "[11:2]", "[2:11]"):
+            path, _, _ = self.agrees(f"""module dut(input [9:0] b, input [3:0] i, v, output reg {bounds} o);
+              always @* begin o = b; o[i -: 4] = v; end endmodule""", dict(b=10, i=4, v=4), dict(o=10))
+            self.refused(path, "below the vector")
+        # Upward selects and constant places stay with Yosys.
+        path = self.write("""module dut(input [9:0] b, input [2:0] i, input [3:0] v, output reg [9:0] o, output reg [9:0] p);
+          integer k; always @* begin o = b; o[i-1 +: 4] = v; p = b; for (k = 0; k < 2; k = k+1) p[4*k+3 -: 4] = v; end endmodule""")
+        settle([str(path)], "dut", {}, [], Options(), 60)
+
+    def test_inout_argument_of_a_task(self):
+        path = self.write("""module dut(input [7:0] a, output reg [7:0] y);
+          task automatic more(inout reg [7:0] p); p = p + 1; endtask
+          always @* begin y = a; more(y); end
+        endmodule""")
+        with self.assertRaisesRegex(Unsupported, "does not copy an inout argument in"):
+            automatic([str(path)], "dut", {}, [])
+
+    def test_memory_bits_are_open_before_the_first_write(self):
+        """The slang path fixed bits [15:4] to 0 from the start, as they are only written with 0."""
+        self.agrees("""module dut(input clk, rst, a, r, input [3:0] d, output [15:0] o);
+          reg [15:0] mem [0:1];
+          always_ff @(posedge clk) if (rst) begin mem[0] <= '0; mem[1] <= '0; end else mem[a] <= {12'd0, d};
+          assign o = mem[r];
+          typedef int number; localparam number N = number'(3);
+        endmodule""", dict(rst=1, a=1, r=1, d=4), dict(o=16), True)
+
+    def test_star_misses_what_a_function_reads(self):
+        source = """module dut(input [3:0] a, m, output reg [3:0] y);
+          function [3:0] f(input [3:0] x); f = x & m; endfunction
+          function [3:0] g(input [3:0] x); g = f(x); endfunction
+          always @* y = g(a);
+        endmodule"""
+        self.assertEqual(scan(source, "dut")[1], [("dut", "m")])
+        with self.assertRaisesRegex(Unsupported, "not in the sensitivity list: dut.m"):
+            elaborate([str(self.write(source))], "dut", {}, [])
+        self.assertEqual(scan(re.sub(r"always @\*", "always_comb", source), "dut")[1], [])
+
+    def test_set_beside_reset_is_noted(self):
+        path = self.write("""module dut(input clk, rst, set, d, output reg q);
+          always @(posedge clk or posedge rst or posedge set) if (rst) q <= 0; else if (set) q <= 1; else q <= d;
+        endmodule""")
+        _, meta = automatic([str(path)], "dut", {}, [])
+        self.assertEqual([(r["reading"], r["name"]) for r in meta["readings"]], [("level_controls", "q")])
+
+    def test_index_past_an_inner_dimension(self):
+        """The bit p[0][9] does not exist. Yosys took p[1][1]. No simulator at hand reads this source
+        by the standard, so the expected bits are computed here."""
+        path, rng = self.write("""module dut(input [15:0] b, input i, input [3:0] j, v, output reg [15:0] o, u, output n);
+          reg [1:0][7:0] p, q; wire [1:0][7:0] w = b;
+          always @* begin p = b; p[i][j] = v[0]; o = p; q = b; q[i][j +: 4] = v; u = q; end
+          assign n = w[i][j];
+        endmodule"""), Random(1)
+        self.refused(path, "leave its dimension")
+        rows = [dict(b=rng.getrandbits(16), i=rng.getrandbits(1), j=rng.getrandbits(4), v=rng.getrandbits(4)) for _ in range(100)]
+        trace = []
+        for r in rows:
+            bits = [f"{r['b']:016b}"[::-1]]*2
+            for k, width in enumerate((1, 4)):
+                bits[k] = "".join(str(r["v"] >> at-r["j"]-8*r["i"] & 1) if at//8 == r["i"] and 0 <= at-8*r["i"]-r["j"] < width else x
+                                  for at, x in enumerate(bits[k]))
+            trace += [[bits[0][::-1], bits[1][::-1], str(r["b"] >> 8*r["i"]+r["j"] & 1) if r["j"] < 8 else "x"]]*3
+        case = lockstep.Case("dut", dict(b=16, i=1, j=4, v=4), dict(o=16, u=16, n=1), {}, rows)
+        c, _ = automatic([str(path)], "dut", {}, [])
+        v = lockstep.judge(c, case, trace)
+        self.assertEqual((v.status, v.fixed), ("agree", []))
+        # An index that cannot leave its dimension stays with Yosys.
+        narrow = self.write("""module dut(input [15:0] b, input i, input [2:0] j, output n);
+          wire [1:0][7:0] w = b; assign n = w[i][j]; endmodule""")
+        settle([str(narrow)], "dut", {}, [], Options(), 60)
+
+    def test_the_causes_name_fixtures(self):
+        here = Path("differential")
+        for name in json.loads((here/"causes.json").read_text()):
+            self.assertTrue((here/"independent"/f"{name}.sv").exists(), name)
+
+
+if __name__ == "__main__":
+    unittest.main()
