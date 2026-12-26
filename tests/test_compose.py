@@ -1,10 +1,11 @@
 """Contracts of stream blocks: what is proved, what is refused, and that Lean looks at the real circuit."""
 from pathlib import Path
+import re
 import tempfile
 import unittest
 
 from verilog2lean.breach import document as breach_document, find, replay
-from verilog2lean.compose import build
+from verilog2lean.compose import THEOREMS, build
 from verilog2lean.contract import Search, Sources, compile_lean, interface, loose_paths, prove
 from verilog2lean.expr import Unsupported
 
@@ -29,6 +30,16 @@ endmodule
 
 
 class Compose(unittest.TestCase):
+    SLOT = f"""{PORTS} logic full; logic [7:0] word;
+      assign in_ready = !full || out_ready; assign out_valid = full; assign out_data = word;
+      always_ff @(posedge clk) begin if (in_ready) word <= in_data; if (rst) full <= 0; else if (in_ready) full <= in_valid; end endmodule
+    """
+    CHAIN = f"""module dut {PORTS} logic v, r; logic [7:0] d;
+      slot one (.clk, .rst, .in_valid, .in_ready, .in_data, .out_valid(v), .out_ready(r), .out_data(d));
+      slot two (.clk, .rst, .in_valid(v), .in_ready(r), .in_data(d), .out_valid, .out_ready, .out_data);
+    endmodule
+    """
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(dir=".")
         self.addCleanup(tmp.cleanup)
@@ -84,6 +95,38 @@ class Compose(unittest.TestCase):
         # The block itself passes, so the same run is none of its runs.
         good, _, _ = self.search(Sources([HERE/"blocks.sv"]), "merge_register")
         self.assertIsNone(find(good, 2))
+
+    def test_the_level_of_the_reset(self):
+        """A name such as rst_in looks active low. The tool says what it assumed, and an option sets it."""
+        text = (HERE/"blocks.sv").read_text()
+        start = text.index("module slot_half ")
+        source = Sources([self.write(re.sub(r"\brst\b", "rst_in", text[start:text.index("endmodule", start)]) + "endmodule\n")])
+        found, _, search, _ = prove(source, "slot_half", {}, "Slot", seconds=10)
+        self.assertIsNone(found)
+        self.assertIn("rst_in, active low by its name", search.face.said)
+        found, text, search, _ = prove(source, "slot_half", {}, "Slot", level="high")
+        self.assertIn("rst_in, active high", search.face.said)
+        compile_lean(self.write(text, "Slot.lean"), ["Slot.contract"])
+
+    def test_a_system_with_a_broken_block_is_refused(self):
+        source = Sources([self.write(self.CHAIN + "module slot " + self.SLOT.replace("if (in_ready) word", "if (in_valid) word"))])
+        with self.assertRaisesRegex(Unsupported, "slot: NO CONTRACT.*on offer"):
+            build(source, "dut", {}, self.dir/"out")
+        self.assertFalse((self.dir/"out/Dut.lean").exists())
+
+    def test_a_changed_system_does_not_pass(self):
+        """Lean rejects the file of a system if its claim, its circuit or a connection changes."""
+        build(Sources([self.write(self.CHAIN + "module slot " + self.SLOT)]), "dut", {}, self.dir/"out")
+        path = self.dir/"out/Dut.lean"
+        text, names = path.read_text(), [f"Dut.{t}" for t in THEOREMS]
+        nets = re.findall(r"^def net\d+ : Net 8 := (.*)$", text, re.M)
+        gate = re.search(r"\.inv \(\.input \d+ : Expr 1\)", text)[0]
+        changes = [("Meets (stage 2 id)", "Meets (stage 1 id)"), (gate, gate.replace(".inv (", "(")), (nets[1], nets[0])]
+        for old, new in changes:
+            self.assertIn(old, text)
+            path.write_text(text.replace(old, new, 1))
+            with self.subTest(change=new), self.assertRaisesRegex(Unsupported, "Lean rejected"):
+                compile_lean(path, names)
 
     def test_a_wrong_view_does_not_pass(self):
         for old, new in (("two ? sum", "one ? sum"), ("steps = !two", "steps = 0"), ("count = one + two", "count = two")):

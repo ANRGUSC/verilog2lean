@@ -6,6 +6,13 @@ Translate synthesizable Verilog and SystemVerilog into executable Lean 4 models 
 
 [Read the PicoRV32 interface-contract case study](https://anrgusc.github.io/verilog2lean/case-studies/picorv32/) — how bounded model checking, RTL simulation, and Lean model evaluation complemented one another.
 
+## Install and learn
+
+* [Install](docs/install.md) the Python package and the Lean library, on Ubuntu 24.04, Debian 13 or macOS, or in a Lake project of your own.
+  <!-- PENDING(release): remove this sentence. --> Version 0.1.0 is not published yet, so install from a checkout.
+* [Six tutorials](docs/tutorials/README.md) for hardware engineers who are new to Lean: a first proof, a FIFO, a false assertion, interface rules, your own design, and a system from its blocks.
+* [Release notes](docs/release-notes/0.1.0.md): what is proved, what is tested and what is assumed.
+
 ## Flagship demo · PicoRV32 runs a compiled C function
 
 For **every pair of 32-bit inputs**, Lean checks that the synthesized PicoRV32 execution circuit completes and stores the unsigned maximum within 48 sampled states. The proof connects all 32 bits of the first store to [RV2Lean](https://github.com/ANRGUSC/rv2lean)'s interpreter for the linked program.
@@ -22,7 +29,7 @@ Read the [evidence and open obligations](docs/experiments.md) for the proof boun
 
 ## Verify a counter
 
-Use Linux with Python 3.11+, Yosys 0.52 or later, Icarus Verilog and the Lean toolchain pinned in [lean-toolchain](lean-toolchain). Run these commands from the project root.
+The commands below run in a checkout, from the project root. They need Python 3.11+, Yosys 0.52 or later, Icarus Verilog and the Lean toolchain pinned in [lean-toolchain](lean-toolchain). With the package installed, `verilog2lean prove` is the same as `python3 -m verilog2lean.prove`, and so on for the other commands.
 
 ```sh
 lake build
@@ -58,7 +65,7 @@ This recognizes AXI, AXI-Stream, Wishbone, APB, valid/ready and FIFO ports by th
 bash examples/compose/check.sh
 ```
 
-FIFOs, skid buffers, pipeline stages and merges with valid and ready each get a contract: every word leaves once and in order, and none waits forever if the receiver does not refuse forever. Lean proves the contract of the whole system from those of its blocks, for the flat circuit of the top module and for all time. Exchange a FIFO for another one, and the same system theorem applies. [Read how, and use it on your own blocks](docs/composition.md).
+FIFOs, skid buffers, pipeline stages and merges with valid and ready each get a contract: every word leaves once and in order. If the senders keep each offer until it is taken, the receiver does not refuse forever and no further reset comes, no word waits forever. Lean proves the contract of the whole system from those of its blocks, for the flat circuit of the top module and for all time. Exchange a FIFO for another one, and the same system theorem applies. [Read how, and use it on your own blocks](docs/composition.md).
 
 ## Use your own design
 
@@ -68,7 +75,7 @@ The [benchmark](bench/) measures acceptance and simulation agreement on 3,342 mo
 
 ## Examples and checks
 
-Run `bash scripts/check.sh` for the Lean build, theorem audits, Python tests, generated proofs and simulation comparisons.
+Run `bash scripts/regress.sh quick` for a check in a few minutes, and `bash scripts/regress.sh full` for everything. [This table](docs/regression.md) says what each test guards, and what no test guards.
 
 | Example | What to inspect |
 | --- | --- |
@@ -97,7 +104,7 @@ On the synthesis route the [compiler theorem](docs/compiler.md) starts at a type
 
 Read the [translation limits](docs/translation.md), [four-state semantics](docs/logic.md), [kernel certificates](docs/known.md) and [temporal proof library](docs/temporal.md) before applying the tool to new designs.
 
-Verilog2Lean is distributed under the [BSD 3-Clause License](LICENSE). Third-party tools and examples retain their own licenses.
+Verilog2Lean is distributed under the [BSD 3-Clause License](LICENSE). [Third-party tools and examples](THIRD_PARTY.md) retain their own licenses. To cite it, use [CITATION.cff](CITATION.cff).
 
 ## Contributing
 

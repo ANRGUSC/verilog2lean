@@ -27,6 +27,7 @@ from .expr import Unsupported
 from .frontend import executable, ident
 from .induct import WORK, Prover, certify, listed, term
 from .mine import eq, shifted, wire
+from .tools import paths
 
 
 @dataclass
@@ -48,7 +49,7 @@ def hierarchy(sources, top, params):
         tool = str(Path(tool).resolve()) if os.path.dirname(tool) else tool
         script = (f"read_verilog -sv -noautowire {flags} {' '.join(sources.files)}; " + (f"chparam {chosen} {ident(top)}; " if chosen else "") +
                   f"hierarchy -check -top {ident(top)}; proc; opt_clean; write_json {out}")
-        p = subprocess.run([tool, "-q", "-p", script], capture_output=True, text=True, timeout=120)
+        p = subprocess.run([tool, "-q", "-p", paths(tool, script)], capture_output=True, text=True, timeout=120)
         if p.returncode:
             raise Unsupported("Yosys failed: " + p.stderr[-800:])
         design = json.loads(out.read_text())["modules"]
@@ -235,7 +236,7 @@ def document(name, flat, face, instances, links, seconds=120):
     outputs = {i: e.tree for i, e in flat.bindings["outputs"]}
     # The streams of the flat circuit in the order of the component.
     ordered = [l.sender[1] for l in system.sources]
-    face = type(face)(face.reset, face.high, ordered, face.output)
+    face = type(face)(face.reset, face.high, ordered, face.output, face.said)
     for x in instances:
         block, offset = x.proved.circuit, serial
         table = seat(flat, block, x.path, x.path)
@@ -368,7 +369,7 @@ def row(circuit, number):
     return next(k for k, (i, _) in enumerate(circuit.bindings["outputs"]) if i == number)
 
 
-def build(sources, top, params, folder, name=None, reset=None, seconds=120, tell=lambda text: None):
+def build(sources, top, params, folder, name=None, reset=None, seconds=120, tell=lambda text: None, level=None):
     """Prove all blocks and the system. Files of blocks that are there already and fit are used again."""
     folder.mkdir(parents=True, exist_ok=True)
     instances, ports = hierarchy(sources, top, params)
@@ -379,7 +380,7 @@ def build(sources, top, params, folder, name=None, reset=None, seconds=120, tell
         x.name = camel(x.module) + extra
         if x.name not in proved:
             path = folder/f"{x.name}.lean"
-            found, text, search, meta = prove(sources, x.module, x.params, x.name, seconds=seconds)
+            found, text, search, meta = prove(sources, x.module, x.params, x.name, seconds=seconds, level=level)
             if found is None:
                 from .breach import report
                 raise Unsupported(report(search, meta, path))
@@ -390,7 +391,7 @@ def build(sources, top, params, folder, name=None, reset=None, seconds=120, tell
             tell(f"{x.name}: {said(found)}")
         x.proved = proved[x.name]
     flat, meta = sources.circuit(top, params)
-    face = interface(flat.info, reset)
+    face = interface(flat.info, reset, level)
     links = connect(face, flat.info, ports, instances)
     name = name or camel(top)
     path = folder/f"{name}.lean"
@@ -400,7 +401,7 @@ def build(sources, top, params, folder, name=None, reset=None, seconds=120, tell
     path.with_suffix(".json").write_text(json.dumps(dict(meta, status="proved", capacity=system.caps, blocks={x.path: x.name for x in instances},
                                                          lean_seconds=round(took, 1)), indent=2)+"\n")
     into = " and ".join(s.sender[1].name for s in system.sources)
-    tell(f"{name}: contract holds for the flat circuit: {into} -> {face.output.name}, at most {' and '.join(map(str, system.caps))} words inside")
+    tell(f"{name}: contract holds for the flat circuit: {into} -> {face.output.name}, at most {' and '.join(map(str, system.caps))} words inside\n{face.said}")
     return system
 
 
@@ -413,6 +414,7 @@ def main():
     p.add_argument("-P", "--param", action="append", default=[])
     p.add_argument("-D", "--define", action="append", default=[])
     p.add_argument("--reset", help="name of the reset input of the top module")
+    p.add_argument("--reset-level", choices=["high", "low"], help="level at which the common reset is active (default: low if its name ends in n, else high)")
     p.add_argument("--function", action="append", default=[], metavar="BLOCK=MODULE", help="module with the function of a block")
     p.add_argument("--view", action="append", default=[], metavar="BLOCK=MODULE", help="module that reads the words inside a block")
     p.add_argument("--seconds", type=float, default=120, help="search time for each block")
@@ -420,7 +422,7 @@ def main():
     try:
         pairs = lambda rows: dict(x.split("=", 1) for x in rows)
         sources = Sources(args.files, args.define, functions=pairs(args.function), views=pairs(args.view))
-        build(sources, args.top, {k: int(v, 0) for k, v in pairs(args.param).items()}, args.folder, args.name, args.reset, args.seconds, lambda x: print(x, flush=True))
+        build(sources, args.top, {k: int(v, 0) for k, v in pairs(args.param).items()}, args.folder, args.name, args.reset, args.seconds, lambda x: print(x, flush=True), args.reset_level)
     except (ValueError, OSError, KeyError, subprocess.SubprocessError) as e:
         p.exit(1, f"No contract: {e}\n")
 

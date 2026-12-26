@@ -28,6 +28,7 @@ from .falsify import falsify, lean as lean_failure, told
 from .frontend import digest
 from .induct import Prover, discover, finish, follows, lean, lean_reset
 from .known import audit_names
+from .library import environment
 from .refute import Limit
 from .replay import rebuild
 from .sweep import Cone, Sweep, needs, settled
@@ -542,7 +543,7 @@ def check(model, dest, timeout=900):
         raise Unsupported("no fact or assertion within the search limits")
     text, expected, rows = document(found)
     dest.write_text(text)
-    env = dict(os.environ, LEAN_PATH=str(Path(".lake/build/lib/lean").absolute()))
+    env = environment()
     searched = time.monotonic() - started
     p = subprocess.run(["lean", "-DwarningAsError=true", "-s", "64000", str(dest)], env=env, text=True,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)

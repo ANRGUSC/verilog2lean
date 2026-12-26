@@ -1,5 +1,5 @@
-// Blocks with a typical error each. No contract can be proved for them, and the tool shows a run
-// on which they break it.
+// Blocks with a typical error each. No contract can be proved for them. For all but the last one, the
+// tool shows a run that breaks the contract.
 
 // Accepts words while it is full, and loses them.
 module fifo_loses #(parameter W = 8, parameter A = 2) (
