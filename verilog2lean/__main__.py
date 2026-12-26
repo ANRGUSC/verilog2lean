@@ -5,6 +5,7 @@ import subprocess
 from .automatic import automatic
 from .expr import Unsupported
 from .frontend import Options, elaborate, digest
+from .library import environment
 from .lower import Circuit
 
 
@@ -95,9 +96,11 @@ def main():
             for row in json.loads(args.out.with_suffix(".json").read_text())["relaxations"]:
                 print(f"  {row['option']}: {row['reason']}")
         if args.check:
-            subprocess.run(["lake","env","lean","-DwarningAsError=true",str(args.out)],check=True)
+            subprocess.run(["lean","-DwarningAsError=true",str(args.out)],env=environment(),check=True)
     except (ValueError, OSError, subprocess.SubprocessError) as e:
-        p.exit(1, f"Translation or verification failed: {e}\n")
+        need = getattr(e, "need", None)
+        hint = f"The option --{need.replace('_', '-')} admits this, or --auto finds every option that is needed.\n" if need and not args.auto else ""
+        p.exit(1, f"Translation or verification failed: {e}\n{hint}")
 
 
 if __name__ == "__main__":

@@ -1,12 +1,16 @@
 name: Interactive article
 on:
   push:
+    branches: [main, multi-agent]
     paths: ['web/**', '.github/workflows/article.yml']
   pull_request:
     paths: ['web/**', '.github/workflows/article.yml']
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/multi-agent' && github.ref != 'refs/heads/main' }}
 jobs:
   examples:
     runs-on: ubuntu-24.04

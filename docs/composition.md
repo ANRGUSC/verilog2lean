@@ -14,12 +14,13 @@ FifoCount: contract holds: in -> out, at most 8 words inside (mem with count wor
 ScaleWires: contract holds: in -> out, at most 0 words inside (no word inside)
 SlotHalf_W10: contract holds: in -> out, at most 1 word inside (one word, which shows)
 Pipeline: contract holds for the flat circuit: in -> out, at most 9 words inside
+Reset: rst, active high by its name. The option --reset-level sets it
 ```
 
-Each line is a Lean theorem about every infinite run. The first three are about each module alone.
-The last is about the whole translated top module. It has two parts. The system theorem uses only the first three
+Each line with `contract holds` is a Lean theorem about every infinite run. The first three are about each module alone.
+The fourth is about the whole translated top module. It has two parts. The system theorem uses only the first three
 contracts and never looks at the registers or gates of a block. A separate check compares the flat top module
-with the connected blocks. So if you exchange a block, the system theorem stays, and you prove the contract of the new block.
+with the connected blocks. So if you exchange a block, the system theorem stays. You prove the contract of the new block, and the tool runs the check of the flat top module again.
 
 ## The contract
 
@@ -114,7 +115,8 @@ python3 -m verilog2lean.contract skid.sv --top skid --out build/Skid.lean
 
 1. Name the ports `<stream>_valid`, `<stream>_ready` and `<stream>_data`, or in the styles `valid_i`, `i_valid` and `s_axis_tvalid`.
    A block has one or two inputs and one output. Put further fields of a word, such as `last`, into `data`
-   with a module around the block. A block needs one clock and a synchronous reset. A reset whose name ends in `n` is active low.
+   with a module around the block. A block needs one clock and a synchronous reset. A reset whose name ends in `n` is taken as active low.
+   The tool prints how it read the reset. For a name such as `rst_in`, set it with `--reset-level high`.
 2. If the block changes words, write its function as a module `<block>_function` with one input and one output.
    This is a specification, so read it with care.
 3. If the tool finds no proof, say in a module `<block>_view` which words are inside. Its inputs
@@ -129,6 +131,7 @@ python3 -m verilog2lean.contract skid.sv --top skid --out build/Skid.lean
 If there is no proof, the tool looks for a run that breaks the contract:
 
 ```text
+Reset: rst, active high by its name. The option --reset-level sets it
 slot_hurries: NO CONTRACT, the word on offer at out in sample 2 is gone or changed in sample 3, although nobody took it
   sample in_valid in_ready in_data out_valid out_ready out_data
        ...

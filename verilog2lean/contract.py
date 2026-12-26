@@ -24,6 +24,7 @@ import time
 
 from .expr import Unsupported
 from .frontend import Options, elaborate
+from .library import environment
 from .induct import (GROUP, WORK, Option, Prover, Result, certify, discover, finish, lean, listed, term, weight)
 from .clock import clock
 from .lower import Circuit
@@ -54,10 +55,11 @@ class Interface:
     high: bool
     inputs: list
     output: Stream
+    said: str = ""          # How the reset was read.
 
 
-def interface(info, reset=None):
-    """The streams of a block, by the names of its ports."""
+def interface(info, reset=None, level=None):
+    """The streams of a block, by the names of its ports. The level of the reset is "high", "low" or None to judge by its name."""
     sides, found = [(r, side) for side in ("inputs", "outputs") for r in info[side]], {}
     for r, side in sides:
         m = PORT.fullmatch(r["name"])
@@ -82,7 +84,10 @@ def interface(info, reset=None):
     others = [r["name"] for r in rest if r in info["inputs"] and r is not resets[0] and not re.fullmatch(r"(?:i_)?a?cl(?:k|ock)(?:_i)?", r["name"])]
     if others:
         raise Unsupported(f"inputs outside the streams: {', '.join(others)}")
-    return Interface(resets[0]["id"], not re.search(r"n(?:_?i)?$", resets[0]["name"], re.I), into, out[0])
+    name = resets[0]["name"]
+    high = level == "high" if level else not re.search(r"n(?:_?i)?$", name, re.I)
+    said = f"Reset: {name}, active {'high' if high else 'low'}{'' if level else ' by its name. The option --reset-level sets it'}"
+    return Interface(resets[0]["id"], high, into, out[0], said)
 
 
 # Rules, exactly as Verilog2Lean/Elastic.lean writes them
@@ -518,22 +523,20 @@ def audited(log, expected):
     return set(expected) <= set(rows) and not wrong
 
 
-LIBRARY = Path(".lake/build/lib/lean")
-
-
 def fresh(path, text):
     """Whether Lean has checked the same text before, against the library as it is now."""
-    done = path.with_suffix(".olean")
+    done, library = path.with_suffix(".olean"), Path(environment()["LEAN_PATH"])
     return path.exists() and done.exists() and path.read_text() == text and \
-        done.stat().st_mtime > max(p.stat().st_mtime for p in (LIBRARY/"Verilog2Lean").glob("*.olean"))
+        done.stat().st_mtime > max(p.stat().st_mtime for p in (library/"Verilog2Lean").glob("*.olean"))
 
 
 def compile_lean(path, expected, timeout=900):
     """Check a file with Lean and keep its compiled form beside it, so that others can import it."""
-    places = [str(path.parent.resolve()), str(LIBRARY.resolve())]
+    env = environment()
+    env["LEAN_PATH"] = os.pathsep.join([str(path.parent.resolve()), env["LEAN_PATH"]])
     started = time.monotonic()
     p = subprocess.run(["lean", "-DwarningAsError=true", "-s", "64000", "-o", str(path.with_suffix(".olean")), str(path)],
-                       env=dict(os.environ, LEAN_PATH=os.pathsep.join(places)), text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+                       env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
     path.with_suffix(".log").write_text(p.stdout)
     if p.returncode or not audited(p.stdout, expected):
         path.with_suffix(".olean").unlink(missing_ok=True)
@@ -547,10 +550,10 @@ def said(found):
     return f"contract holds: {into} -> {face.output.name}, at most {cap} {'word' if cap == 1 else 'words'} inside ({found.view.said})"
 
 
-def prove(sources, top, params, name, reset=None, seconds=120):
+def prove(sources, top, params, name, reset=None, seconds=120, level=None):
     """The contract of a block as (what was proved, Lean text), or None twice, then the search and the metadata."""
     circuit, meta = sources.circuit(top, params)
-    face = interface(circuit.info, reset)
+    face = interface(circuit.info, reset, level)
     loose_paths(circuit, face)
     fns = [sources.function(top, params, s.width, face.output.width) for s in face.inputs]
     search = Search(circuit, face, fns, seconds)
@@ -567,7 +570,8 @@ def main():
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("-P", "--param", action="append", default=[])
     p.add_argument("-D", "--define", action="append", default=[])
-    p.add_argument("--reset", help="name of the reset input, active low if it ends in n")
+    p.add_argument("--reset", help="name of the reset input")
+    p.add_argument("--reset-level", choices=["high", "low"], help="level at which the reset is active (default: low if its name ends in n, else high)")
     p.add_argument("--function", help="module with the function of each word (default: <top>_function, if there is one)")
     p.add_argument("--view", help="module that reads the words inside (default: <top>_view, if there is one)")
     p.add_argument("--seconds", type=float, default=120)
@@ -577,7 +581,7 @@ def main():
     try:
         params = {k: int(v, 0) for k, v in (x.split("=", 1) for x in args.param)}
         sources = Sources(args.files, args.define, functions={args.top: args.function} if args.function else (), views={args.top: args.view} if args.view else ())
-        found, text, search, meta = prove(sources, args.top, params, args.out.stem, args.reset, args.seconds)
+        found, text, search, meta = prove(sources, args.top, params, args.out.stem, args.reset, args.seconds, args.reset_level)
         if found is None:
             from .breach import report
             raise SystemExit(report(search, meta, args.out))
@@ -586,7 +590,7 @@ def main():
         seconds = compile_lean(args.out, [f"{args.out.stem}.contract"])
         args.out.with_suffix(".json").write_text(json.dumps(dict(meta, status="proved", capacity=len(found.view.cells), view=found.view.said,
                                                                  invariants=[f.text for f in found.result.invariant], lean_seconds=round(seconds, 1)), indent=2)+"\n")
-        print(f"{args.top}: {said(found)}")
+        print(f"{args.top}: {said(found)}\n{found.face.said}")
     except (ValueError, OSError, KeyError, subprocess.SubprocessError) as e:
         p.exit(1, f"No contract: {e}\n")
 

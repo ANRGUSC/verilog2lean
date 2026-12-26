@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 
 from .expr import Unsupported
+from .library import toolchain_environment
 
 
 def solver():
@@ -18,7 +19,7 @@ def solver():
         return path
     lean = shutil.which("lean")
     if lean:
-        done = subprocess.run([lean, "--print-prefix"], text=True, stdout=subprocess.PIPE)
+        done = subprocess.run([lean, "--print-prefix"], text=True, env=toolchain_environment(), stdout=subprocess.PIPE)
         local = Path(done.stdout.strip())/"bin"/"cadical"
         if local.exists():
             return str(local)

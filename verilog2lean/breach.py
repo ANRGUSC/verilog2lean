@@ -212,7 +212,7 @@ def report(search, meta, out):
     top = meta["top"]
     run = find(search)
     if run is None:
-        return (f"{top}: no contract proved, and no run found that breaks one. If the words inside are not a plain buffer, "
+        return (f"{search.face.said}\n{top}: no contract proved, and no run found that breaks one. If the words inside are not a plain buffer, "
                 f"describe them in a module {top}_view (docs/composition.md)")
     name = out.stem + "Breach"
     path, bench = out.with_name(name+".lean"), out.with_name(name+".sv")
@@ -223,4 +223,4 @@ def report(search, meta, out):
         checked = f"Lean checked the run ({name}.refuted)"
     except (Unsupported, Limit) as e:
         checked = f"Lean did not check the run: {e}"
-    return f"{top}: NO CONTRACT, {run.said(search.face)}\n{table(search.face, run)}\n{checked}. Icarus Verilog on the source: {replay(search, meta, run, bench)}."
+    return f"{search.face.said}\n{top}: NO CONTRACT, {run.said(search.face)}\n{table(search.face, run)}\n{checked}. Icarus Verilog on the source: {replay(search, meta, run, bench)}."

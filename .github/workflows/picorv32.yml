@@ -1,10 +1,14 @@
 name: PicoRV32 kernel replay
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [main, multi-agent]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: pico-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/multi-agent' && github.ref != 'refs/heads/main' }}
 jobs:
   clean-install:
     runs-on: ubuntu-latest
