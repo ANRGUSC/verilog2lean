@@ -4,9 +4,9 @@ The search starts from many guesses (mine.py) and drops every guess that the
 solver refutes, until the rest holds after a reset and is preserved by each
 clock edge. The solver's final proofs are then replayed by Lean's kernel, which
 rebuilds all clauses from the circuit itself (Verilog2Lean/Induct.lean)."""
-from collections import deque, namedtuple
+from collections import Counter, deque, namedtuple
+import functools
 import random
-import time
 
 from .clock import clock
 from .blast import Blaster, emit, lookup
@@ -184,6 +184,41 @@ class Prover:
             p["next"] = sorted(p["next"], key=self.order.get)
         return parts
 
+    def behind(self, term):
+        """The gates behind a term in its own sample, and the registers and inputs that they read."""
+        gates, leaves, todo = set(), set(), [x[2] for x in reads(term, [])]
+        while todo:
+            i = todo.pop()
+            if i in gates or i in leaves:
+                continue
+            bank = "gates" if i in self.gates else "outputs" if i in self.outputs else None
+            if bank is None:
+                leaves.add(i)
+                continue
+            gates.add(i)
+            todo += [j for _, j in self.info(i, bank)[0]]
+        return gates, leaves
+
+    @functools.cached_property
+    def surroundings(self):
+        """For each assumption the registers and inputs that it reads, without those that most of them read."""
+        rows = [self.behind(t)[1] for t in self.assumed]
+        often = Counter(i for r in rows for i in r)
+        return [{i for i in r if often[i] <= max(8, len(rows)//3)} for r in rows]
+
+    def around(self, roots, k):
+        """The assumptions that share a register or an input with some terms, as (sample, number, term).
+        Leaving out the others can lose a proof and never makes one wrong."""
+        every = [(f, n, t) for f in range(k) for n, t in enumerate(self.assumed)]
+        if len(self.assumed) <= 24:
+            return every
+        leaves = [set() for _ in range(k)]
+        for f, p in enumerate(self.cone(roots, k)):
+            leaves[f].update(i for i, _ in p["free"])
+            if f+1 < k:
+                leaves[f+1].update(p["next"])
+        return [(f, n, t) for f, n, t in every if not self.surroundings[n] or self.surroundings[n] & leaves[f]]
+
     def jobs(self, parts):
         out = []
         for f, p in enumerate(parts):
@@ -216,12 +251,12 @@ class Prover:
             lits[key] = word[-1]
         return Clauses(b.out), o, table, lits
 
-    def sample(self, table, model, k, f, rng):
-        """State and inputs of one sample in a solver model. Bits without a variable are random."""
+    def sample(self, table, model, k, f, rng, base=None):
+        """State and inputs of one sample in a solver model. Bits without a variable are random, or as in the sample `base`."""
         def value(i, w):
             word = table.get(k*i+f)
             if word is None:
-                return rng.getrandbits(w)
+                return rng.getrandbits(w) if base is None else base[self.sim.place[i]]
             v = 0
             for j, l in enumerate(word):
                 v |= int(l == 65 or l > 65 and model[l >> 1] != (l & 1)) << j
@@ -310,7 +345,7 @@ class Prover:
         def system(k, begin=()):
             a = [((n, f), f, g.term) for n, g in enumerate(live) for f in range(k)]
             a += [(("begin", n), f, t) for n, (f, t) in enumerate(begin)]
-            a += [(("assume", f, n), f, t) for f in range(k) for n, t in enumerate(self.assumed)]
+            a += [(("assume", f, n), f, t) for f, n, t in self.around([(f, t) for _, f, t in a], k)]
             return self.encode(a, k)
         step, base = system(depth+1), system(first+depth, self.opening(start, initial, live, depth, hold))
         fixed = [[l for key, l in x[3].items() if type(key[0]) is str] for x in (step, base)]
@@ -345,7 +380,7 @@ class Prover:
             return None
         a = [((n, f), f, g.term) for n, g in enumerate(base) for f in (0, 1)]
         a += [(("atom", f, n), f, x.term) for f in (0, 1) for n, x in enumerate(atoms)]
-        a += [(("assume", f, n), f, t) for f in (0, 1) for n, t in enumerate(self.assumed)]
+        a += [(("assume", f, n), f, t) for f, n, t in self.around([(f, t) for _, f, t in a], 2)]
         clauses, top, _, lits = self.encode(a, 2)
         clauses += [(l,) for key, l in lits.items() if key[0] == "assume"]
         at = [[lits["atom", f, n] for n in range(len(atoms))] for f in (0, 1)]
@@ -435,7 +470,7 @@ class Prover:
         live = list(facts)
         a = [((n,), None if f.step else 0, f.term) for n, f in enumerate(live)]
         a += [(("given", f, n), f, g.term) for f in (0, 1) for n, g in enumerate(invariant)]
-        a += [(("assume", f, n), f, t) for f in (0, 1) for n, t in enumerate(self.assumed)]
+        a += [(("assume", f, n), f, t) for f, n, t in self.around([(f, t) for _, f, t in a], 2)]
         clauses, variables, table, lits = self.encode(a, 2)
         fixed = [l for key, l in lits.items() if len(key) == 3]
         index = {id(f): n for n, f in enumerate(live)}
@@ -764,18 +799,22 @@ class Finisher:
         self.live = {id(f): f for g in self.groups for f in g}
         self.parts = []     # Rows of facts, base and step.
 
-    def always(self, k):
-        return [(("always", f, n), ("at", f, t)) for f in range(k) for n, t in enumerate(self.p.assumed)]
+    def always(self, terms, k):
+        return [(("always", f, n), ("at", f, t)) for f, n, t in self.p.around(terms, k)]
 
     def prove(self, group):
         r, p, left = self.r, self.p, lambda: max(1, min(60, self.deadline-clock()))
         pool = sorted(self.engine.related(group, list(self.live.values())), key=lambda f: self.order[id(f)])
-        rows = self.always(r.depth+1) + [((k, id(f)), ("at", k, f.term)) for k in range(r.depth) for f in pool]
+        rows = [((k, id(f)), ("at", k, f.term)) for k in range(r.depth) for f in pool]
+        goals = [(r.depth, f.term) for f in group]
+        rows = self.always(goals + [(k, f.term) for f in pool for k in range(r.depth)], r.depth+1) + rows
         step = certify(p, r.depth+1, [x for _, x in rows], [("at", r.depth, f.term) for f in group], left(), [key for key, _ in rows])
         if step.work > (PART if len(group) == 1 else PART//3):      # Short ones need less memory at a time.
             raise Limit("too long")
         end = r.first + r.depth
-        rows = [(("begin", f, t), ("at", f, t)) for f, t in p.opening(r.start, r.initial, group, r.depth, r.hold)] + self.always(end)
+        begin = p.opening(r.start, r.initial, group, r.depth, r.hold)
+        rows = [(("begin", f, t), ("at", f, t)) for f, t in begin]
+        rows += self.always(begin + [(k, f.term) for k in range(r.first, end) for f in group], end)
         base = certify(p, end, [x for _, x in rows], [("at", k, f.term) for k in range(r.first, end) for f in group], left(), [key for key, _ in rows])
         if base.work > 4*WORK:
             raise Limit("too long")
@@ -860,8 +899,9 @@ def finish(result, seconds=60):
             goals = [("over", f.term) if f.step else ("at", 0, f.term) for f in group]
             # The premises are all assumptions and invariants of both samples. Only related ones go to the solver.
             state = set().union(*(engine.reached(f)[1] for f in group))
-            rows = [(k*(n+m) + j, ("at", k, t)) for k in (0, 1) for j, t in enumerate(p.assumed)]
-            rows += [(k*(n+m) + n + place[id(f)], ("at", k, f.term)) for k, f in engine.useful(state, result.invariant)]
+            useful = engine.useful(state, result.invariant)
+            rows = [(k*(n+m) + j, ("at", k, t)) for k, j, t in p.around([*[(None if f.step else 0, f.term) for f in group], *((k, f.term) for k, f in useful)], 2)]
+            rows += [(k*(n+m) + n + place[id(f)], ("at", k, f.term)) for k, f in useful]
             rows.sort(key=lambda x: x[0])
             try:
                 proof = certify(p, 2, [x for _, x in rows], goals, max(1, min(20, deadline-clock())), [key for key, _ in rows])

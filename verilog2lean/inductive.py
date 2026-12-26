@@ -34,32 +34,16 @@ class Engine:
 
     # What a fact depends on
 
-    def behind(self, term):
-        """The gates behind a term in its own sample, and the registers and inputs that they read."""
-        p = self.p
-        gates, leaves, todo = set(), set(), [x[2] for x in p.reading(term)]
-        while todo:
-            i = todo.pop()
-            if i in gates or i in leaves:
-                continue
-            bank = "gates" if i in p.gates else "outputs" if i in p.outputs else None
-            if bank is None:
-                leaves.add(i)
-                continue
-            gates.add(i)
-            todo += [j for _, j in p.info(i, bank)[0]]
-        return gates, leaves
-
     def before(self, i):
         """The gates and leaves behind the next value of a register."""
         if i not in self.logic:
-            self.logic[i] = self.behind(self.p.next[i])
+            self.logic[i] = self.p.behind(self.p.next[i])
         return self.logic[i]
 
     def state(self, f):
         """The registers that a fact speaks about, and the gates between."""
         if id(f) not in self.states:
-            gates, leaves = self.behind(f.term)
+            gates, leaves = self.p.behind(f.term)
             self.states[id(f)] = (f, frozenset(leaves & self.registers), gates)
         return self.states[id(f)][1:]
 
@@ -165,7 +149,7 @@ class Engine:
         p = self.p
         if g.system is None:
             a = [(("given", id(f)), 0, f.term) for f in g.given] + [(("goal", id(f)), 1, f.term) for f in g.facts]
-            a += [(("assume", f, n), f, t) for f in (0, 1) for n, t in enumerate(p.assumed)]
+            a += [(("assume", f, n), f, t) for f, n, t in p.around([(f, t) for _, f, t in a], 2)]
             g.system = p.encode(a, 2)
         clauses, top, table, lits = g.system
         fixed = [l for key, l in lits.items() if key[0] == "assume"]
@@ -212,7 +196,7 @@ class Engine:
                 break
             begin = p.opening(option.start, option.initial, g.facts, 1, option.hold)
             a = [(id(f), k-1, f.term) for f in g.facts] + [(("begin", n), f, t) for n, (f, t) in enumerate(begin)]
-            a += [(("assume", f, n), f, t) for f in range(k) for n, t in enumerate(p.assumed)]
+            a += [(("assume", f, n), f, t) for f, n, t in p.around([(f, t) for _, f, t in a], k)]
             try:
                 clauses, top, table, lits = p.encode(a, k)
                 fixed = [l for key, l in lits.items() if type(key) is tuple]
@@ -302,7 +286,7 @@ class Engine:
             seconds = max(1, min(10, 2*left/(len(todo)+1)))
             try:
                 a = [(id(f), None if f.step else 0, f.term) for f in goals] + [(("given", k, id(f)), k, f.term) for k, f in given]
-                a += [(("assume", f, n), f, t) for f in (0, 1) for n, t in enumerate(p.assumed)]
+                a += [(("assume", f, n), f, t) for f, n, t in p.around([(f, t) for _, f, t in a], 2)]
                 clauses, top, table, lits = p.encode(a, 2)
                 fixed = [l for key, l in lits.items() if type(key) is tuple]
                 judge, premise = p.judge(goals), p.judge([f for _, f in given])

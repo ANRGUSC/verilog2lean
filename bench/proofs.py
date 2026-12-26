@@ -197,7 +197,7 @@ def measure(job):
                assertions=len(found.assertions()), open_assertions=len(found.open),
                failures=len(found.failures), checked_failures=sum(proof is not None for _, proof in found.failures),
                reset_registers=len(reset["values"]) if reset else 0, search=round(time.time()-started, 1),
-               proof_hints={k: v[3] for k, v in found.proofs.items()})
+               proof_hints={k: v.work if hasattr(v, "work") else v[3] for k, v in found.proofs.items()})
     if found.trouble:
         row["trouble"] = found.trouble
     if not found:
