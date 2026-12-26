@@ -13,7 +13,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import time
 
-from .contract import HEAD, block_text, compile_lean, namespaced, proof_text, widths
+from .contract import HEAD, block_text, compile_lean, namespaced, widths
 from .expr import Unsupported
 from .induct import certify, listed, term
 from .mine import const, eq, wire
@@ -143,7 +143,7 @@ def document(search, run, name, seconds=60):
             f"  inputs := {listed(rows([(i, v) for (i, _), v in zip(sim.inputs, u)], size) for u in run.inputs)}",
             "/-- The pins in each sample. -/",
             f"def seen : List (List Row) := {listed(rows(p.items(), size) for p in run.pins)}",
-            f"def run_proof : Proof := {proof_text(proof)}",
+            f"def run_proof : Proof := {proof.text()}",
             f"theorem shape : shaped design {lo} {min(p.outputs)} = true := by decide +kernel",
             f"theorem proper : block.proper {lo} = true := by decide +kernel",
             f"theorem run_ok : run.proper design {lo} = true := by decide +kernel",

@@ -22,7 +22,7 @@ import re
 import subprocess
 from tempfile import TemporaryDirectory
 
-from .contract import HEAD, Sources, block_text, compile_lean, fact_text, fresh, interface, namespaced, proof_text, prove, said
+from .contract import HEAD, Sources, block_text, compile_lean, fact_text, fresh, interface, namespaced, prove, said
 from .expr import Unsupported
 from .frontend import executable, ident
 from .induct import WORK, Prover, certify, listed, term
@@ -285,13 +285,13 @@ def document(name, flat, face, instances, links, seconds=120):
                 proof = certify(joint, 2, [], group, seconds)
             except Unsupported:
                 raise Unsupported(f"{x.path} does not behave as {x.module} alone in every state of the flat circuit") from None
-            if proof[3] > WORK and len(group) > 1:
+            if proof.work > WORK and len(group) > 1:
                 todo[:0] = [group[:len(group)//2], group[len(group)//2:]]
             else:
                 groups.append((group, proof))
         given = []
         for n, (group, proof) in enumerate(groups):
-            out += [f"def facts_{c}_{n} : List Fact := {listed(map(fact_text, group))}", f"def proof_{c}_{n} : Proof := {proof_text(proof)}",
+            out += [f"def facts_{c}_{n} : List Fact := {listed(map(fact_text, group))}", f"def proof_{c}_{n} : Proof := {proof.text()}",
                     f"theorem given_{c}_{n} : check both proof_{c}_{n} [] facts_{c}_{n} = true := by decide +kernel"]
             given.append((f"facts_{c}_{n}", f"check_sound both_shape given_{c}_{n} s u t (fun _ h => by cases h)"))
         everything, proof = given[-1]

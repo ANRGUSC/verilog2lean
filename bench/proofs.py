@@ -28,7 +28,7 @@ import sys
 from tempfile import TemporaryDirectory, gettempdir
 import time
 
-from bench.corpus import SEALED, SPLITS, TOOL
+from bench.corpus import RETIRED, SEALED, SPLITS, TOOL, half
 from bench.shards import arguments, discretion, guard, rates, stamp, suffix
 
 sys.path.insert(0, str(TOOL))
@@ -41,6 +41,7 @@ from verilog2lean.confirm import confirm  # noqa: E402
 from verilog2lean.falsify import falsify, told  # noqa: E402
 from verilog2lean.induct import Prover, broken, observable, refuted, transfer  # noqa: E402
 from verilog2lean.interfaces import build  # noqa: E402
+from verilog2lean import invariants as tool  # noqa: E402
 from verilog2lean.invariants import Explorer, Findings, document, read  # noqa: E402
 from verilog2lean.known import audit_names  # noqa: E402
 from verilog2lean.lower import Circuit  # noqa: E402
@@ -50,6 +51,7 @@ from verilog2lean.sweep import settled  # noqa: E402
 FAULTS = 12
 CHECKED = ("proved", "behaviour only", "reset only", "only failures")
 LIMIT = 600         # Seconds for one design with all its faults.
+AFTER = 120         # Of these, what the work after Lean may need.
 MEMORY = 3500 << 10  # KiB for one design with its tools.
 LARGE = 6000 << 10  # The same for assertion suites, which need longer proofs.
 SWAP = {"$eq": "$ne", "$ne": "$eq", "$add": "$sub", "$sub": "$add", "$and": "$or", "$or": "$and",
@@ -80,6 +82,15 @@ def fault(module, rng, inside=""):
         else:
             c["type"] = SWAP[c["type"]]
     return m
+
+
+def described(module, changed):
+    """The changed cell in words: its type, its name with the place in the source, and the nets that it drives."""
+    name = next(n for n, c in module["cells"].items() if c != changed["cells"][n])
+    cell, new = module["cells"][name], changed["cells"][name]
+    drives = {b for p in ("Y", "Q") for b in cell["connections"].get(p, ())}
+    nets = [n for n, w in module["netnames"].items() if not w["hide_name"] and drives & set(w["bits"])]
+    return " ".join([cell["type"], *([new["type"]] if new["type"] != cell["type"] else []), cell["attributes"].get("src", name), *nets[:3]])
 
 
 def tree(pid):
@@ -157,6 +168,16 @@ def suite(d):
     return re.search(r"`ifdef\s+FORMAL\b", text) is not None
 
 
+def counted(found):
+    """How many facts of each kind there are."""
+    b, reset = found.behaviour, found.reset
+    return dict(invariants=(len(b.invariant) if b else 0) + len(found.exact), transitions=sum(f.step for f in b.relations) if b else 0,
+                samples=sum(not f.step for f in b.relations) if b else 0, queues=len(b.queues) if b else 0,
+                assertions=len(found.assertions()), open_assertions=len(found.open),
+                failures=len(found.failures), checked_failures=sum(proof is not None for _, proof in found.failures),
+                reset_registers=len(reset["values"]) if reset else 0)
+
+
 def measure(job):
     d, track = job
     mutate = track == "faults"
@@ -180,15 +201,8 @@ def measure(job):
     if not c.info["registers"]:
         return dict(row, grade="combinational")
     found = Findings(c, seconds=120 if track == "formal" else 60, exact=12 if mutate else 0)
-    explorer, reset, b = found.explorer, found.reset, found.behaviour
-    invariants = (len(b.invariant) if b else 0) + len(found.exact)
-    row.update(gates=len(c.info["gates"]), registers=len(c.info["registers"]), invariants=invariants,
-               transitions=sum(f.step for f in b.relations) if b else 0,
-               samples=sum(not f.step for f in b.relations) if b else 0, queues=len(b.queues) if b else 0,
-               assertions=len(found.assertions()), open_assertions=len(found.open),
-               failures=len(found.failures), checked_failures=sum(proof is not None for _, proof in found.failures),
-               reset_registers=len(reset["values"]) if reset else 0, search=round(time.time()-started, 1),
-               proof_hints={k: v[3] for k, v in found.proofs.items()})
+    row.update(gates=len(c.info["gates"]), registers=len(c.info["registers"]), **counted(found), search=round(time.time()-started, 1),
+               proof_hints={k: v.work if hasattr(v, "work") else v[3] for k, v in found.proofs.items()})
     if found.trouble:
         row["trouble"] = found.trouble
     if not found:
@@ -196,7 +210,7 @@ def measure(job):
     text, expected, claims = document(found)
     row["claims"] = [x["fact"] for x in claims]
     with TemporaryDirectory() as directory:
-        path = Path(directory)/"Proof.lean"
+        path, whole = Path(directory)/"Proof.lean", True
         path.write_text(text)
         env = dict(os.environ, LEAN_PATH=str(TOOL/".lake/build/lib/lean"), LEAN_NUM_THREADS="1")
         try:
@@ -204,10 +218,23 @@ def measure(job):
             with open(Path(gettempdir())/"verilog2lean-bench.lock", "w") as lock:
                 if track == "formal":
                     fcntl.flock(lock, fcntl.LOCK_EX)
-                p = subprocess.run(["lean", "-DwarningAsError=true", "-s", "64000", str(path)], env=env,
-                                   capture_output=True, text=True, timeout=200 if mutate else 900)
+                seconds = 200 if mutate else 900
+                if hasattr(tool, "verify"):     # This tool keeps what Lean has finished when the time is up.
+                    room = seconds if track == "formal" else min(seconds, max(30, LIMIT-AFTER-(time.time()-started)))
+                    names, _, whole, log = tool.verify(path, text, expected, env, room)
+                    p = subprocess.CompletedProcess([], 0 if names else 1, log, "")
+                else:
+                    p = subprocess.run(["lean", "-DwarningAsError=true", "-s", "64000", str(path)], env=env,
+                                       capture_output=True, text=True, timeout=seconds)
         except subprocess.TimeoutExpired:
             return dict(row, grade="Lean timeout")
+    if not whole and not p.returncode:
+        claims = found.keep(names, claims)
+        row.update(counted(found), claims=[x["fact"] for x in claims], cut=True)
+        expected = audit_names(p.stdout)[0]
+        if not claims:
+            return dict(row, grade="Lean timeout")
+    reset, b = found.reset, found.behaviour
     names, extra = audit_names(p.stdout)
     if p.returncode < 0 or "memory" in p.stdout[-400:] + p.stderr[-400:]:
         return dict(row, grade="Lean out of resources")
@@ -215,13 +242,14 @@ def measure(job):
         # A claim that the kernel evaluates to false would mean a wrong search.
         false = "evaluated" in p.stdout and "false" in p.stdout
         return dict(row, grade="claim false in Lean" if false else "other Lean error", detail=p.stdout[:600])
-    row["grade"] = "proved" if invariants or row["assertions"] else "behaviour only" if b else "reset only" if reset else "only failures"
+    row["grade"] = "proved" if row["invariants"] or row["assertions"] else "behaviour only" if b else "reset only" if reset else "only failures"
     if mutate:
         row.update(inject(d["id"], c, found))
     if checker:
         proved, failed = set(found.assertions()), {r.name for r, _ in found.failures}
         checked = {r.name for r, proof in found.failures if proof is not None}
-        rules = [(f"assert:{r.name}", r.standard) for r in checker.rules if r.design]
+        # An older tool loses the names of rules that went through sv2v, and reports them as open.
+        rules = [(getattr(r, "check", f"assert:{r.name}"), r.standard) for r in checker.rules if r.design]
         row.update(rules=len(rules), rules_proved=sum(n in proved for n, _ in rules), rules_failed=sum(n in failed for n, _ in rules),
                    rules_checked=sum(n in checked for n, _ in rules),
                    standard=sum(s for _, s in rules), standard_proved=sum(s and n in proved for n, s in rules),
@@ -256,7 +284,7 @@ def caught(c, found, bad):
 
 
 def inject(seed, c, found):
-    rng, counts = random.Random(seed), Counter()
+    rng, counts, missed = random.Random(seed), Counter(), []
     begin = (found.behaviour.start, found.behaviour.initial) if found.behaviour else \
         (found.reset["start"] if found.reset else (), None)
     for _ in range(FAULTS):
@@ -272,8 +300,10 @@ def inject(seed, c, found):
         counts["caught"] += hit
         counts["visible"] += seen
         counts["visible_caught"] += hit and seen
+        if seen and not hit:
+            missed.append(described(c.module, m))
     return dict(faults=counts["faults"], caught=counts["caught"], visible=counts["visible"],
-                visible_caught=counts["visible_caught"])
+                visible_caught=counts["visible_caught"], missed=missed)
 
 
 def confirmations(d, c, found, checker):
@@ -330,6 +360,7 @@ def totals(rows, track):
                    false_assertions=sum(r["checked_failures"] for r in sequential if r["grade"] in CHECKED),
                    false_unchecked=sum(r["failures"] - r["checked_failures"]*(r["grade"] in CHECKED) for r in sequential),
                    all_assertions=sum(r["assertions"] + r["open_assertions"] + r["failures"] for r in sequential),
+                   cut_short=sum(r.get("cut", False) for r in sequential),
                    complete=sum(r["grade"] == "proved" and r["assertions"] > 0 and not r["open_assertions"] for r in sequential),
                    **{k: sum(r.get(k, 0) for r in rows) for k in ("faults", "caught", "visible", "visible_caught")})
     if track == "rules":
@@ -343,7 +374,8 @@ def totals(rows, track):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--split", choices=SPLITS, required=True)
+    parser.add_argument("--split", choices=[*SPLITS, "retired"], required=True)
+    parser.add_argument("--half", choices=["tune", "check"], help="this half of the retired sets. The check half gives totals only")
     parser.add_argument("--corpus", type=Path, default=Path("build/bench/corpus.json"))
     parser.add_argument("--formal", action="store_true",
                         help="only modules with a FORMAL section: prove the authors' assertions, without faults")
@@ -354,8 +386,11 @@ def main():
     parser.add_argument("--workers", type=int, default=2)
     args = parser.parse_args()
     guard(parser, args)
-    sealed = args.split in SEALED
-    designs = [d for d in json.loads(args.corpus.read_text()) if d["split"] == args.split][args.offset::args.every]
+    if (args.split == "retired") != (args.half is not None):
+        parser.error("name a half of the retired sets")
+    sealed = args.split in SEALED or args.half == "check"
+    splits = RETIRED if args.half else (args.split,)
+    designs = [d for d in json.loads(args.corpus.read_text()) if d["split"] in splits and (args.half is None or args.half == half(d))][args.offset::args.every]
     if args.only:
         designs = [d for d in designs if re.search(args.only, d["id"])]
     out = args.corpus.parent.resolve()

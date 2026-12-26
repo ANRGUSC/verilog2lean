@@ -35,6 +35,9 @@ MILESTONES = {"manifest_sha256": ("development", "heldout"), "manifest_2_sha256"
 SPLITS = [s for splits in MILESTONES.values() for s in splits]
 SEALED = ("heldout-4",)     # Totals only. The earlier held-out sets are retired and open.
 LATEST = "heldout-4"
+# The families of these spent sets are split again. One half may be opened. Of the other half only totals
+# are read, so that it rehearses the next held-out score.
+RETIRED = ("heldout", "heldout-2", "heldout-3")
 SKIP_DIR = re.compile(
     r"(^|/)(tb|tbs|test|tests|testbench|testbenches|sim|simulation|bench|benches|formal|dv|verif|"
     r"verification|syn|synth|example|examples|testing|bsg_test|vendor|third_party|fpga|boards?|cover|"
@@ -52,6 +55,11 @@ def sha(text):
 
 def folder(repo):
     return repo.replace("/", "__")
+
+
+def half(design):
+    """The half of the retired sets that a design belongs to, by its family."""
+    return "check" if int(sha("half:" + design["family"])[:8], 16) % 2 else "tune"
 
 
 def common(a, b):
@@ -229,7 +237,7 @@ def main():
     parser.add_argument("--sealed", action="store_true",
                         help="include the sealed held-out set, which only the scoring job reads")
     parser.add_argument("--slim", action="store_true", help="fetch: drop the history, binary files and large data")
-    parser.add_argument("--keep", choices=SPLITS, metavar="SPLIT",
+    parser.add_argument("--keep", choices=[*SPLITS, "retired"], metavar="SPLIT",
                         help="index: then delete the projects of all other splits below --root, to save space in CI")
     args = parser.parse_args()
     data = json.loads(PROJECTS.read_text())
@@ -264,7 +272,7 @@ def main():
     args.out.write_text(json.dumps(rows, indent=1) + "\n")
     if args.keep:
         for p in projects:
-            if p["split"] != args.keep:
+            if p["split"] not in (RETIRED if args.keep == "retired" else (args.keep,)):
                 shutil.rmtree(args.root / folder(p["repo"]))
     for split in SPLITS:
         part = [r for r in rows if r["split"] == split]

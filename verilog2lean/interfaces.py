@@ -37,6 +37,7 @@ class Rule:
     """One statement about a port of the design. `must` holds in every cycle without reset."""
     def __init__(self, name, must, says, standard, design):
         self.name, self.must, self.says, self.standard, self.design = name, must, says, standard, design
+        self.check = f"assert:{name}"       # The assertion in the translated checker.
 
 
 class Checker:
@@ -85,7 +86,7 @@ class Checker:
         """The condition under which the design is in reset, as text, or None."""
         names = {r["id"]: r["name"] for r in self.c.info["inputs"]}
         prover = Prover(self.c) if self.c.bindings["next"] else None
-        best = [(names[i], v) for start, _ in (beginnings(self.c, Explorer(self.c).starts, prover.next) if prover else ()) for i, v in start
+        best = [(names[i], v) for b in (beginnings(self.c, Explorer(self.c).starts, prover.next) if prover else ()) for i, v in b.start
                 if i in names and re.search(r"rst|reset|clr|clear", names[i], re.I)]
         if not best:
             for n, w in self.inputs.items():
@@ -336,6 +337,20 @@ class Checker:
         return "\n".join(out + ["endmodule"]) + "\n"
 
 
+def relabel(rules, checks):
+    """Find the assertion of each rule after sv2v, which drops the names but keeps the order. The checker comes last."""
+    line = lambda x: int(re.search(r":(\d+)", x["src"] or "")[1])
+    if all(r.check in {x["output"] for x in checks} for r in rules if r.design):
+        return
+    try:
+        last = sorted(checks, key=line)[-len(rules):]
+    except TypeError:
+        return
+    if len({x["src"].split(":")[0] for x in last}) == 1 and [x["flavor"] for x in last] == ["assert" if r.design else "assume" for r in rules]:
+        for r, x in zip(rules, last):
+            r.check = x["output"]
+
+
 def build(files, top, params, defines, checker_path, options=None, timeout=120):
     """Write the checker and translate it with the design. Returns circuit, metadata and rules."""
     first, _ = automatic(files, top, params, defines, options=options, timeout=timeout)
@@ -346,6 +361,7 @@ def build(files, top, params, defines, checker_path, options=None, timeout=120):
     checker_path.parent.mkdir(parents=True, exist_ok=True)
     checker_path.write_text(checker.source())
     c, meta = automatic([*files, str(checker_path)], f"{top}_rules", {}, defines, options=options, timeout=timeout)
+    relabel(checker.rules, c.info["checks"])
     return c, meta, checker
 
 
@@ -379,7 +395,7 @@ def main():
     rows = []
     for r in checker.rules:
         if r.design:
-            key = f"assert:{r.name}"
+            key = r.check
             state = "proved" if key in proved else "FAILS" if key in failed else "open"
             rows.append(dict(rule=r.name, says=r.says, standard=r.standard, status=state))
             print(f"  {state:7} {r.says}" + ("" if r.standard else " (convention)")

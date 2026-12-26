@@ -248,8 +248,8 @@ class Simulator:
             return now[rng.choice(same)]
         return rng.getrandbits(min(w, 4))
 
-    def runs(self, start=(), initial=None, count=24, length=48, seed=1, budget=200000):
-        """Sample sequences. The first sample has the start inputs, or the state has the
+    def runs(self, start=(), initial=None, count=24, length=48, seed=1, budget=200000, hold=1):
+        """Sample sequences. The first `hold` samples have the start inputs, or the state has the
         initial values. Assumptions of the design hold in all samples."""
         rng = random.Random(seed)
         self.pool = {w: sorted(v) for w, v in self.constants.items()}
@@ -283,7 +283,7 @@ class Simulator:
             def fresh(k):
                 i, w = self.inputs[k]
                 if i in resets:
-                    on = not run or rng.random() < again
+                    on = len(run) < hold or rng.random() < again
                     return resets[i] if on else 1-resets[i] if i not in self.events else rng.getrandbits(1)
                 if u is not None and rng.random() < stay[i]:
                     return u[k]

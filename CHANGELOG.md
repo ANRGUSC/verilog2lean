@@ -18,7 +18,8 @@ The first version. [The release notes](docs/release-notes/0.1.0.md) say what is 
 * Invariants, transitions, reset values and first-in first-out order, found without a hint. Lean's kernel replays the proofs.
 * Assertions of the source, `assert property` with bounded delays, and rules of AXI, AXI-Stream, Wishbone, APB, valid/ready and FIFO ports.
 * For a false assertion, a run that Lean checks and Icarus Verilog replays on the source.
-* PENDING(V3): results on proof coverage.
+* Facts that Lean has finished stay when its time ends. [Results on open sets](bench/README.md#proof-coverage-december-26-2026).
+* PENDING(V3): the result on a fresh held-out set.
 * Contracts of blocks with `valid` and `ready` (`verilog2lean contract`), and of whole systems of such blocks (`verilog2lean compose`).
   For a broken block, a run that Lean checks and Icarus Verilog replays.
 

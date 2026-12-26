@@ -16,5 +16,5 @@ check that `verilog2lean doctor` finds everything.
 Each one takes a few minutes and stands alone. Work in an empty directory. In a checkout of
 this repository without an installation, write `python3 -m verilog2lean.cli` in place of `verilog2lean`.
 
-Every command here runs in CI, and its output is compared with the text. The names of facts and
-their order can differ with another version of Yosys.
+Every command here runs in CI, and its output is compared with the text. The numbers in the names of
+facts can differ with another version of Yosys.

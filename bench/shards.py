@@ -59,7 +59,7 @@ def commit(where):
 def stamp(args, track, designs):
     """What the shards of one run have in common, and which one this is."""
     return dict(track=track, shard=args.shard[0], shards=args.shard[1], designs=designs, only=args.only, every=args.every,
-                offset=getattr(args, "offset", 0), simulate=getattr(args, "simulate", 0), bench=commit(ROOT), tool=commit(TOOL),
+                offset=getattr(args, "offset", 0), half=getattr(args, "half", None), simulate=getattr(args, "simulate", 0), bench=commit(ROOT), tool=commit(TOOL),
                 projects=sha(PROJECTS.read_text()))
 
 

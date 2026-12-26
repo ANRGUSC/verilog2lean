@@ -74,7 +74,8 @@ verilog2lean invariants build/Counter.lean --out build/CounterFacts.lean
 ```text
 Premise: rst = 1 at the first sample
   behaviour_0: count <= 11
-  behaviour_fact_0: rst = 0 and en = 0 -> count' = count
+  behaviour_fact_0: rst -> count' = 0
+  behaviour_fact_1: rst = 0 and en = 0 -> count' = count
 ...
 Premise: rst = 1 at any sample
   reset_after: reset sets count = 0

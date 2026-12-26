@@ -74,6 +74,10 @@ Each of these errors once gave a wrong model, a wrong claim or a wrong count. Ea
 | A diagnostic behind a file name was not judged | `test_history.test_a_diagnostic_behind_a_file_name_is_seen` |
 | Two equal assertions became one | `test_history.test_two_assertions_of_one_condition_keep_their_names` |
 | The benchmark counted shared tri-state nets as conflicts | `test_history.test_a_shared_tristate_net_is_no_conflict` |
+| A search for facts about a large memory took all memory of the machine | `test_induct.test_a_large_memory_stays_small_for_the_solver` |
+| All facts of a design were lost when Lean's time ended | `test_induct.test_an_invariant_in_stages` |
+| The order of facts depended on the version of Yosys | `test_induct.test_the_order_does_not_depend_on_wire_numbers` |
+| Proved rules counted as open after sv2v dropped their names | `test_interfaces.test_rules_keep_their_place_after_sv2v` |
 | YoWASP Yosys did not see files below `/tmp` | `test_install.test_yowasp_below_tmp` |
 | A write to a part of a memory word `[0:15]` went to the wrong end | `test_fidelity.test_part_of_an_upward_memory_word` |
 | The same, for a name inside a list of declarations or behind a macro or a type | `test_fidelity.test_part_of_an_upward_memory_word_in_a_list` |

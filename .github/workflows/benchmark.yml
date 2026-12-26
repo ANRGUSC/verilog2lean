@@ -1,13 +1,18 @@
 name: Benchmark
-run-name: ${{ inputs.track }} on ${{ inputs.split }}, tool ${{ inputs.tool_ref || github.ref_name }}
+run-name: ${{ inputs.track }} on ${{ inputs.split }} ${{ inputs.half }}, tool ${{ inputs.tool_ref || github.ref_name }}
 on:
   workflow_dispatch:
     inputs:
       split:
         description: Modules to grade. A sealed split publishes totals only
         type: choice
-        options: [development, development-2, heldout, heldout-2, heldout-3, heldout-4]
+        options: [development, development-2, heldout, heldout-2, heldout-3, heldout-4, retired]
         default: development
+      half:
+        description: "retired: its half to open, or the one that gives totals only"
+        type: choice
+        options: ['', tune, check]
+        default: ''
       track:
         description: Translation, general proofs, interface rules or the authors' assertions
         type: choice
@@ -83,6 +88,7 @@ jobs:
       TRACK: ${{ inputs.track }}
       CONFIRM: ${{ inputs.confirm }}
       SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+      HALF: ${{ inputs.half }}
     steps:
       - name: Install prerequisites
         run: |
@@ -124,8 +130,8 @@ jobs:
           set -- --root rtl --split "$SPLIT" --every "$EVERY" --shard "$SHARD" --workers 4 --confirm "$CONFIRM"
           case "$TRACK" in
             translate) python3 -m bench.run "$@" --simulate "$SIMULATE" ;;
-            proofs) python3 -m bench.proofs "$@" ;;
-            *) python3 -m bench.proofs "$@" "--$TRACK" ;;
+            proofs) python3 -m bench.proofs "$@" ${HALF:+--half "$HALF"} ;;
+            *) python3 -m bench.proofs "$@" ${HALF:+--half "$HALF"} "--$TRACK" ;;
           esac
       - uses: actions/upload-artifact@v4
         with:
@@ -134,6 +140,13 @@ jobs:
             build/bench/*.json
             !build/bench/corpus.json
           if-no-files-found: error
+      - name: The rows without their claims as annotations, which the API serves in pieces of 4096 letters
+        if: inputs.split != 'heldout-4' && inputs.half != 'check'
+        run: |
+          for f in build/bench/*.jsonl; do
+            python3 -c 'import json, sys; [print(json.dumps({k: v for k, v in json.loads(l).items() if k not in ("claims", "file", "proof_hints")})) for l in sys.stdin]' < "$f" |
+              zstd -19 -c | base64 -w 4000 | head -10 | awk -v n="$(basename "$f")" '{print "::notice title=" n " " NR "::" $0}'
+          done
       - name: Detailed rows of open splits
         if: inputs.split != 'heldout-4'
         uses: actions/upload-artifact@v4
@@ -153,6 +166,8 @@ jobs:
           path: parts
       - run: python3 -m bench.shards parts --out build/bench | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
+      - name: The totals as an annotation, which the API serves
+        run: for f in build/bench/*.json; do echo "::notice title=$(basename "$f")::$(tr -d '\n' < "$f")"; done
       - uses: actions/upload-artifact@v4
         with:
           name: totals

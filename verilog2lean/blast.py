@@ -18,9 +18,11 @@ def own(op, w):
 
 
 class Blaster:
-    """Clauses in the reverse of the order in Lean, which adds at the front."""
-    def __init__(self):
-        self.out = []
+    """Clauses in the reverse of the order in Lean, which adds at the front. For a search alone, `tight` leaves
+    out the variables that Lean's numbering reserves for address bits that are always 0. A large memory has
+    billions of them."""
+    def __init__(self, tight=False):
+        self.out, self.tight = [], tight
 
     def gand(self, o, a, b):
         if a <= TRUE:
@@ -94,8 +96,21 @@ class Blaster:
                         move = now[k+step] if k + step < w else fill
                     new.append(self.gmux(s, o+k, move, now[k]))
                 now = new
-            o += w
+            if s != FALSE or not self.tight:
+                o += w
         return now
+
+    def look(self, o, w, a, count, need, step=1, n=0):
+        """The first `need` bits of a word after a shift to the right. The largest step goes first,
+        so that each step halves what is left. Stage n has the variables from o + n*w on."""
+        while n < len(count) and count[n] == FALSE:     # An address is much shorter than its memory.
+            step, n = 2*step, n+1
+        if n == len(count):
+            return (a + [FALSE]*need)[:need]
+        s = count[n]
+        r = self.look(o, w, a, count, min(w, need+step), 2*step, n+1)
+        o += w*(sum(x != FALSE for x in count[:n]) if self.tight else n)
+        return [self.gmux(s, o+k, r[k+step] if k+step < len(r) else FALSE, r[k]) for k in range(need)]
 
     def mul(self, o, w, a, b):
         total = [FALSE]*w
@@ -104,7 +119,8 @@ class Blaster:
                 row = [self.gand(o+k, x, s) for k, x in enumerate(a)]
                 total = self.add(o+w, total, row, FALSE)
             a = ([FALSE] + a)[:w]
-            o += 4*w
+            if s != FALSE or not self.tight:
+                o += 4*w
         return total
 
     def less(self, signed, w, o, a, b):
@@ -116,8 +132,9 @@ class Blaster:
         signs = self.gxor(o+w, a[-1], b[-1])
         return self.gxor(o+w+1, signs, carry ^ 1)
 
-    def blast(self, get, t, o):
-        """Literals of a term and the next free variable. KeyError for an unknown wire."""
+    def blast(self, get, t, o, need=None):
+        """Literals of a term and the next free variable. KeyError for an unknown wire.
+        Only the first `need` bits have to be right."""
         tag, w = t[0], t[1]
         if tag == "input":
             word = get(t[2])
@@ -134,7 +151,7 @@ class Blaster:
             b, o = self.blast(get, t[3], o)
             return b + a, o
         if tag == "slice":
-            a, o = self.blast(get, t[3], o)
+            a, o = self.blast(get, t[3], o, t[2]+w)
             return (a[t[2]:] + [FALSE]*w)[:w], o
         if tag in ("zext", "sext"):
             a, o = self.blast(get, t[2], o)
@@ -159,6 +176,9 @@ class Blaster:
                 return [self.less(op == "sle", m, o, b, a) ^ 1], o+m+2
             return [self.less(op == "slt", m, o, a, b)], o+m+2
         end = o + own(op, w)
+        if self.tight and op in ("shl", "lshr", "ashr", "mul"):
+            some = sum(x != FALSE for x in b)
+            end = o + (w*some if op != "mul" else 4*w*some if w <= 10 or all(x <= TRUE for x in b) else w)
         gate = {"and": self.gand, "or": self.gor, "xor": self.gxor}.get(op)
         if gate:
             return [gate(o+k, x, y) for k, (x, y) in enumerate(zip(a, b))], end
@@ -166,13 +186,15 @@ class Blaster:
             return self.add(o, a, b, FALSE), end
         if op == "sub":
             return self.add(o, a, [x ^ 1 for x in b], TRUE), end
+        if op == "lshr" and need is not None and need < w:
+            return self.look(o, w, a, b, need), end
         if op in ("shl", "lshr", "ashr"):
             fill = a[-1] if op == "ashr" and a else FALSE
             return self.shift(o, op == "shl", w, fill, b, a), end
         if op == "mul":
             if w <= 10 or all(x <= TRUE for x in b):
                 return self.mul(o, w, a, b), end
-            o += 4*w*w
+            o += 0 if self.tight else 4*w*w
         return [2*(o+k) for k in range(w)], end
 
 
@@ -181,29 +203,29 @@ def lookup(table, k, fact):
     return (lambda i: table[k*i + fact[1]]) if fact[0] == "at" else table.__getitem__
 
 
-def emit(k, jobs, given=None):
+def emit(k, jobs, trace=None):
     """Clauses of a job list and the next free variable, as Verilog2Lean.Induct.emit.
-    A list passed as `given` receives the clause numbers of the given facts."""
+    A list passed as `trace` receives a row for each job: its first and last clause in the order of
+    creation, its first and last variable, and the literals of its value."""
     b, o, table, goals = Blaster(), 33, {}, []
     for job in jobs:
-        kind = job[0]
+        kind, clause, variable = job[0], len(b.out), o
         if kind == "free":
             _, w, f, i = job
-            table[k*i+f] = [2*(o+j) for j in range(w)]
+            word = table[k*i+f] = [2*(o+j) for j in range(w)]
             o += w
         elif kind == "wire":
             _, w, f, i, src, t = job
-            table[k*i+f], o = b.blast(lambda j: table[k*j+src], t, o)
+            word, o = b.blast(lambda j: table[k*j+src], t, o)
+            table[k*i+f] = word
         else:
             word, o = b.blast(lookup(table, k, job[1]), job[1][-1], o)
             if kind == "given":
-                if given is not None:
-                    given.append(len(b.out))
                 b.out.append((word[-1],))
             else:
                 goals.append(word[-1] ^ 1)
+        if trace is not None:
+            trace.append((clause, len(b.out), variable, o, word))
     b.out.append(tuple(goals))
     b.out.reverse()
-    if given is not None:
-        given[:] = [len(b.out)-1-n for n in given]
     return b.out, o
