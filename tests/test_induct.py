@@ -276,6 +276,19 @@ class Behaviour(unittest.TestCase):
                 self.assertEqual({r["claim"] for r in kept if r["kind"] == "invariant"} - set(done), set())
                 self.assertFalse(found.behaviour.relations)
 
+    def test_the_order_does_not_depend_on_wire_numbers(self):
+        """Two versions of Yosys number the same wires in another order."""
+        c, first = self.counters(4), None
+        for turn in range(2):
+            found = Findings(c, seconds=30)
+            grouped = found.behaviour.engine.grouped
+            found.behaviour.engine.grouped = lambda facts: grouped(facts)[::-1]
+            finish(found.behaviour)
+            texts = [f.text for f in found.behaviour.invariant]
+            self.assertEqual(texts, sorted(texts, key=lambda x: (len(x), x)))
+            first = first or texts
+            self.assertEqual(texts, first)
+
     def test_a_table_with_an_enable(self):
         """Without a reset the register can hold anything until the enable loads it from the table."""
         rows = " ".join(f"{k}: q <= {(k*k*37) % 200};" for k in range(16))

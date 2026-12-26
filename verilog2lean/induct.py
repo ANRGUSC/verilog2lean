@@ -1010,8 +1010,8 @@ class Finisher:
     def __init__(self, result, deadline):
         self.r, self.p, self.deadline = result, result.prover, deadline
         self.engine = result.engine
-        # Neither the order nor the names of the theorems depend on the numbers of the wires.
-        plain = lambda f: (len(f.text), f.text)
+        # Assertions come first. Neither the order nor the names of the theorems depend on the numbers of the wires.
+        plain = lambda f: (f.rank != ASSERTED, len(f.text), f.text)
         self.groups = sorted((sorted(g.facts, key=plain) for g in self.engine.grouped(result.invariant)), key=lambda g: plain(g[0]))
         self.order = {id(f): n for n, f in enumerate(f for g in self.groups for f in g)}
         self.live = {id(f): f for g in self.groups for f in g}
