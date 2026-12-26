@@ -9,7 +9,6 @@ Translate synthesizable Verilog and SystemVerilog into executable Lean 4 models 
 ## Install and learn
 
 * [Install](docs/install.md) the Python package and the Lean library, on Ubuntu 24.04, Debian 13 or macOS, or in a Lake project of your own.
-  <!-- PENDING(release): remove this sentence. --> Version 0.1.0 is not published yet, so install from a checkout.
 * [Six tutorials](docs/tutorials/README.md) for hardware engineers who are new to Lean: a first proof, a FIFO, a false assertion, interface rules, your own design, and a system from its blocks.
 * [Release notes](docs/release-notes/0.1.0.md): what is proved, what is tested and what is assumed.
 

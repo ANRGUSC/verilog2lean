@@ -3,7 +3,7 @@
 Versions follow [Semantic Versioning](https://semver.org). Below 1.0, a minor version may change commands, options and
 the names in generated files.
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-26)
 
 The first version. [The release notes](docs/release-notes/0.1.0.md) say what is proved, what is tested and what is assumed.
 
