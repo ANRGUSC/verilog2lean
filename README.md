@@ -71,7 +71,7 @@ FIFOs, skid buffers, pipeline stages and merges with valid and ready each get a 
 
 `--auto` starts from strict settings and adds only the options that a design needs, such as several clocks, latches, bidirectional ports or open values for unknowns. It prints the reason for each and records it beside the model. [The translation guide](docs/translation.md) explains what every option assumes.
 
-The [benchmark](bench/) measures acceptance and simulation agreement on 3,342 modules from 177 public projects. Another 888 modules from 56 projects of other authors are held out for one final run.
+The [benchmark](bench/) measures acceptance and simulation agreement on 3,342 modules from 177 public projects. On another 888 modules from 56 projects of other authors, frozen beforehand and scored once, 70% of the sequential designs got a proved invariant or assertion. [Results](bench/README.md#the-fourth-held-out-set-scored-december-26-2026).
 
 ## Examples and checks
 
