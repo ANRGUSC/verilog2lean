@@ -88,7 +88,17 @@ verilog2lean average.sv --top average --auto --out build/Average.lean
 <!-- numbers may differ -->
 ```text
 gates=1 registers=0 outputs=1 choices=1 events=0 excluded_prints=0
-  nondet: division by zero at $average.sv:5$div$1. Use --nondet for explicit fresh inputs
+...
+```
+
+The line after it names the option `nondet` and the reason. The JSON file beside the model keeps both:
+
+```sh
+grep -o "division by zero" build/Average.json
+```
+
+```text
+division by zero
 ```
 
 `choices=1` means that the model has one value that can be anything. Every theorem holds for all of its values.
