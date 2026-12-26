@@ -233,6 +233,9 @@ class Module:
                 return Node("stmt", word, " <= ", self.expr(), ";\n")
             if assign == " = " and self.sv and rng.random() < .15:
                 op = rng.choice(("+=", "-=", "^=", "|=", "&=", "<<=", ">>=", ">>>=", "*="))
+                if op[0] in "<>":
+                    # A shift count has its own width (IEEE 1800-2017, 11.4.1 and 11.6.1). Icarus 12 widens it here.
+                    return Node("stmt", self.target(signals), f" {op} {{", self.expr(2), "};\n")
                 return Node("stmt", self.target(signals), f" {op} ", self.expr(2), ";\n")
             return Node("stmt", self.target(signals), assign, self.expr(), ";\n")
         if r < .65:

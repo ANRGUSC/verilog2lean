@@ -1,0 +1,3498 @@
+{
+ "totals": {
+  "fixtures": 140,
+  "results": {
+   "agree": 122,
+   "refused": 11,
+   "denied": 5,
+   "unknown in the source, fixed in the model": 2
+  },
+  "icarus": {
+   "as written": 128,
+   "after sv2v": 11,
+   "rejected": 1
+  },
+  "agree": 120,
+  "lean": 129,
+  "documented": 20,
+  "undocumented": 0,
+  "known_bits": 1029495,
+  "unknown_bits": 10395
+ },
+ "fixtures": [
+  {
+   "fixture": "clocking/async_load",
+   "about": "An asynchronous set and an asynchronous clear that are never active together, on two flags.",
+   "clauses": [
+    "9.4.2 event control",
+    "9.2.2.4 sequential logic always_ff procedure"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "events"
+   ],
+   "choices": 0,
+   "readings": [
+    "level_controls"
+   ],
+   "result": "agree",
+   "known": 720,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "clocking/both_edges",
+   "about": "One register on the rising and one on the falling edge of the same clock, passing data in half cycles.",
+   "clauses": [
+    "9.4.2 event control",
+    "10.4.2 nonblocking procedural assignments"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "events"
+   ],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 4304,
+   "unknown": 16,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "clocking/derived_clock",
+   "about": "A counter on a clock divided by two flip-flops, with data that comes straight from an input.",
+   "clauses": [
+    "9.4.2 event control",
+    "4.4.2 active and NBA event regions"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "events",
+    "levels"
+   ],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 3600,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "clocking/enable_priority",
+   "about": "Reset, clear, load and enable with an explicit order, plus a register without reset next to one with it.",
+   "clauses": [
+    "9.2.2.4 sequential logic always_ff procedure",
+    "12.4.1 if-else-if construct"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "events"
+   ],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 2852,
+   "unknown": 28,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "clocking/gated_clock",
+   "about": "A latch-based clock gate: the enable is taken while the clock is low.",
+   "clauses": [
+    "9.2.2.3 latched logic always_latch procedure",
+    "9.4.2 event control",
+    "4.5 SystemVerilog simulation reference algorithm"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "latches",
+    "events",
+    "levels"
+   ],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 3240,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "clocking/initial_values",
+   "about": "Registers that start from declaration initialisers and an initial block and have no reset at all.",
+   "clauses": [
+    "6.8 variable declarations",
+    "9.2.1 initial procedures"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "slang",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 6120,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "clocking/negedge_clock",
+   "about": "A design whose only clock is active on the falling edge, with an asynchronous reset.",
+   "clauses": [
+    "9.4.2 event control"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "events"
+   ],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 2160,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "clocking/reset_variants",
+   "about": "Four registers with synchronous and asynchronous resets of both polarities.",
+   "clauses": [
+    "9.2.2.4 sequential logic always_ff procedure",
+    "9.4.2 event control"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "events"
+   ],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 5752,
+   "unknown": 8,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "clocking/two_clocks",
+   "about": "Two unrelated clocks: a toggle request crosses through a two-stage synchroniser into a pulse counter.",
+   "clauses": [
+    "9.4.2 event control",
+    "4.4.2 active and NBA event regions"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "events"
+   ],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 4680,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "clocking/two_edges_two_clocks",
+   "about": "Two clocks of opposite active edge, each with its own synchronous reset and an exchange of data.",
+   "clauses": [
+    "9.4.2 event control"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 150,
+   "observations": 450,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "events"
+   ],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 3592,
+   "unknown": 8,
+   "looser": 0,
+   "lean_observations": 450,
+   "causes": {}
+  },
+  {
+   "fixture": "control/case_inside",
+   "about": "case inside with ranges, wildcards and single values, first match first.",
+   "clauses": [
+    "12.5.4 set membership case statement",
+    "11.4.13 set membership operator"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "after sv2v",
+   "front_end": "slang",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 1800,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "control/case_sizing",
+   "about": "All case items and the selector are widened to the widest and are signed only if all are signed.",
+   "clauses": [
+    "12.5 case statement",
+    "11.8.1 rules for expression types",
+    "11.6.1 rules for expression bit lengths"
+   ],
+   "expect": "accept",
+   "differences": {
+    "refused": {
+     "detail": "g.sv:30: Warning: high-impedance state (Z) will be treated as undefined state (X) in this context\ndifferential/independent/control/case_sizing.sv:30: Warning: high-impedance state (Z) will be treated as undefined state (X) in this context\n\n[sv2v] unresolved or high-impedance bit z at $procmux$9_CMP0"
+    }
+   },
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "result": "refused",
+   "reason": "g.sv:30: Warning: high-impedance state (Z) will be treated as undefined state (X) in this context\ndifferential/independent/control/case_sizing.sv:30: Warning: high-impedance state (Z) will be treated as undefined state (X) in this context\n\n[sv2v] unresolved or high-impedance bit z at $procmux$9_CMP0",
+   "causes": {
+    "refused": "Unsupported: a case item with a z digit (4'b000z) under plain `case`. The two-state model has no z. The refusal names the bit."
+   }
+  },
+  {
+   "fixture": "control/case_true",
+   "about": "The reversed form case (1'b1) with computed items, plus a default in the middle and one that falls to a prior value.",
+   "clauses": [
+    "12.5.2 constant expression in case statement",
+    "12.5 case statement"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 2520,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "control/casex_items",
+   "about": "casex with x and z digits as do-not-cares and a comma list of items.",
+   "clauses": [
+    "12.5.1 case statement with do-not-cares"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 60,
+   "observations": 180,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 540,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 180,
+   "causes": {}
+  },
+  {
+   "fixture": "control/casez_overlap",
+   "about": "Overlapping casez items: the first match wins, with ? and z as wildcards.",
+   "clauses": [
+    "12.5.1 case statement with do-not-cares",
+    "12.5 case statement"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 60,
+   "observations": 180,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 900,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 180,
+   "causes": {}
+  },
+  {
+   "fixture": "control/dangling_else",
+   "about": "An else belongs to the nearest if, whatever the indentation says.",
+   "clauses": [
+    "12.4 conditional if-else statement",
+    "12.4.1 if-else-if construct"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 60,
+   "observations": 180,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 1080,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 180,
+   "causes": {}
+  },
+  {
+   "fixture": "control/for_break",
+   "about": "Search loops that leave early with break and skip with continue.",
+   "clauses": [
+    "12.8 jump statements",
+    "12.7.1 the for-loop"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "after sv2v",
+   "front_end": "slang",
+   "relaxations": [
+    "nondet"
+   ],
+   "choices": 170,
+   "readings": [],
+   "result": "agree",
+   "known": 4680,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "control/named_disable",
+   "about": "The Verilog-2005 way to leave a loop: disable of a named block.",
+   "clauses": [
+    "9.6.2 disable statement",
+    "9.3.4 block names"
+   ],
+   "expect": "accept",
+   "differences": {
+    "refused": {
+     "detail": "ture\ndifferential/independent/control/named_disable.sv:18: ERROR: unsupported language feature\nERROR: Design elaboration failed; see full log for details\n\n[sv2v] sv2v failure or diagnostic: differential/independent/control/named_disable.sv:13:24: Parse error: unexpected token 'disable' (KW_disable)\n"
+    }
+   },
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "result": "refused",
+   "reason": "ture\ndifferential/independent/control/named_disable.sv:18: ERROR: unsupported language feature\nERROR: Design elaboration failed; see full log for details\n\n[sv2v] sv2v failure or diagnostic: differential/independent/control/named_disable.sv:13:24: Parse error: unexpected token 'disable' (KW_disable)\n",
+   "causes": {
+    "refused": "Unsupported by every front end: `disable` of a named block. Write the loop with a flag, or with break and continue."
+   }
+  },
+  {
+   "fixture": "control/nested_loops",
+   "about": "Nested loops build a transposed bit matrix and a triangular parity.",
+   "clauses": [
+    "12.7.1 the for-loop",
+    "12.7.3 the foreach-loop",
+    "11.5.1 vector bit-select and part-select addressing"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "after sv2v",
+   "front_end": "slang",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 8640,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "control/unique_priority",
+   "about": "unique, unique0 and priority qualifiers on full and non-overlapping decisions do not change the result.",
+   "clauses": [
+    "12.5.3 unique-case, unique0-case, and priority-case",
+    "12.4.2 unique-if, unique0-if, and priority-if"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "after sv2v",
+   "front_end": "slang",
+   "relaxations": [
+    "nondet"
+   ],
+   "choices": 1,
+   "readings": [],
+   "result": "agree",
+   "known": 3600,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "control/while_repeat",
+   "about": "while and repeat loops with bounds that a tool can find from the operand width.",
+   "clauses": [
+    "12.7.4 the while-loop",
+    "12.7.2 the repeat loop",
+    "12.7.5 the do...while-loop"
+   ],
+   "expect": "accept",
+   "differences": {
+    "refused": {
+     "detail": "nd::Switch::lower(slang_frontend::NetlistContext&)\nnote: using the `WASMTIME_BACKTRACE_DETAILS=1` environment variable may show more debugging information\n\nCaused by:\n    wasm trap: call stack exhausted\n\n\n[sv2v] Yosys failed: converted.v:0: ERROR: While loops are only allowed in constant functions!\n"
+    }
+   },
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "result": "refused",
+   "reason": "nd::Switch::lower(slang_frontend::NetlistContext&)\nnote: using the `WASMTIME_BACKTRACE_DETAILS=1` environment variable may show more debugging information\n\nCaused by:\n    wasm trap: call stack exhausted\n\n\n[sv2v] Yosys failed: converted.v:0: ERROR: While loops are only allowed in constant functions!\n",
+   "causes": {
+    "refused": "Unsupported: `while`, `repeat` and `do` loops whose number of turns depends on an input. slang exhausts its stack on them, the others refuse them."
+   }
+  },
+  {
+   "fixture": "expr/carry_context",
+   "about": "Sums whose carry survives or is lost depending on the width of the surrounding context.",
+   "clauses": [
+    "11.6.1 rules for expression bit lengths",
+    "11.6.2 example of expression bit-length problem",
+    "11.4.12 concatenation operators"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 20520,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "expr/case_equality",
+   "about": "Case equality and wildcard equality against literals that contain x and z digits.",
+   "clauses": [
+    "11.4.5 equality operators",
+    "11.4.6 wildcard equality operators"
+   ],
+   "expect": "accept",
+   "differences": {
+    "refused": {
+     "detail": "v:8: Warning: high-impedance state (Z) will be treated as undefined state (X) in this context\ndifferential/independent/expr/case_equality.sv:8: Warning: high-impedance state (Z) will be treated as undefined state (X) in this context\n\n[sv2v] unresolved or high-impedance bit z at $nex$converted.v:22$4"
+    }
+   },
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "result": "refused",
+   "reason": "v:8: Warning: high-impedance state (Z) will be treated as undefined state (X) in this context\ndifferential/independent/expr/case_equality.sv:8: Warning: high-impedance state (Z) will be treated as undefined state (X) in this context\n\n[sv2v] unresolved or high-impedance bit z at $nex$converted.v:22$4",
+   "causes": {
+    "refused": "Unsupported: === with a z digit in a literal (4'b00z0). The two-state model has no z."
+   }
+  },
+  {
+   "fixture": "expr/compare_width",
+   "about": "Comparison operands are sized to the wider side, so an overflow is seen or not.",
+   "clauses": [
+    "11.6.1 rules for expression bit lengths",
+    "11.4.5 equality operators",
+    "11.4.4 relational operators"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 2160,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "expr/compound_assign",
+   "about": "Compound assignment evaluates its right side at the width of the target and wraps.",
+   "clauses": [
+    "11.4.1 assignment operators",
+    "11.4.2 increment and decrement operators",
+    "11.6.1 rules for expression bit lengths"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 8640,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "expr/concat_repl",
+   "about": "Concatenation, replication, nested replication and a concatenation as assignment target.",
+   "clauses": [
+    "11.4.12 concatenation operators",
+    "11.4.12.1 replication operator",
+    "10.7 assignment extension and truncation"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 20520,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "expr/divmod_signed",
+   "about": "Signed division truncates toward zero and the remainder takes the sign of the dividend.",
+   "clauses": [
+    "11.4.3 arithmetic operators",
+    "11.4.3.1 arithmetic expressions with unsigned and signed types"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 15120,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "expr/fill_literals",
+   "about": "Unbased unsized literals take the width of their context.",
+   "clauses": [
+    "5.7.1 integer literal constants",
+    "11.6.1 rules for expression bit lengths",
+    "10.7 assignment extension and truncation"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 60,
+   "observations": 180,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 11700,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 180,
+   "causes": {}
+  },
+  {
+   "fixture": "expr/literal_truncation",
+   "about": "Literals with more digits than their size allows are cut on the left, and shorter ones are padded with zeros.",
+   "clauses": [
+    "5.7.1 integer literal constants"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 60,
+   "observations": 180,
+   "icarus": "as written",
+   "front_end": "slang",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 5760,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 180,
+   "causes": {}
+  },
+  {
+   "fixture": "expr/literals",
+   "about": "Based, signed, truncated, underscored and negated literals.",
+   "clauses": [
+    "5.7.1 integer literal constants",
+    "11.8.1 rules for expression types",
+    "11.3.3 using integer literals in expressions"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 60,
+   "observations": 180,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 20520,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 180,
+   "causes": {}
+  },
+  {
+   "fixture": "expr/logic_ops_value",
+   "about": "Logical operators give one unsigned bit and test the whole operand, not bit 0.",
+   "clauses": [
+    "11.4.7 logical operators",
+    "11.6.1 rules for expression bit lengths"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 3240,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "expr/mixed_sign",
+   "about": "One unsigned operand turns the whole expression unsigned, so signed operands are zero extended.",
+   "clauses": [
+    "11.8.1 rules for expression types",
+    "11.8.2 steps for evaluating an expression",
+    "11.4.4 relational operators"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 12960,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "expr/mul_width",
+   "about": "Products in narrow and wide contexts with mixed signedness.",
+   "clauses": [
+    "11.6.1 rules for expression bit lengths",
+    "11.8.1 rules for expression types",
+    "11.4.3 arithmetic operators"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 31680,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "expr/power_op",
+   "about": "Power operator with unsigned and signed bases, with wrap at the context width.",
+   "clauses": [
+    "11.4.3 arithmetic operators, table 11-4",
+    "11.6.1 rules for expression bit lengths"
+   ],
+   "expect": "accept",
+   "differences": {
+    "refused": {
+     "detail": "[yosys] unsupported binary cell $pow\n[slang] unsupported binary cell $pow\n[slang (single unit)] unsupported binary cell $pow\n[sv2v] unsupported binary cell $pow"
+    }
+   },
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "result": "refused",
+   "reason": "[yosys] unsupported binary cell $pow\n[slang] unsupported binary cell $pow\n[slang (single unit)] unsupported binary cell $pow\n[sv2v] unsupported binary cell $pow",
+   "causes": {
+    "refused": "Unsupported: ** with an operand that is not constant (cell $pow)."
+   }
+  },
+  {
+   "fixture": "expr/precedence",
+   "about": "Operator precedence and associativity without parentheses.",
+   "clauses": [
+    "11.3.2 operator precedence",
+    "11.4.11 conditional operator"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 23040,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "expr/real_constants",
+   "about": "Real parameters converted to integers by rounding, with ties away from zero.",
+   "clauses": [
+    "6.12.1 conversion",
+    "20.5 conversion functions",
+    "6.20.2 value parameters"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 60,
+   "observations": 180,
+   "icarus": "as written",
+   "front_end": "slang",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 14400,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 180,
+   "causes": {}
+  },
+  {
+   "fixture": "expr/reductions",
+   "about": "Reduction operators on whole expressions whose operand is self determined.",
+   "clauses": [
+    "11.4.9 reduction operators",
+    "11.6.1 rules for expression bit lengths"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 5760,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "expr/select_is_unsigned",
+   "about": "A part select of a signed vector is unsigned even if it covers the whole vector.",
+   "clauses": [
+    "11.8.1 rules for expression types",
+    "11.5.1 vector bit-select and part-select addressing"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 22320,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "expr/shift_amount",
+   "about": "Shift amounts are self determined and unsigned, and amounts at or past the width empty the value.",
+   "clauses": [
+    "11.4.10 shift operators",
+    "11.6.1 rules for expression bit lengths"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 23040,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "expr/shift_arith",
+   "about": "The operator >>> replicates the sign only if the whole expression is signed.",
+   "clauses": [
+    "11.4.10 shift operators",
+    "11.8.1 rules for expression types",
+    "11.8.2 steps for evaluating an expression"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 25920,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "expr/size_cast_context",
+   "about": "A widening size cast acts like an assignment to that width, so the carry inside the cast is kept.",
+   "clauses": [
+    "6.24.1 cast operator",
+    "11.6.1 rules for expression bit lengths"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 20520,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "expr/size_casts",
+   "about": "Size, sign and type casts on signed and unsigned values.",
+   "clauses": [
+    "6.24.1 cast operator",
+    "11.8.1 rules for expression types",
+    "6.11 integer data types"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "slang",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 46440,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "expr/ternary_sign",
+   "about": "The unselected branch of a conditional still decides the sign and width of the result.",
+   "clauses": [
+    "11.4.11 conditional operator",
+    "11.8.1 rules for expression types",
+    "11.6.1 rules for expression bit lengths"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 15480,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "expr/unary_widen",
+   "about": "Unary minus and inversion act after the operand is widened to the context.",
+   "clauses": [
+    "11.6.1 rules for expression bit lengths",
+    "11.4.3 arithmetic operators",
+    "11.4.8 bitwise operators",
+    "11.4.7 logical operators"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 60,
+   "observations": 180,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 10080,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 180,
+   "causes": {}
+  },
+  {
+   "fixture": "hierarchy/gate_primitives",
+   "about": "Gate primitives with several inputs, buffers with several outputs and a structural full adder.",
+   "clauses": [
+    "28.4 and, nand, nor, or, xor, and xnor gates",
+    "28.5 buf and not gates"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 60,
+   "observations": 180,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 1260,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 180,
+   "causes": {}
+  },
+  {
+   "fixture": "hierarchy/implicit_nets",
+   "about": "An undeclared name in a port connection or on the left of an assign is a one-bit net.",
+   "clauses": [
+    "6.10 implicit declarations",
+    "23.3.3 port connection rules",
+    "22.8 `default_nettype"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "implicit_nets"
+   ],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 2160,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "hierarchy/inout_pad",
+   "about": "A bidirectional pad between two modules: a register file side and a host side that take turns.",
+   "clauses": [
+    "23.3.3.1 port connection rules for nets with same-direction ports",
+    "6.6.1 wire and tri nets",
+    "23.2.2 port declarations"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "tristate",
+    "nondet"
+   ],
+   "choices": 1,
+   "readings": [],
+   "result": "agree",
+   "known": 2872,
+   "unknown": 8,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "hierarchy/instance_array",
+   "about": "An array of instances takes one bit slice each from a wide connection and shares a scalar one.",
+   "clauses": [
+    "23.3.3.5 connecting module instances to instance arrays",
+    "28.3.6 primitive instance connection list"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 8640,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "hierarchy/interface_function",
+   "about": "Two interface instances passed whole to a crossing module, with a function inside the interface.",
+   "clauses": [
+    "25.3.2 interface example using a named bundle",
+    "25.7 tasks and functions in interfaces"
+   ],
+   "expect": "accept",
+   "differences": {
+    "source unknown, reference known": {
+     "bits": 4,
+     "first": "sample 0, m[0]"
+    },
+    "source and reference differ": {
+     "bits": 164,
+     "first": "sample 1, m[0]"
+    }
+   },
+   "samples": 120,
+   "observations": 360,
+   "icarus": "after sv2v",
+   "front_end": "slang",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 1440,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {
+    "source unknown, reference known": "The next cause, before the first event.",
+    "source and reference differ": "Icarus runs the output of sv2v here, since it does not parse the source. sv2v writes always_comb as always @*, which misses what a called function reads. always_comb includes it (IEEE 1800-2017, 9.2.2.2.1). The reference and the model agree."
+   }
+  },
+  {
+   "fixture": "hierarchy/interface_modports",
+   "about": "A valid/ready producer and consumer joined by an interface with modports and a parameter.",
+   "clauses": [
+    "25.5 modports",
+    "25.3 interface syntax",
+    "25.8 parameterized interfaces"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "after sv2v",
+   "front_end": "slang",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 5385,
+   "unknown": 15,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "hierarchy/name_connections",
+   "about": "Implicit .name and .* connections next to explicit overrides and an open output.",
+   "clauses": [
+    "23.3.2.3 connecting module instance using implicit named port connections (.name)",
+    "23.3.2.4 connecting module instance using wildcard named port connections (.*)"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 5400,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "hierarchy/port_resize",
+   "about": "Port connections of the wrong width are cut or extended, and the sign of the source decides how.",
+   "clauses": [
+    "23.3.3 port connection rules",
+    "10.8 assignment-like contexts",
+    "11.8.1 rules for expression types",
+    "10.7 assignment extension and truncation"
+   ],
+   "expect": "accept",
+   "differences": {
+    "source and reference differ": {
+     "bits": 330,
+     "first": "sample 0, part_into_s[4]"
+    }
+   },
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "slang",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 6120,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {
+    "source and reference differ": "Icarus 12 is wrong on part_into_s and sum_in. A part select is unsigned (IEEE 1800-2017, 11.8.1), and a connection to an input port is an assignment, so that its width is that of the port (10.8, 23.3.3). Verilator, the reference and the model agree."
+   }
+  },
+  {
+   "fixture": "hierarchy/tristate_bus",
+   "about": "An internal bus driven by one of three tristate buffers, exactly one of them enabled.",
+   "clauses": [
+    "28.6 bufif1, bufif0, notif1, and notif0 gates",
+    "6.6.1 wire and tri nets",
+    "11.4.11 conditional operator"
+   ],
+   "expect": "accept",
+   "differences": {
+    "refused": {
+     "detail": "ing: multiple conflicting drivers for tristate_bus.\\bus [3]:\n    port Y[0] of cell $7 ($_TBUF_)\n    port Y[3] of cell $3 ($tribuf)\n    port Y[3] of cell $1 ($tribuf)\n\n[sv2v] sv2v failure or diagnostic: differential/independent/hierarchy/tristate_bus.sv:9:3: Parse error: missing expected `endmodule`\n"
+    }
+   },
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "result": "refused",
+   "reason": "ing: multiple conflicting drivers for tristate_bus.\\bus [3]:\n    port Y[0] of cell $7 ($_TBUF_)\n    port Y[3] of cell $3 ($tribuf)\n    port Y[3] of cell $1 ($tribuf)\n\n[sv2v] sv2v failure or diagnostic: differential/independent/hierarchy/tristate_bus.sv:9:3: Parse error: missing expected `endmodule`\n",
+   "causes": {
+    "refused": "Unsupported: a net with several tri-state drivers of which one comes from an array of bufif gates. The driver check refuses it. No front end reads all three drivers."
+   }
+  },
+  {
+   "fixture": "memory/dual_port",
+   "about": "Two write ports and two read ports; port B has priority when both write the same word.",
+   "clauses": [
+    "7.4.3 operations on arrays",
+    "10.4.2 nonblocking procedural assignments"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "slang",
+   "relaxations": [
+    "nondet"
+   ],
+   "choices": 5,
+   "readings": [],
+   "result": "agree",
+   "known": 2872,
+   "unknown": 8,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "memory/odd_depth",
+   "about": "A six-word memory with a three-bit address: writes past the end vanish and reads there are masked.",
+   "clauses": [
+    "7.4.6 indexing and slicing of arrays",
+    "11.5.2 array and memory addressing"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "nondet"
+   ],
+   "choices": 1,
+   "readings": [],
+   "result": "agree",
+   "known": 4308,
+   "unknown": 12,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "memory/ram_byte_enable",
+   "about": "RAM with four byte enables, written through a loop, and asynchronous read.",
+   "clauses": [
+    "7.4.6 indexing and slicing of arrays",
+    "11.5.2 array and memory addressing"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 14360,
+   "unknown": 40,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "memory/ram_read_first",
+   "about": "Synchronous RAM that returns the old word when it reads the address being written.",
+   "clauses": [
+    "7.4.3 operations on arrays",
+    "10.4.2 nonblocking procedural assignments"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 2880,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "memory/ram_write_first",
+   "about": "Synchronous RAM with new-data read behaviour, once by a blocking write and once by a registered address.",
+   "clauses": [
+    "7.4.3 operations on arrays",
+    "10.4.1 blocking procedural assignments"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 4308,
+   "unknown": 12,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "memory/register_file",
+   "about": "Register file with a hard-wired zero register, two read ports and forwarding of the word being written.",
+   "clauses": [
+    "7.4.3 operations on arrays",
+    "9.2.2.2 combinational logic always_comb procedure"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "events",
+    "nondet"
+   ],
+   "choices": 1,
+   "readings": [],
+   "result": "agree",
+   "known": 6120,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "memory/rom_case_vs_array",
+   "about": "The same table as a constant unpacked array, as a packed parameter and as a case statement.",
+   "clauses": [
+    "10.9.1 array assignment patterns",
+    "6.20.2 value parameters",
+    "11.5.2 array and memory addressing"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 60,
+   "observations": 180,
+   "icarus": "after sv2v",
+   "front_end": "slang",
+   "relaxations": [
+    "nondet"
+   ],
+   "choices": 3,
+   "readings": [],
+   "result": "agree",
+   "known": 3780,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 180,
+   "causes": {}
+  },
+  {
+   "fixture": "memory/two_clock_ram",
+   "about": "A memory written on one clock and read on another, with simultaneous ticks.",
+   "clauses": [
+    "9.4.2 event control",
+    "7.4.3 operations on arrays"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 150,
+   "observations": 450,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "events"
+   ],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 1800,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 450,
+   "causes": {}
+  },
+  {
+   "fixture": "open/async_set_reset",
+   "about": "The classic flip-flop with asynchronous reset and set, where the reset is released under an active set.",
+   "clauses": [
+    "9.4.2 event control",
+    "9.2.2.4 sequential logic always_ff procedure"
+   ],
+   "expect": "open",
+   "differences": {
+    "model denied": {
+     "bits": 6,
+     "first": "(6, 'q', 0)"
+    }
+   },
+   "samples": 150,
+   "observations": 450,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "events"
+   ],
+   "choices": 0,
+   "readings": [
+    "level_controls"
+   ],
+   "result": "denied",
+   "known": 450,
+   "unknown": 0,
+   "looser": 0,
+   "denied": 6,
+   "lean_observations": 450,
+   "causes": {
+    "model denied": "Declared reading level_controls. When rst ends while set is high, the always block sees no event and q stays 0 in a simulator until the next one. The model sets q at once, as a cell with set and reset does."
+   }
+  },
+  {
+   "fixture": "open/comb_loop",
+   "about": "Two gates in a ring form a set/reset latch without any latch statement.",
+   "clauses": [
+    "10.3 continuous assignments",
+    "4.5 SystemVerilog simulation reference algorithm"
+   ],
+   "expect": "refuse",
+   "differences": {},
+   "samples": 100,
+   "observations": 300,
+   "icarus": "as written",
+   "result": "refused",
+   "reason": "'$1', '$3', '$4', '$0'])\n[slang (single unit)] combinational cycle ('nodes are in a cycle', ['$0', '$1', '$3', '$4', '$0'])\n[sv2v] combinational cycle ('nodes are in a cycle', ['$not$converted.v:11$2', '$or$converted.v:12$3', '$not$converted.v:12$4', '$or$converted.v:11$1', '$not$converted.v:11$2'])",
+   "causes": {}
+  },
+  {
+   "fixture": "open/conditional_x_merge",
+   "about": "A conditional with an unknown condition merges its branches bit by bit, and logic with x keeps controlled bits.",
+   "clauses": [
+    "11.4.11 conditional operator",
+    "11.4.8 bitwise operators",
+    "11.4.7 logical operators"
+   ],
+   "expect": "open",
+   "differences": {
+    "unknown in the source, fixed in the model": {
+     "bits": 786,
+     "first": "(0, 'eq', 0)"
+    }
+   },
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "nondet"
+   ],
+   "choices": 4,
+   "readings": [],
+   "result": "unknown in the source, fixed in the model",
+   "known": 2454,
+   "unknown": 5106,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {
+    "unknown in the source, fixed in the model": "An unknown net has one value at a time in the model, whoever reads it. So u ^ u is 0 and {u, a} == {u, b} is a == b, where a four-state simulator forgets the relation and shows x (IEEE 1800-2017, 11.4.5)."
+   }
+  },
+  {
+   "fixture": "open/divide_by_zero",
+   "about": "Division and remainder by an input that can be zero.",
+   "clauses": [
+    "11.4.3 arithmetic operators"
+   ],
+   "expect": "open",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "nondet"
+   ],
+   "choices": 2,
+   "readings": [],
+   "result": "agree",
+   "known": 3960,
+   "unknown": 360,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "open/if_on_x",
+   "about": "An if on an unknown register takes its else branch, although hardware may take either.",
+   "clauses": [
+    "12.4 conditional if-else statement",
+    "12.5 case statement",
+    "11.4.5 equality operators"
+   ],
+   "expect": "open",
+   "differences": {
+    "source known, reference unknown": {
+     "bits": 89,
+     "first": "sample 0, y_case[0]"
+    },
+    "model denied": {
+     "bits": 37,
+     "first": "(0, 'known', 0)"
+    }
+   },
+   "samples": 80,
+   "observations": 240,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "nondet"
+   ],
+   "choices": 1,
+   "readings": [],
+   "result": "denied",
+   "known": 2160,
+   "unknown": 0,
+   "looser": 220,
+   "denied": 118,
+   "lean_observations": 240,
+   "causes": {
+    "source known, reference unknown": "IEEE 1800-2017, 12.4 and 12.5: an x condition takes the else branch and the default item. The reference marks these bits as open on purpose, since they depend on the start value of mode.",
+    "model denied": "IEEE 1800-2017, 12.4 and 12.5: an x condition takes the else branch and the default item. The start value of mode is 0 or 1 in the model and never x. So `mode === 1'b1 || mode === 1'b0` is always 1, where a simulator shows 0 until mode is loaded."
+   }
+  },
+  {
+   "fixture": "open/incomplete_sensitivity",
+   "about": "A combinational-looking block whose sensitivity list lacks one of its inputs.",
+   "clauses": [
+    "9.4.2 event control",
+    "9.4.2.2 implicit event_expression list",
+    "9.2.2.1 general purpose always procedure"
+   ],
+   "expect": "refuse",
+   "differences": {
+    "accepted": {
+     "detail": "The simulated design holds an old y when only b changes, while synthesis builds a multiplexer; the two differ."
+    },
+    "model denied": {
+     "bits": 159,
+     "first": "(6, 'y', 0)"
+    }
+   },
+   "samples": 100,
+   "observations": 300,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "full_sensitivity"
+   ],
+   "choices": 0,
+   "readings": [
+    "full_sensitivity"
+   ],
+   "result": "denied",
+   "known": 1200,
+   "unknown": 0,
+   "looser": 0,
+   "denied": 159,
+   "lean_observations": 300,
+   "causes": {
+    "accepted": "Accepted only under the declared reading full_sensitivity. Without --full-sensitivity the design is refused.",
+    "model denied": "That reading: the model follows b at once, the simulator waits for a or s (IEEE 1800-2017, 9.4.2)."
+   }
+  },
+  {
+   "fixture": "open/intra_delay",
+   "about": "Delays in an assign and inside a clocked block, which synthesis has to ignore or refuse.",
+   "clauses": [
+    "9.4.1 delay control",
+    "9.4.5 intra-assignment timing controls",
+    "10.3.3 continuous assignment delays"
+   ],
+   "expect": "refuse",
+   "differences": {
+    "accepted": {
+     "detail": "Synthesis drops delays; the two versions agree only if every delay ends well inside the clock phase, which the source does not say."
+    }
+   },
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "zero_delay"
+   ],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 4308,
+   "unknown": 12,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {
+    "accepted": "Accepted only under the option --zero-delay, which drops delays. Without it the design is refused."
+   }
+  },
+  {
+   "fixture": "open/inverter_loop",
+   "about": "A net that depends on its own inversion while an input is high.",
+   "clauses": [
+    "10.3 continuous assignments",
+    "9.2.2.2 combinational logic always_comb procedure"
+   ],
+   "expect": "refuse",
+   "differences": {},
+   "samples": 60,
+   "observations": 180,
+   "icarus": "as written",
+   "result": "refused",
+   "reason": ":5$1'])\n[slang] combinational cycle ('nodes are in a cycle', ['$0', '$1', '$0'])\n[slang (single unit)] combinational cycle ('nodes are in a cycle', ['$0', '$1', '$0'])\n[sv2v] combinational cycle ('nodes are in a cycle', ['$not$converted.v:11$1', '$ternary$converted.v:11$2', '$not$converted.v:11$1'])",
+   "causes": {}
+  },
+  {
+   "fixture": "open/no_reset_counter",
+   "about": "A counter with neither reset nor initial value, beside a register that becomes known by loading.",
+   "clauses": [
+    "6.8 variable declarations",
+    "11.4.3 arithmetic operators",
+    "9.2.2.4 sequential logic always_ff procedure"
+   ],
+   "expect": "open",
+   "differences": {},
+   "samples": 60,
+   "observations": 180,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 692,
+   "unknown": 748,
+   "looser": 0,
+   "lean_observations": 180,
+   "causes": {}
+  },
+  {
+   "fixture": "open/out_of_range_read",
+   "about": "Bit, part and word selects whose index can leave the declared range.",
+   "clauses": [
+    "11.5.1 vector bit-select and part-select addressing",
+    "11.5.2 array and memory addressing",
+    "7.4.6 indexing and slicing of arrays"
+   ],
+   "expect": "open",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "nondet"
+   ],
+   "choices": 3,
+   "readings": [],
+   "result": "agree",
+   "known": 1470,
+   "unknown": 1050,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "open/race_blocking",
+   "about": "Two clocked processes, one writing a variable with a blocking assignment that the other reads.",
+   "clauses": [
+    "4.7 nondeterminism",
+    "4.8 race conditions",
+    "10.4.1 blocking procedural assignments"
+   ],
+   "expect": "refuse",
+   "differences": {
+    "source known, reference unknown": {
+     "bits": 221,
+     "first": "sample 3, y[0]"
+    },
+    "accepted": {
+     "detail": "The order of the two processes at one edge is not defined, so y may get the old or the new t."
+    },
+    "model denied": {
+     "bits": 316,
+     "first": "(10, 'y', 1)"
+    }
+   },
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "edge_order"
+   ],
+   "choices": 0,
+   "readings": [
+    "edge_order"
+   ],
+   "result": "denied",
+   "known": 2872,
+   "unknown": 8,
+   "looser": 0,
+   "denied": 316,
+   "lean_observations": 360,
+   "causes": {
+    "source known, reference unknown": "The order of the two processes is open (IEEE 1800-2017, 4.7). Icarus chooses one, the reference none.",
+    "accepted": "Accepted only under the declared reading edge_order. Without --edge-order the design is refused.",
+    "model denied": "That reading: y gets the value of t from before the edge. Icarus runs the other process first."
+   }
+  },
+  {
+   "fixture": "open/star_function_hidden",
+   "about": "always @* does not see the module signals that only the called function reads.",
+   "clauses": [
+    "9.4.2.2 implicit event_expression list",
+    "9.2.2.2.2 always_comb compared to always @*"
+   ],
+   "expect": "refuse",
+   "differences": {
+    "accepted": {
+     "detail": "The implicit list holds only a, so y keeps an old value when only m changes; synthesis would build y = a & m."
+    },
+    "model denied": {
+     "bits": 153,
+     "first": "(21, 'y', 1)"
+    }
+   },
+   "samples": 80,
+   "observations": 240,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "full_sensitivity"
+   ],
+   "choices": 0,
+   "readings": [
+    "full_sensitivity"
+   ],
+   "result": "denied",
+   "known": 960,
+   "unknown": 0,
+   "looser": 0,
+   "denied": 153,
+   "lean_observations": 240,
+   "causes": {
+    "accepted": "Accepted only under the declared reading full_sensitivity. Without --full-sensitivity the design is refused.",
+    "model denied": "That reading: the model follows m at once. `always @*` does not see m, which only the called function reads (IEEE 1800-2017, 9.2.2.2.2)."
+   }
+  },
+  {
+   "fixture": "open/tristate_output",
+   "about": "A top-level output that floats when it is not enabled, and an internal bus with an idle state.",
+   "clauses": [
+    "6.6.1 wire and tri nets",
+    "11.4.11 conditional operator",
+    "6.3.1 logic values"
+   ],
+   "expect": "open",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "tristate",
+    "nondet"
+   ],
+   "choices": 9,
+   "readings": [],
+   "result": "agree",
+   "known": 1578,
+   "unknown": 1302,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "open/two_drivers",
+   "about": "Two continuous assignments drive one net and can disagree.",
+   "clauses": [
+    "6.6.1 wire and tri nets",
+    "6.5 nets and variables"
+   ],
+   "expect": "refuse",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "result": "refused",
+   "reason": "conflicting drivers for two_drivers.\\a [2]:\n    module input a[2]\n    module input b[2]\nWarning: multiple conflicting drivers for two_drivers.\\a [1]:\n    module input a[1]\n    module input b[1]\nWarning: multiple conflicting drivers for two_drivers.\\a [0]:\n    module input a[0]\n    module input b[0]\n",
+   "causes": {}
+  },
+  {
+   "fixture": "open/two_processes_one_var",
+   "about": "One register written by two clocked processes with nonblocking assignments.",
+   "clauses": [
+    "9.2.2.4 sequential logic always_ff procedure",
+    "4.8 race conditions",
+    "4.7 nondeterminism"
+   ],
+   "expect": "refuse",
+   "differences": {
+    "source known, reference unknown": {
+     "bits": 82,
+     "first": "sample 5, q[0]"
+    }
+   },
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "result": "refused",
+   "reason": " [1]:\n    port Q[1] of cell $auto$ff.cc:266:slice$15 ($sdffe)\n    port Q[1] of cell $auto$ff.cc:266:slice$16 ($dffe)\nWarning: multiple conflicting drivers for two_processes_one_var.\\q [0]:\n    port Q[0] of cell $auto$ff.cc:266:slice$15 ($sdffe)\n    port Q[0] of cell $auto$ff.cc:266:slice$16 ($dffe)\n",
+   "causes": {
+    "source known, reference unknown": "The last update depends on the order of the processes (IEEE 1800-2017, 4.7). Icarus chooses one, the reference none. The translator refuses the design, as expected."
+   }
+  },
+  {
+   "fixture": "open/uninit_memory",
+   "about": "A memory without initial contents, read before all its words have been written.",
+   "clauses": [
+    "6.8 variable declarations",
+    "7.4.3 operations on arrays",
+    "table 6-7 default initial values"
+   ],
+   "expect": "open",
+   "differences": {},
+   "samples": 100,
+   "observations": 300,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 1516,
+   "unknown": 884,
+   "looser": 0,
+   "lean_observations": 300,
+   "causes": {}
+  },
+  {
+   "fixture": "open/x_assigned",
+   "about": "A decoder that gives x on purpose for the codes that should not occur.",
+   "clauses": [
+    "5.7.1 integer literal constants",
+    "12.5 case statement",
+    "11.4.11 conditional operator"
+   ],
+   "expect": "open",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "nondet"
+   ],
+   "choices": 2,
+   "readings": [],
+   "result": "agree",
+   "known": 3825,
+   "unknown": 495,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "param/generate_chain",
+   "about": "A ripple adder and a parity chain built by generate for with references into neighbouring blocks.",
+   "clauses": [
+    "27.4 loop generate constructs",
+    "23.6 hierarchical names"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 4680,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "param/generate_if_case",
+   "about": "Generate if and case choose hardware, and the branch not taken may hold code that would not fit.",
+   "clauses": [
+    "27.5 conditional generate constructs",
+    "27.6 external names for unnamed generate blocks"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 11520,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "param/genvar_arith",
+   "about": "Genvar arithmetic: a doubling step, nested loops and a reduction tree in one flat vector.",
+   "clauses": [
+    "27.4 loop generate constructs",
+    "11.5.1 vector bit-select and part-select addressing"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 19800,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "param/macros",
+   "about": "Text macros with arguments, unprotected by parentheses, plus conditional compilation.",
+   "clauses": [
+    "22.5.1 `define",
+    "22.5.2 `undef",
+    "22.6 `ifdef, `else, `elsif, `endif, `ifndef"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 14400,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "param/overrides",
+   "about": "Parameters set by name, by position and by defparam, with a derived localparam and a derived parameter.",
+   "clauses": [
+    "23.10 overriding module parameters",
+    "23.10.1 defparam statement",
+    "6.20.4 local parameters"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 28800,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "param/package_use",
+   "about": "Constants, types and functions from packages, by wildcard import, explicit import and scope operator.",
+   "clauses": [
+    "26.3 referencing data in packages",
+    "26.2 package declarations",
+    "6.18 user-defined types"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "slang",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 7200,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "param/param_types",
+   "about": "An untyped parameter takes the size and sign of its value, a typed one converts the value.",
+   "clauses": [
+    "6.20.2 value parameters",
+    "23.10 overriding module parameters",
+    "11.8.1 rules for expression types"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 60,
+   "observations": 180,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 23400,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 180,
+   "causes": {}
+  },
+  {
+   "fixture": "param/recursive_module",
+   "about": "A module that instantiates itself with a smaller width to count ones.",
+   "clauses": [
+    "27.5 conditional generate constructs",
+    "23.3.2 module instantiation syntax"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 1440,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "param/type_parameter",
+   "about": "A module with a type parameter, used with an unsigned, a signed and a struct type.",
+   "clauses": [
+    "6.20.3 type parameters",
+    "23.10 overriding module parameters",
+    "20.6.2 expression size system function"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 80,
+   "observations": 240,
+   "icarus": "as written",
+   "front_end": "slang",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 18000,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 240,
+   "causes": {}
+  },
+  {
+   "fixture": "process/blocking_order",
+   "about": "Blocking temporaries in a clocked block, read after the write in one place and before it in another.",
+   "clauses": [
+    "10.4.1 blocking procedural assignments",
+    "10.4.2 nonblocking procedural assignments",
+    "4.6 determinism"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 8616,
+   "unknown": 24,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "process/comb_chain",
+   "about": "Combinational blocks and assigns written in reverse order of their data flow.",
+   "clauses": [
+    "9.2.2.2 combinational logic always_comb procedure",
+    "10.3 continuous assignments",
+    "4.5 SystemVerilog simulation reference algorithm"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 3240,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "process/comb_function_read",
+   "about": "always_comb is sensitive to the module signals that a called function reads.",
+   "clauses": [
+    "9.2.2.2.1 implicit always_comb sensitivities",
+    "9.2.2.2.2 always_comb compared to always @*"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 1440,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "process/comb_reassign",
+   "about": "One combinational block that reads and rewrites its own variables several times.",
+   "clauses": [
+    "10.4.1 blocking procedural assignments",
+    "9.2.2.2 combinational logic always_comb procedure"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 4680,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "process/last_nba_wins",
+   "about": "Several nonblocking assignments to one register in one block: the last one executed wins for each bit.",
+   "clauses": [
+    "10.4.2 nonblocking procedural assignments",
+    "4.6 determinism"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 2872,
+   "unknown": 8,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "process/latch_enable",
+   "about": "Transparent latches, one with an enable and one with a clear, feeding a flip-flop.",
+   "clauses": [
+    "9.2.2.3 latched logic always_latch procedure",
+    "9.2.2.4 sequential logic always_ff procedure"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "latches",
+    "events"
+   ],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 4256,
+   "unknown": 64,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "process/latch_missing_case",
+   "about": "A combinational block that leaves an output unassigned in some cases, so that output is a latch.",
+   "clauses": [
+    "9.2.2.1 general purpose always procedure",
+    "12.5 case statement"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "latches"
+   ],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 1800,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "process/loop_index_shared",
+   "about": "A loop writes registers through blocking and nonblocking assignments, so one is a wire chain and one a shift.",
+   "clauses": [
+    "10.4.1 blocking procedural assignments",
+    "10.4.2 nonblocking procedural assignments",
+    "12.7.1 the for-loop"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 5385,
+   "unknown": 15,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "process/nba_index_time",
+   "about": "The index and right side of a nonblocking write are evaluated when the statement runs, not when the update lands.",
+   "clauses": [
+    "10.4.2 nonblocking procedural assignments",
+    "4.9.4 nonblocking assignment"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 6462,
+   "unknown": 18,
+   "looser": 36,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "process/nba_swap",
+   "about": "Nonblocking assignments swap two registers and rotate a third without a temporary.",
+   "clauses": [
+    "10.4.2 nonblocking procedural assignments",
+    "4.9.4 nonblocking assignment"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 4308,
+   "unknown": 12,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "select/array_patterns",
+   "about": "Assignment patterns fill unpacked arrays from left to right in their declared order.",
+   "clauses": [
+    "10.9.1 array assignment patterns",
+    "7.6 array assignments",
+    "7.4.2 unpacked arrays"
+   ],
+   "expect": "accept",
+   "differences": {
+    "Icarus rejects the source": {
+     "detail": "iverilog exited 2: /home/claude/wt/v2/build/tmpgckla8zm/select/array_patterns/plain.v:29: syntax error\n/home/claude/wt/v2/build/tmpgckla8zm/select/array_patterns/plain.v:28: error: Syntax error in continuous assignment\n"
+    }
+   },
+   "samples": 120,
+   "observations": 360,
+   "icarus": "rejected",
+   "front_end": "slang",
+   "relaxations": [
+    "nondet"
+   ],
+   "choices": 4,
+   "readings": [],
+   "result": "agree",
+   "known": 1920,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {
+    "Icarus rejects the source": "Icarus 12 parses neither the assignment pattern nor what sv2v makes of it. The reference alone judges the model, at the sample before each edge."
+   }
+  },
+  {
+   "fixture": "select/array_queries",
+   "about": "Array query functions drive loop bounds over vectors with unusual ranges.",
+   "clauses": [
+    "20.7 array querying functions",
+    "20.6.2 expression size system function"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 80,
+   "observations": 240,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 5760,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 240,
+   "causes": {}
+  },
+  {
+   "fixture": "select/ascending_vec",
+   "about": "A vector declared [0:7] keeps its leftmost bit most significant in arithmetic and slices.",
+   "clauses": [
+    "7.4.1 packed arrays",
+    "6.9.1 specifying vectors",
+    "11.5.1 vector bit-select and part-select addressing"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "nondet"
+   ],
+   "choices": 1,
+   "readings": [],
+   "result": "agree",
+   "known": 10800,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "select/index_width",
+   "about": "Index arithmetic is self determined: a sized sum wraps, an unsized one does not.",
+   "clauses": [
+    "11.5.1 vector bit-select and part-select addressing",
+    "11.6.1 rules for expression bit lengths"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "nondet"
+   ],
+   "choices": 2,
+   "readings": [],
+   "result": "agree",
+   "known": 1800,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "select/indexed_parts",
+   "about": "Indexed part selects up and down on descending and ascending vectors.",
+   "clauses": [
+    "11.5.1 vector bit-select and part-select addressing",
+    "7.4.1 packed arrays"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "nondet"
+   ],
+   "choices": 4,
+   "readings": [],
+   "result": "agree",
+   "known": 14400,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "select/offset_ranges",
+   "about": "Vectors with ranges that do not start at zero, one with negative bounds.",
+   "clauses": [
+    "6.9.1 specifying vectors",
+    "7.4.1 packed arrays",
+    "11.5.1 vector bit-select and part-select addressing"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "nondet"
+   ],
+   "choices": 2,
+   "readings": [],
+   "result": "agree",
+   "known": 8280,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "select/packed_multi",
+   "about": "Two- and three-dimensional packed arrays: element, slice, bit and whole-vector access.",
+   "clauses": [
+    "7.4.1 packed arrays",
+    "7.4.5 multidimensional arrays",
+    "7.4.6 indexing and slicing of arrays"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "after sv2v",
+   "front_end": "slang",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 36360,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "select/swap_lhs",
+   "about": "Selects on both sides of clocked assignments: rotate, swap and a dynamic nibble write.",
+   "clauses": [
+    "10.4.2 nonblocking procedural assignments",
+    "11.4.12 concatenation operators",
+    "11.5.1 vector bit-select and part-select addressing"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "slang",
+   "relaxations": [
+    "nondet"
+   ],
+   "choices": 5,
+   "readings": [],
+   "result": "agree",
+   "known": 6103,
+   "unknown": 17,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "select/unpacked_multi",
+   "about": "Two-dimensional unpacked register array with full reset, written at one element and read at another.",
+   "clauses": [
+    "7.4.2 unpacked arrays",
+    "7.4.5 multidimensional arrays",
+    "7.4.6 indexing and slicing of arrays"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "slang",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 4308,
+   "unknown": 12,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "select/write_out_of_range",
+   "about": "Writes to bits that do not exist are dropped, and a part select writes only its bits in range.",
+   "clauses": [
+    "11.5.1 vector bit-select and part-select addressing"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "slang",
+   "relaxations": [
+    "nondet"
+   ],
+   "choices": 2,
+   "readings": [],
+   "result": "agree",
+   "known": 10800,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "subprogram/clocked_task",
+   "about": "A task called from a clocked block makes nonblocking updates to module registers.",
+   "clauses": [
+    "13.3 tasks",
+    "10.4.2 nonblocking procedural assignments"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 5026,
+   "unknown": 14,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "subprogram/const_recursion",
+   "about": "Recursive automatic functions evaluated on constants to size and fill the design.",
+   "clauses": [
+    "13.4.3 constant functions",
+    "13.4.2 static and automatic functions",
+    "6.20.4 local parameters"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 60,
+   "observations": 180,
+   "icarus": "as written",
+   "front_end": "slang",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 8640,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 180,
+   "causes": {}
+  },
+  {
+   "fixture": "subprogram/function_basics",
+   "about": "Functions truncate and extend arguments, return through their name or return, and keep the declared sign.",
+   "clauses": [
+    "13.4 functions",
+    "13.4.1 return values and void functions",
+    "13.5 subroutine calls and argument passing"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "slang",
+   "relaxations": [
+    "nondet"
+   ],
+   "choices": 2,
+   "readings": [],
+   "result": "agree",
+   "known": 21600,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "subprogram/function_loop_accum",
+   "about": "A function that uses its own name as accumulator inside a loop, with local variables.",
+   "clauses": [
+    "13.4.1 return values and void functions",
+    "13.4.2 static and automatic functions"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 8640,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "subprogram/runtime_recursion",
+   "about": "A recursive function called on a signal with a constant depth argument.",
+   "clauses": [
+    "13.4.2 static and automatic functions"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "slang",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 4320,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "subprogram/side_variables",
+   "about": "Void functions and tasks that read and write module variables directly.",
+   "clauses": [
+    "13.4.1 return values and void functions",
+    "13.3 tasks",
+    "10.4.1 blocking procedural assignments"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 3240,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "subprogram/task_arguments",
+   "about": "Task output and inout arguments are copied out at the end of the call, in order.",
+   "clauses": [
+    "13.3 tasks",
+    "13.5.1 pass by value",
+    "13.5 subroutine calls and argument passing"
+   ],
+   "expect": "accept",
+   "differences": {
+    "refused": {
+     "detail": "ependent/subprogram/task_arguments.sv:15: ERROR: unsupported language feature\nERROR: Design elaboration failed; see full log for details\n\n[sv2v] Yosys does not copy an inout argument in (differential/independent/subprogram/task_arguments.sv: task automatic order(inout logic); use the slang front end"
+    }
+   },
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "result": "refused",
+   "reason": "ependent/subprogram/task_arguments.sv:15: ERROR: unsupported language feature\nERROR: Design elaboration failed; see full log for details\n\n[sv2v] Yosys does not copy an inout argument in (differential/independent/subprogram/task_arguments.sv: task automatic order(inout logic); use the slang front end",
+   "causes": {
+    "refused": "Unsupported: an inout argument of a task. Yosys does not copy it in (IEEE 1800-2017, 13.5) slang does not support it, and sv2v turns it into an output."
+   }
+  },
+  {
+   "fixture": "system/alu_flags",
+   "about": "ALU with carry, overflow, zero and sign flags, and a signed and an unsigned less-than.",
+   "clauses": [
+    "11.4.12 concatenation operators",
+    "11.4.4 relational operators",
+    "11.4.10 shift operators"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 4320,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "system/arbiters",
+   "about": "A fixed-priority arbiter by two's complement and a round-robin arbiter with a rotating mask.",
+   "clauses": [
+    "11.4.8 bitwise operators",
+    "11.4.3 arithmetic operators",
+    "12.7.1 the for-loop"
+   ],
+   "expect": "accept",
+   "differences": {
+    "unknown in the source, fixed in the model": {
+     "bits": 1,
+     "first": "(0, 'rr', 2)"
+    }
+   },
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "unknown in the source, fixed in the model",
+   "known": 2879,
+   "unknown": 1,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {
+    "unknown in the source, fixed in the model": "One bit before the first reset. mask is unknown but has one value, and rr does not depend on it for this request. A four-state simulator forgets the relation and shows x."
+   }
+  },
+  {
+   "fixture": "system/async_fifo",
+   "about": "Dual-clock FIFO with Gray pointers and two-stage synchronisers.",
+   "clauses": [
+    "9.4.2 event control",
+    "7.4.3 operations on arrays"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 200,
+   "observations": 600,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "events"
+   ],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 3600,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 600,
+   "causes": {}
+  },
+  {
+   "fixture": "system/barrel_lzc",
+   "about": "Rotator built in logarithmic stages, a rotate by a doubled vector and a leading-zero counter.",
+   "clauses": [
+    "11.4.10 shift operators",
+    "11.4.12 concatenation operators",
+    "11.5.1 vector bit-select and part-select addressing"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 13320,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "system/booth_mul",
+   "about": "Combinational radix-4 Booth multiplier for signed operands.",
+   "clauses": [
+    "11.8.1 rules for expression types",
+    "11.4.12 concatenation operators",
+    "12.7.1 the for-loop"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 5760,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "system/deserialiser",
+   "about": "Serial to parallel converter, MSB first, with a frame marker, a bit counter and a held output word.",
+   "clauses": [
+    "11.4.12 concatenation operators",
+    "10.4.2 nonblocking procedural assignments"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 160,
+   "observations": 480,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 3354,
+   "unknown": 6,
+   "looser": 0,
+   "lean_observations": 480,
+   "causes": {}
+  },
+  {
+   "fixture": "system/fixed_point",
+   "about": "Q4.4 signed multiply with rounding half up, truncation and a leaky integrator.",
+   "clauses": [
+    "11.4.10 shift operators",
+    "11.8.1 rules for expression types",
+    "11.6.1 rules for expression bit lengths"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 15828,
+   "unknown": 12,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "system/fsm_onehot",
+   "about": "One-hot sequence detector for 1011 with overlap, written with reversed case and parameters as indices.",
+   "clauses": [
+    "12.5.2 constant expression in case statement",
+    "6.20.4 local parameters"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 2154,
+   "unknown": 6,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "system/fsm_two_process",
+   "about": "Mealy and Moore outputs of a state machine with an enum state, a next-state block and defaults.",
+   "clauses": [
+    "6.19 enumerations",
+    "12.5 case statement",
+    "9.2.2.2 combinational logic always_comb procedure"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "events"
+   ],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 1800,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "system/gray_counter",
+   "about": "A Gray counter with its binary shadow and a converter back.",
+   "clauses": [
+    "11.4.8 bitwise operators",
+    "11.4.10 shift operators",
+    "11.4.9 reduction operators"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 4668,
+   "unknown": 12,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "system/lfsr_crc",
+   "about": "A maximal-length Galois LFSR and a CRC-8 that takes one byte per clock through a loop.",
+   "clauses": [
+    "12.7.1 the for-loop",
+    "11.4.12 concatenation operators",
+    "13.4 functions"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "slang",
+   "relaxations": [
+    "events"
+   ],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 5760,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "system/pipeline_stall",
+   "about": "Three-stage pipeline with stall and flush, valid bits and data that travels with them.",
+   "clauses": [
+    "10.4.2 nonblocking procedural assignments",
+    "9.2.2.4 sequential logic always_ff procedure"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 4308,
+   "unknown": 12,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "system/pwm_debounce",
+   "about": "PWM whose compare value loads only at the wrap, and a debouncer that needs three equal samples.",
+   "clauses": [
+    "9.2.2.4 sequential logic always_ff procedure",
+    "11.4.4 relational operators"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 180,
+   "observations": 540,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 2695,
+   "unknown": 5,
+   "looser": 0,
+   "lean_observations": 540,
+   "causes": {}
+  },
+  {
+   "fixture": "system/restoring_divider",
+   "about": "Combinational restoring divider unrolled in a loop, with a defined answer for a zero divisor.",
+   "clauses": [
+    "12.7.1 the for-loop",
+    "11.6.1 rules for expression bit lengths",
+    "11.4.4 relational operators"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 6120,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "system/saturating_math",
+   "about": "Signed saturating add and subtract, unsigned saturating add and absolute value.",
+   "clauses": [
+    "11.4.12 concatenation operators",
+    "11.8.1 rules for expression types",
+    "11.6.1 rules for expression bit lengths"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 11880,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "system/shift_add_mul",
+   "about": "Sequential shift-and-add multiplier with start, busy and done.",
+   "clauses": [
+    "11.4.12 concatenation operators",
+    "11.6.1 rules for expression bit lengths"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 200,
+   "observations": 600,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "events"
+   ],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 10800,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 600,
+   "causes": {}
+  },
+  {
+   "fixture": "system/skid_buffer",
+   "about": "Two-entry skid buffer with registered ready on a valid/ready stream.",
+   "clauses": [
+    "9.2.2.4 sequential logic always_ff procedure",
+    "10.4.2 nonblocking procedural assignments"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 3590,
+   "unknown": 10,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "system/sync_fifo",
+   "about": "Five-word FIFO with wrapping pointers, a count and simultaneous push and pop.",
+   "clauses": [
+    "7.4.3 operations on arrays",
+    "10.4.2 nonblocking procedural assignments"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 180,
+   "observations": 540,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "events",
+    "nondet"
+   ],
+   "choices": 1,
+   "readings": [],
+   "result": "agree",
+   "known": 4860,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 540,
+   "causes": {}
+  },
+  {
+   "fixture": "system/uart_tx",
+   "about": "Serial transmitter with a divided bit rate, start, eight data bits LSB first, odd parity and stop.",
+   "clauses": [
+    "9.2.2.4 sequential logic always_ff procedure",
+    "11.4.12 concatenation operators"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 200,
+   "observations": 600,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [
+    "events"
+   ],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 1200,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 600,
+   "causes": {}
+  },
+  {
+   "fixture": "system/updown_counter",
+   "about": "Up/down counter that saturates at both ends next to a modulo-10 counter with carry out.",
+   "clauses": [
+    "11.4.3 arithmetic operators",
+    "9.2.2.4 sequential logic always_ff procedure"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 160,
+   "observations": 480,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 3832,
+   "unknown": 8,
+   "looser": 0,
+   "lean_observations": 480,
+   "causes": {}
+  },
+  {
+   "fixture": "types/enum_values",
+   "about": "Enumerations whose members continue from the last explicit value, with a signed and a sized base.",
+   "clauses": [
+    "6.19 enumerations",
+    "6.19.3 enumerated types in type-checking and expressions"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 60,
+   "observations": 180,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 3060,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 180,
+   "causes": {}
+  },
+  {
+   "fixture": "types/packed_union",
+   "about": "A packed union gives several views of the same bits.",
+   "clauses": [
+    "7.3.1 packed unions",
+    "7.2.1 packed structures"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "after sv2v",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 9000,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "types/signed_struct",
+   "about": "Signed members keep their sign in expressions while the packed struct as a whole follows its own declaration.",
+   "clauses": [
+    "7.2.1 packed structures",
+    "11.8.1 rules for expression types"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 29520,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "types/struct_array_mem",
+   "about": "A small table of packed structs with writes to a single member.",
+   "clauses": [
+    "7.2.1 packed structures",
+    "7.4.2 unpacked arrays",
+    "7.4.6 indexing and slicing of arrays"
+   ],
+   "expect": "accept",
+   "differences": {
+    "source known, reference unknown": {
+     "bits": 3,
+     "first": "sample 0, found[0]"
+    }
+   },
+   "samples": 160,
+   "observations": 480,
+   "icarus": "after sv2v",
+   "front_end": "slang",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 2877,
+   "unknown": 3,
+   "looser": 3,
+   "lean_observations": 480,
+   "causes": {
+    "source known, reference unknown": "IEEE 1800-2017, 12.4 and 12.5: an x condition takes the else branch and the default item. Three bits before the first reset. The model leaves them open."
+   }
+  },
+  {
+   "fixture": "types/struct_layout",
+   "about": "The first member of a packed struct is the most significant, also when structs nest.",
+   "clauses": [
+    "7.2.1 packed structures",
+    "10.9.2 structure assignment patterns",
+    "11.5.1 vector bit-select and part-select addressing"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "after sv2v",
+   "front_end": "slang",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 20520,
+   "unknown": 0,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  },
+  {
+   "fixture": "types/struct_ports",
+   "about": "Packed structs as top-level ports, held in a register and compared as a whole.",
+   "clauses": [
+    "7.2.1 packed structures",
+    "23.2.2 port declarations",
+    "6.18 user-defined types"
+   ],
+   "expect": "accept",
+   "differences": {},
+   "samples": 120,
+   "observations": 360,
+   "icarus": "as written",
+   "front_end": "yosys",
+   "relaxations": [],
+   "choices": 0,
+   "readings": [],
+   "result": "agree",
+   "known": 5744,
+   "unknown": 16,
+   "looser": 0,
+   "lean_observations": 360,
+   "causes": {}
+  }
+ ]
+}

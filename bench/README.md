@@ -204,6 +204,20 @@ parameter or an enumeration, so `localparam logic [7:0] ones = '1` became 1. Suc
 sources now go through slang. This did not change the four disagreements in the held-out
 set. They may be wrong models. Nobody opened them, so their cause is not known.
 
+**Later, on December 26,** the set was spent and the four were opened. A run on all 554 modules gave the same
+totals, 228 of 294 and these four. One was a wrong model:
+
+| Design | Cause | Who was right | Now |
+|---|---|---|---|
+| `Verilog_ASIC_Design:RegisterFile` | A memory with words `[0:63]` and byte writes `mem[a][8*i +: 8]`. Yosys counts the bits of such a write from the other end, and swaps the bytes. | Icarus and Verilator. By 11.5.1 of IEEE 1800-2017, bit 0 is the leftmost. **The model was wrong.** | Such sources go to slang. |
+| `apple2efpga:jt6805_ctrl` | The microcode is read from `6805.uc`. The model had it. The tool only listed images with usual endings such as `.hex`, so the harness did not give this file to the simulators, and their memory stayed empty. | The model | Every operand of `$readmem` is listed and hashed. |
+| `apple2efpga:jt6805` | The same, as it contains `jt6805_ctrl` | The model | The same |
+| `apple2efpga:jtframe_6805mcu` | The same, as it contains `jt6805` | The model | The same |
+
+All four now agree. The table above keeps the numbers of its day. Smallest tests of both causes:
+`test_part_of_an_upward_memory_word` and `test_memory_images_of_any_name_are_recorded` in
+[test_fidelity.py](../tests/test_fidelity.py).
+
 ### Rules of interfaces
 
 `--rules` writes a checker for each recognized interface. The tool then proves each rule,

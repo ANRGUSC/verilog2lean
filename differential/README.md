@@ -38,3 +38,50 @@ All four executions agreed on all sampled outputs. Both runs used `LEAN_NUM_THRE
 |---|---:|---:|---:|
 | [Interpreter](eval.json) | 13.961 s | 8.431 s | 479,496 KiB |
 | [Native](native.json) | 20.575 s | 0.742 s | 534,052 KiB |
+
+## Independent fixtures
+
+```sh
+python3 -m differential.independent --report build/independent.json
+python3 -m differential.independent --only expr/
+```
+
+An AI agent that had not seen the translator wrote [140 designs](independent/) from the rules of IEEE 1800-2017, each with
+its stimulus and a reference model in Python. They were committed in `681b4df` before the translator ran on any of them, and
+have not changed since. [The author's notes](independent/README.md) say how.
+
+Each design runs in four-state Icarus and in the reference, and its model in the Python circuit simulator and in
+Lean. Every output bit is compared before, at and after each clock edge. A known bit of the source must be possible in
+the model, for the whole run at once. A bit that is x must stay open in the model. Where Icarus 12 does not parse a source, it runs
+what sv2v makes of it (11 designs). It parses neither for one design, and is wrong on another
+(`hierarchy/port_resize`). There the reference decides alone.
+
+| Result, [full report](independent.json) | Fixtures |
+|---|---:|
+| Everything agrees, or the reference and the model agree and the remark is about a simulator | 122 |
+| Refused, as asked by the author | 4 |
+| Refused although the author expected support | 7 |
+| Differs from the simulator under a reading that the sidecar declares, or on an unknown condition | 5 |
+| Has a value where the simulator forgot that two unknowns are the same | 2 |
+| **Unexplained** | **0** |
+
+129 designs have a model. Lean evaluated 45,030 observations of them. Of 1,029,495 known source bits, the models leave 259 open and
+exclude 752, all in the five designs above. [causes.json](causes.json) gives the cause and the clause of the
+standard for each of the 20 designs with a remark. The run fails if a new difference appears or a listed one goes away.
+
+**The first run found three wrong models**, all from the Yosys parser: a cast to a signed type, a write
+`o[i -: 4]` that begins below the vector, and an inout argument of a task. Two more differences from simulation were not
+declared: a function that hides a signal from `always @*`, and a set beside a reset. Small variants of these sources
+showed two more wrong models: an index that leaves an inner dimension, and memory bits fixed to 0 before their first write. All are fixed, declared or refused now, with
+[a test for each](../tests/test_fidelity.py). So the numbers above are not a blind score. They show that nothing is left unexplained.
+
+## Random programs
+
+```sh
+python3 -m differential.fuzz --count 200 --seed 0
+python3 -m differential.fuzz --reduce 3065
+```
+
+[programs.py](programs.py) writes random sources with mixed widths and signs, selects, functions, memories, generate loops and
+several clocks. [fuzz.py](fuzz.py) compares each with its model as above, and with Verilator.
+FUZZTEXT
