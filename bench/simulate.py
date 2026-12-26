@@ -19,9 +19,9 @@ import re
 import shutil
 import subprocess
 
+from bench.corpus import TOOL
 from verilog2lean.lower import LATCH, Circuit
 
-ROOT = Path(__file__).resolve().parents[1]
 CYCLES = 80
 WARMUP = 6
 SETTLE = 4
@@ -205,7 +205,7 @@ def compare(design, c, work, dependencies=(), readings=()):
         f"{str(bool(name) and (c.events or edge == name)).lower()})")
     pairs = lambda xs: "[" + ", ".join(f"({', '.join(map(str, x))})" for x in xs) + "]"
     (work/"rows.txt").write_text("".join((" ".join(map(str, r)) or "0") + "\n" for r in rows))
-    env = dict(os.environ, LEAN_PATH=str(ROOT/".lake/build/lib/lean"), LEAN_NUM_THREADS="1")
+    env = dict(os.environ, LEAN_PATH=str(TOOL/".lake/build/lib/lean"), LEAN_NUM_THREADS="1")
 
     def evaluate(ones, c=c):
         info, driver = c.info, DRIVER
@@ -221,7 +221,7 @@ def compare(design, c, work, dependencies=(), readings=()):
                                phases="[" + ", ".join([phase(0, 0, None), phase(0, 1, "rising"), phase(1, 0, "falling")]) + "]").items():
             driver = driver.replace("{" + key + "}", value)
         check = work/"Check.lean"
-        check.write_text((ROOT/"differential"/"Evaluate.lean").read_text() + "\n" + model + driver)
+        check.write_text((TOOL/"differential"/"Evaluate.lean").read_text() + "\n" + model + driver)
         code, log = call(["lean", "-s", "64000", check.resolve()], 150, env=env)
         if code:
             return code, log
