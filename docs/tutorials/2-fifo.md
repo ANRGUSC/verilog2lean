@@ -55,7 +55,9 @@ takes up to a minute.
 Premise: rst = 1 at the first sample
   behaviour_0: count <= 8
   behaviour_1: count[2:0] = wptr - rptr
-  behaviour_fact_0: dout = mem[rptr]
+  behaviour_fact_0: full <-> count = 8
+...
+  behaviour_fact_14: dout = mem[rptr]
 ...
   behaviour_queue_0_order: mem is a queue: din enters if put, dout leaves if take, in order, with count words inside (while rst = 0)
 ...

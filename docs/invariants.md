@@ -11,12 +11,12 @@ For a small [FIFO](../examples/fifo.sv) this prints, among others,
 Premise: rst = 1 at the first sample
   behaviour_0: count <= 8
   behaviour_1: count[2:0] = wptr - rptr
-  behaviour_fact_0: dout = mem[rptr]
-  behaviour_fact_1: full <-> count = 8
-  behaviour_fact_7: rst = 0 and take and put = 0 -> count' = count - 1
-  behaviour_fact_10: rst = 0 and put -> wptr' = wptr + 1
-  behaviour_fact_11: rst = 0 and put = 0 -> mem' = mem
-  behaviour_fact_12: rst = 0 and put -> mem'[wptr] = din
+  behaviour_fact_0: full <-> count = 8
+  behaviour_fact_10: rst = 0 -> count' = (count + put) - take
+  behaviour_fact_13: rst = 0 and put -> wptr' = wptr + 1
+  behaviour_fact_14: dout = mem[rptr]
+  behaviour_fact_15: rst = 0 and put -> mem'[wptr] = din
+  behaviour_fact_16: rst = 0 and put = 0 -> mem' = mem
   behaviour_queue_0_order: mem is a queue: din enters if put, dout leaves if take, in order,
     with count words inside (while rst = 0)
 Premise: rst = 1 at any sample
