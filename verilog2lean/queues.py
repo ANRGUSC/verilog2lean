@@ -10,6 +10,7 @@ tries readings of the buffers of a circuit and keeps one that fits all samples:
 
 `laws` gives the conditions of Verilog2Lean/Queue.lean for a reading. The solver
 and Lean decide whether they hold."""
+from itertools import chain
 import re
 
 from .clock import clock
@@ -260,7 +261,8 @@ class Finder:
                     continue
                 flipped = r.term[0] == "inv"
                 others = [Reading(("inv", a, p.term), [words-1-v for v in p.values], p.name, p.extra, p.low) for p in positions] if flipped else positions
-                for n in [*counts, *(self.distances(words, r, others) if r.low is not None else ())]:
+                # One reading at a time, since all of them can fill gigabytes.
+                for n in chain(counts, self.distances(words, r, others) if r.low is not None else ()):
                     size = n.values
                     if any(not 0 <= size[k+1] + g - size[k] <= 1 for k, g in zip(now[:40], gone)):
                         continue        # Most candidates fail early.
