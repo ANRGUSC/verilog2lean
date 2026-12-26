@@ -12,5 +12,7 @@ Regenerate every model and proof that an earlier commit made.
 
 Systems of stream blocks are proved from the contracts of their blocks.
 
-PENDING(V2): one line for the result on fidelity.
+140 independent fixtures compare the translation with Icarus Verilog. Each
+difference has a known cause.
+
 PENDING(V3): one line for the result on proof coverage.

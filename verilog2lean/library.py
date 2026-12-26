@@ -158,7 +158,7 @@ def setup():
             (work/name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(root/name, work/name)
         env = {k: v for k, v in os.environ.items() if k != "LEAN_PATH"}
-        env.setdefault("ELAN_TOOLCHAIN", pin(root))
+        env["ELAN_TOOLCHAIN"] = pin(root)     # The cache is named after this version, whatever the shell asks for.
         subprocess.run([lake, "build", NAME], cwd=work, env=env, check=True)
         try:
             work.rename(target)

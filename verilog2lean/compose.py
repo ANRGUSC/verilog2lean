@@ -148,7 +148,9 @@ def connect(top_face, info, ports, instances):
     for x in instances:
         names = {r["id"]: r["name"] for bank in ("inputs", "outputs") for r in x.proved.circuit.info[bank]}
         if tuple(x.pins[names[x.proved.face.reset]]) != tuple(ports[label[top_face.reset]]) or x.proved.face.high != top_face.high:
-            raise Unsupported(f"{x.path} has another reset than the top module")
+            level = lambda face: "high" if face.high else "low"
+            raise Unsupported(f"{x.path} has another reset than the top module. The reset of the block is read as active {level(x.proved.face)}, "
+                              f"that of the top module as active {level(top_face)}. --reset-level high or low sets both")
         for s in x.proved.face.inputs:
             add("to", x, x.pins, names, s)
         add("from", x, x.pins, names, x.proved.face.output)
