@@ -2447,7 +2447,7 @@
    "expect": "accept",
    "differences": {
     "Icarus rejects the source": {
-     "detail": "iverilog exited 2: /home/claude/wt/v2/build/tmpgckla8zm/select/array_patterns/plain.v:29: syntax error\n/home/claude/wt/v2/build/tmpgckla8zm/select/array_patterns/plain.v:28: error: Syntax error in continuous assignment\n"
+     "detail": "iverilog exited 2: /home/claude/wt/v2/build/tmpwqtorw_w/select/array_patterns/plain.v:29: syntax error\n/home/claude/wt/v2/build/tmpwqtorw_w/select/array_patterns/plain.v:28: error: Syntax error in continuous assignment\n"
     }
    },
    "samples": 120,
@@ -3381,7 +3381,7 @@
    "samples": 120,
    "observations": 360,
    "icarus": "after sv2v",
-   "front_end": "yosys",
+   "front_end": "slang",
    "relaxations": [],
    "choices": 0,
    "readings": [],
