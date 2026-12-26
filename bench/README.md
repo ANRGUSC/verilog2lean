@@ -49,7 +49,8 @@ set no longer measures generality. `fetch` and `index` leave its projects out
 unless they get `--sealed`, which is for the scoring job.
 
 `heldout`, `heldout-2` and `heldout-3` are retired since December 25, 2026. Each has been scored
-and has served its round. Their rows may now be saved and read, so they are development data. The
+and has served its round. Their rows may now be saved and read, so they are development data. A run on your own machine
+saves them in `build/bench/*.jsonl`. The workflow gives totals only on every split, since its logs are public. The
 results below are from before that.
 
 ### The fourth held-out set

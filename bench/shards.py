@@ -115,9 +115,9 @@ def merge(summaries):
 
 @contextmanager
 def discretion(split):
-    """Yield a print function. On a sealed split nothing else of this process or its children
+    """Yield a print function. On a sealed split, and wherever others can read the output, nothing else of this process or its children
     is shown, temporary files disappear, and an error shows only its type."""
-    if split not in SEALED:
+    if split not in SEALED and not os.environ.get("V2L_PUBLIC"):
         yield lambda *a: print(*a, flush=True)
         return
     sys.stdout.flush()

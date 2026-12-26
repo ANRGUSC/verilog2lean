@@ -86,7 +86,7 @@ class Sealed(unittest.TestCase):
         for split in ("heldout", "heldout-2", "heldout-3", "development"):
             self.assertTrue(allowed(split, "--only", "x", "--every", "2"))
 
-    def shown(self, split, modules):
+    def shown(self, split, modules, uploaded=False, **env):
         """Everything that a run of a broken corpus prints or leaves behind."""
         with TemporaryDirectory() as tmp:
             root, out = Path(tmp)/"rtl", Path(tmp)/"out"
@@ -103,9 +103,11 @@ class Sealed(unittest.TestCase):
             shown = ""
             for tool, *extra in (("run", "--simulate", "1"), ("proofs", "--formal"), ("proofs",)):
                 p = subprocess.run([sys.executable, "-m", f"bench.{tool}", "--root", str(root), "--split", split, "--corpus",
-                                    str(out/"corpus.json"), "--confirm", "score-heldout-4", *extra], cwd=ROOT, capture_output=True, text=True)
+                                    str(out/"corpus.json"), "--confirm", "score-heldout-4", *extra], cwd=ROOT, capture_output=True, text=True, env=dict(os.environ, **env))
                 shown += p.stdout + p.stderr
             files = [f for f in Path(tmp).rglob("*") if f.is_file() and root not in f.parents and f.name != "corpus.json"]
+            if uploaded:        # The workflow takes these alone.
+                files = [f for f in out.glob("*.json") if f.name != "corpus.json"]
             return shown + "".join(f"{f.name}\n{f.read_text(errors='replace')}" for f in files)
 
     def test_no_name_of_a_sealed_design_gets_out(self):
@@ -115,6 +117,17 @@ class Sealed(unittest.TestCase):
             for word in ("hidden", "secret", "gone", "Traceback"):
                 self.assertNotIn(word, text, modules)
         self.assertIn("hidden", self.shown("heldout-3", "broken"))      # The check itself can fail.
+
+    def test_a_public_run_names_no_design(self):
+        """Rows of open splits stay on the machine. The log of a public run and what it uploads hold totals only."""
+        for modules in ("good", "broken", "missing"):
+            text = self.shown("heldout-3", modules, uploaded=True, V2L_PUBLIC="1")
+            for word in ("hidden", "secret", "gone", "Traceback"):
+                self.assertNotIn(word, text, modules)
+        flow = (ROOT/".github/workflows/benchmark.yml").read_text()
+        self.assertIn("V2L_PUBLIC: '1'", flow)
+        self.assertNotIn("jsonl", flow)
+        self.assertIn("            build/bench/*.json\n            !build/bench/corpus.json\n", flow)
 
 
 class Corpus(unittest.TestCase):
