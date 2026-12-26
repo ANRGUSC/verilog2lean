@@ -306,7 +306,7 @@ def crossings(cells, partial):
         return size(pins["B"]) if kind == "$mul" and fixed(pins["B"]) else None
     def chosen(x):      # Whether an outer index has a part in this place.
         kind, pins, *_ = cells.get(x, (None, {}))
-        return bool(stride(x)) or kind == "$add" and bool(chosen(pins["A"]) or fixed(pins["A"]) and size(pins["A"]))
+        return bool(stride(x)) or kind == "$add" and bool(chosen(pins["A"]) or fixed(pins["A"]))
     def most(x, width):     # One more than the largest position that an index reaches.
         kind, pins, sizes, _ = cells.get(x, (None, {}, {}, None))
         if kind == "$mul" and fixed(pins["B"]):

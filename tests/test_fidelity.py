@@ -207,6 +207,9 @@ class Fidelity(unittest.TestCase):
         c, _ = automatic([str(path)], "dut", {}, [])
         v = lockstep.judge(c, case, trace)
         self.assertEqual((v.status, v.fixed), ("agree", []))
+        first = self.write("""module dut(input [15:0] b, input [3:0] j, output n);
+          wire [1:0][7:0] w = b; assign n = w[0][j]; endmodule""")
+        self.refused(first, "leave its dimension")
         # An index that cannot leave its dimension stays with Yosys.
         narrow = self.write("""module dut(input [15:0] b, input i, input [2:0] j, output n);
           wire [1:0][7:0] w = b; assign n = w[i][j]; endmodule""")
