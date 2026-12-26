@@ -214,7 +214,8 @@ totals, 228 of 294 and these four. One was a wrong model:
 | `apple2efpga:jt6805` | The same, as it contains `jt6805_ctrl` | The model | The same |
 | `apple2efpga:jtframe_6805mcu` | The same, as it contains `jt6805` | The model | The same |
 
-All four now agree. The table above keeps the numbers of its day. Smallest tests of both causes:
+All four now agree. With the changes, the spent set gives 291 of 295 accepted as before, and 232 of 294 agree with
+none that disagrees. This is development data now and no held-out result. The table above keeps the numbers of its day. Smallest tests of both causes:
 `test_part_of_an_upward_memory_word` and `test_memory_images_of_any_name_are_recorded` in
 [test_fidelity.py](../tests/test_fidelity.py).
 
