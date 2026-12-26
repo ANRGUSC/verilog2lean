@@ -669,7 +669,9 @@ def explore(prover, engine, option, deadline, seed):
     deadline += clock() - began    # Looking for queues does not shorten the rest.
     asserted = miner.assertions() if option.start or option.initial is not None else []
     hints = [f for q, rows in queues for f in [*(x for x in rows if not x.step), *q["extra"]]]
+    began = clock()
     guesses = prover.affordable(screen(sim, asserted + hints + miner.invariants(), runs, first))
+    deadline += min(20, clock() - began)
     asserted = [f for f in guesses if f.rank == ASSERTED]
     entered = engine.entered(guesses, option, share(.25))
     invariant = engine.preserved(entered, share(.45))

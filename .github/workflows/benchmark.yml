@@ -140,6 +140,12 @@ jobs:
             build/bench/*.json
             !build/bench/corpus.json
           if-no-files-found: error
+      - name: The same rows as annotations, which the API serves
+        if: inputs.split != 'heldout-4' && inputs.half != 'check'
+        run: |
+          for f in build/bench/*.jsonl; do
+            zstd -19 -c "$f" | base64 -w 60000 | awk -v n="$(basename "$f")" '{print "::notice title=" n " " NR "::" $0}'
+          done
       - name: Detailed rows of open splits
         if: inputs.split != 'heldout-4'
         uses: actions/upload-artifact@v4
@@ -159,6 +165,8 @@ jobs:
           path: parts
       - run: python3 -m bench.shards parts --out build/bench | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
+      - name: The totals as an annotation, which the API serves
+        run: for f in build/bench/*.json; do echo "::notice title=$(basename "$f")::$(tr -d '\n' < "$f")"; done
       - uses: actions/upload-artifact@v4
         with:
           name: totals

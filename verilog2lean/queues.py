@@ -262,6 +262,8 @@ class Finder:
                 others = [Reading(("inv", a, p.term), [words-1-v for v in p.values], p.name, p.extra, p.low) for p in positions] if flipped else positions
                 for n in [*counts, *(self.distances(words, r, others) if r.low is not None else ())]:
                     size = n.values
+                    if any(not 0 <= size[k+1] + g - size[k] <= 1 for k, g in zip(now[:40], gone)):
+                        continue        # Most candidates fail early.
                     came = [size[k+1] + g - size[k] for k, g in zip(now, gone)]
                     if not set(came) <= {0, 1} or not any(came) or max(size) < 2 or any(size[k+1] for k in dead):
                         continue

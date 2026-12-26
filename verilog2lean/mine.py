@@ -322,8 +322,10 @@ class Miner:
             for one in [()] + [x for x in table.values()] + [x for x in pairs.values()]:
                 rest = (goal - sum(s*items[k][3] for s, k in one)) % prime
                 for more in (table.get(rest), pairs.get(rest)):
-                    way = tuple(sorted(one + (more or ()), key=lambda x: x[1]))
-                    if more and fits(way) and way not in found:
+                    if not more:
+                        continue
+                    way = tuple(sorted(one + more, key=lambda x: x[1]))
+                    if fits(way) and way not in found:
                         found.append(way)
                 if len(found) > 40:
                     break
@@ -332,8 +334,10 @@ class Miner:
                     if about in steady and about != i and self.width[about] == w:
                         for one in pairs.values():
                             more = pairs.get((goal - key - sum(s*items[k][3] for s, k in one)) % prime)
-                            way = tuple(sorted(((1, m), *one, *(more or ())), key=lambda x: x[1]))
-                            if more and fits(way) and way not in found:
+                            if not more:
+                                continue
+                            way = tuple(sorted(((1, m), *one, *more), key=lambda x: x[1]))
+                            if fits(way) and way not in found:
                                 found.append(way)
                                 if len(found) > 5:
                                     break
