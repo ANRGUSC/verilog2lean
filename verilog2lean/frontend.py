@@ -13,7 +13,7 @@ from .expr import Unsupported
 from .processes import scan
 from .sva import convert
 from .sources import active, audit_source, dependencies, opened, simple
-from .syntax import misplaced
+from .syntax import misplaced, modules, written
 from .tools import paths, yosys
 
 
@@ -234,50 +234,91 @@ def misparsed(texts, top):
     return None
 
 
-def low_selects(rtlil):
-    """Writes such as `o[i -: 4] = v` that may begin below the vector, as places in the text.
-    The bits inside the range are written (IEEE 1800-2017, 11.5.1). Yosys computes the low end in
-    32 unsigned bits and loses the whole write. Its own cells for such a write carry line 0."""
-    cells = re.findall(r"^  cell (\$\w+) (\S+:0\$\d+)\n(.*?)^  end$", rtlil, re.M | re.S)
-    low = {name for kind, name, _ in cells if kind == "$sub"}
-    found = []
-    for _, name, body in cells:
-        hit = re.search(r"^    connect \\A \{ 1'0 (\S+)_Y \}$", body, re.M)
-        if hit and hit[1] in low:
-            found.append(name.split("$")[2].rsplit(":", 1)[0])
+RTLIL_LINE = re.compile(r"\s*(?:(?:attribute|parameter|autoidx|metadata|twines|root|suffix|module|wire|memory|cell|connect|end"
+                        r"|process|assign|switch|case|sync|update|memwr)\b.*|#.*)?")
+RTLIL_PIN = re.compile(r"""    connect \\\S+(?: (?:[{}]|\d+(?:'[01xzm-]+)?|"(?:[^"\\]|\\.)*"|\\\S+|\$(?!\w+@\d+(?:\s|$))\S+|\[\d+(?::\d+)?\]))+""")
+
+
+def unknown_form(text):
+    raise Unsupported(f"this Yosys writes RTLIL in an unknown form ({text}); use the slang front end")
+
+
+def named(rtlil):
+    """RTLIL with the names in place. Yosys 0.72 keeps them in a table and writes `$priv@7`, with the name in a comment.
+    The searches below find nothing in a form that they do not know, so such a line is refused."""
+    names, lines = {}, []
+    for line in rtlil.split("\n"):
+        keys = []
+        if m := re.fullmatch(r'    (?:root|suffix) (\d+) (?:(\d+) )?"(.*)"', line):
+            keys = [m[2]] if m[2] else []
+            names[m[1]] = names.get(m[2], "") + re.sub(r"\\(.)", r"\1", m[3])
+        elif re.match(r"module|  cell|    connect", line):
+            keys = re.findall(r"(?<!\S)\$(?:priv|pub)@(\d+)", line)
+        known = RTLIL_LINE.fullmatch(line) and names.keys() >= set(keys)
+        if known and keys and not m:      # The table leaves out the backslash of a name of the source.
+            line = re.sub(r"\$(priv|pub)@(\d+)", lambda m: "\\"*(m[1] == "pub") + names[m[2]], line.split("  # ")[0])
+        if not known or line.startswith("    connect") and not RTLIL_PIN.fullmatch(line):
+            unknown_form(line.strip()[:80])
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def arithmetic(rtlil, source):
+    """The cells $add, $sub and $mul that compute a place in a vector, as {output: (kind, pins, sizes, file)}.
+    The others are operators of the source (`written`). Yosys 0.52 gives line 0 to its own cells, Yosys 0.72 the
+    place of the select. Only its $mul has the place of the index, which can be a product too. The text is from `named`."""
+    cells = {}
+    for notes, kind, body in re.findall(r"((?:^  attribute .*\n)*)^  cell \$(add|sub|mul) \$\S+\n((?:    .*\n)*)  end$", rtlil, re.M):
+        place = re.search(r'^  attribute \\src "(.*)"$|$', notes, re.M)[1]      # Yosys leaves it out in some selects that are read.
+        pins = dict(re.findall(r"^    connect \\(\w+) (.*)$", body, re.M))
+        cells[pins.get("Y")] = kind, pins, dict(re.findall(r"^    parameter \\(\w+) (\d+)$", body, re.M)), place
+    if len(cells) != len(re.findall(r"^\s*cell \$(?:add|sub|mul)\s+(?!\\)", rtlil, re.M)):
+        unknown_form("arithmetic cells")
+    found = {}
+    for name, (kind, pins, sizes, place) in cells.items():
+        inner, *_, spot = cells.get(pins.get("A"), (None, None))
+        if (kind, place) in source and (kind, inner, spot) != ("mul", "mul", place):
+            continue
+        if not re.search(r":\d+\.\d+-\d+\.\d+$", place or ":0.0-0.0") or not {"A", "B", "Y", "A_WIDTH", "B_WIDTH"} <= pins.keys() | sizes.keys():
+            unknown_form(f"${kind} at {place}")
+        found[name] = f"${kind}", pins, sizes, (place or "no file:").rsplit(":", 1)[0]
     return found
 
 
-def crossings(rtlil, partial):
+def low_selects(rtlil, cells):
+    """Writes such as `o[i -: 4] = v` that may begin below the vector, as places in the text.
+    The bits inside the range are written (IEEE 1800-2017, 11.5.1). Yosys computes the low end in
+    32 unsigned bits and loses the whole write."""
+    wide = re.findall(r"^    connect \\A \{ 1'0 (\S+) \}$", rtlil, re.M)
+    return [cells[x][3] for x in wide if x in cells and cells[x][0] == "$sub"]
+
+
+def crossings(cells, partial):
     """Selects such as `p[i][j]` whose inner index may leave its dimension, as places in the text.
     Such a bit does not exist: a write to it is dropped, a read is x (IEEE 1800-2017, 11.5.1).
     Yosys takes the next element, as it adds up one position in the whole vector. A plain index
     that is too narrow to leave its dimension is safe, unless the text has part selects like
     `[i][j +: 4]` (`partial`)."""
-    cells = {}
-    for kind, name, body in re.findall(r"^  cell (\$\w+) (\S+:0\$\d+)\n(.*?)^  end$", rtlil, re.M | re.S):
-        pins = dict(re.findall(r"^    connect \\(\w+) (.*)$", body, re.M))
-        cells[name + "_Y"] = kind, pins, dict(re.findall(r"^    parameter \\(\w+) (\d+)$", body, re.M))
     fixed = lambda x: re.fullmatch(r"\d+(?:'[01]+)?", x)
     size = lambda x: int(x.split("'")[-1], 2 if "'" in x else 10)
     def stride(x):      # The size of the element that the outer index chooses.
-        kind, pins, _ = cells.get(x, (None, {}, {}))
+        kind, pins, *_ = cells.get(x, (None, {}))
         return size(pins["B"]) if kind == "$mul" and fixed(pins["B"]) else None
+    def chosen(x):      # Whether an outer index has a part in this place.
+        kind, pins, *_ = cells.get(x, (None, {}))
+        return bool(stride(x)) or kind == "$add" and bool(chosen(pins["A"]) or fixed(pins["A"]) and size(pins["A"]))
     def most(x, width):     # One more than the largest position that an index reaches.
-        kind, pins, sizes = cells.get(x, (None, {}, {}))
+        kind, pins, sizes, _ = cells.get(x, (None, {}, {}, None))
         if kind == "$mul" and fixed(pins["B"]):
             return size(pins["B"]) << int(sizes["A_WIDTH"])
         return 1 << width if not x.startswith("$") else 1 << 64
-    outer, found = {x for x in cells if stride(x)}, []
-    for name, (kind, pins, sizes) in cells.items():     # Yosys writes inner sums first.
-        if kind != "$add" or not (pins["A"] in outer or fixed(pins["A"]) and size(pins["A"])):
-            continue
-        outer.add(name)
-        if fixed(pins["B"]):
+    found = []
+    for name, (kind, pins, sizes, file) in cells.items():
+        if kind != "$add" or fixed(pins["B"]) or not chosen(name):
             continue
         room = stride(pins["A"]) or 0
         if partial or sizes.get("B_SIGNED") == "1" or most(pins["B"], int(sizes["B_WIDTH"])) > room:
-            found.append(name.split("$")[2].rsplit(":", 1)[0])
+            found.append(file)
     return found
 
 
@@ -519,24 +560,27 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
         else:
             log = yosys(f"{script}; write_json {place(dst.name)}")
         triage(log, options)
+        if not options.slang:
+            yosys(f"tee -q -o {place('tree.txt')} {read.replace('read_verilog', 'read_verilog -dump_ast1', 1)}")
+            with open(Path(td)/"tree.txt", errors="replace") as dump:
+                trees = modules(dump)
         falling = any(re.search(rb"-:|\]\s*\[|\x60define", t) for t in texts.values())      # A macro can hold half a select.
         if not options.slang and (falling or WIDENED.search(log)):
             if not staged:
                 yosys(f"{begin}; write_rtlil {place('raw.il')}")
-            text = (Path(td)/"raw.il").read_text(errors="replace")
-            low = low_selects(text)
+            text = named((Path(td)/"raw.il").read_text(errors="replace"))
+            cells = arithmetic(text, written(trees))
+            low = low_selects(text, cells)
             if low:
                 raise Unsupported(f"Yosys drops a write to a part select that may begin below the vector ({low[0]}); use the slang front end")
-            cross = crossings(text, any(re.search(rb"\]\s*\[[^][]*[+-]:", t) for t in texts.values()))
+            cross = crossings(cells, any(re.search(rb"\]\s*\[[^][]*[+-]:", t) for t in texts.values()))
             if cross:
                 raise Unsupported(f"Yosys lets an index leave its dimension and takes the next element ({cross[0]}); use the slang front end")
             narrow = narrow_ports(log, text)
             if narrow:
                 raise Unsupported(f"Yosys drops the carry of an expression at a wider port ({', '.join(narrow[:4])}); use the slang front end")
         if not options.slang:
-            yosys(f"tee -q -o {place('tree.txt')} {read.replace('read_verilog', 'read_verilog -dump_ast1', 1)}")
-            with open(Path(td)/"tree.txt", errors="replace") as dump:
-                wrong = misplaced(dump, top)
+            wrong = misplaced(trees, top)
             if wrong:
                 raise Unsupported(f"Yosys {settled(paths(tool, wrong, True), True)}; use the slang front end")
         data = dst.read_bytes()

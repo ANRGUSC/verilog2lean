@@ -14,8 +14,9 @@ import unittest
 from differential import lockstep
 from verilog2lean.automatic import automatic, settle
 from verilog2lean.expr import Unsupported
-from verilog2lean.frontend import Options, elaborate
+from verilog2lean.frontend import Options, arithmetic, crossings, elaborate, low_selects, named
 from verilog2lean.processes import scan
+from verilog2lean.syntax import modules, written
 
 
 class Fidelity(unittest.TestCase):
@@ -210,6 +211,49 @@ class Fidelity(unittest.TestCase):
         narrow = self.write("""module dut(input [15:0] b, input i, input [2:0] j, output n);
           wire [1:0][7:0] w = b; assign n = w[i][j]; endmodule""")
         settle([str(narrow)], "dut", {}, [], Options(), 60)
+
+    def test_both_forms_of_the_netlist_text(self):
+        """The two checks above found nothing in the text of Yosys 0.72. These are both forms, shortened, of
+        `o[i -: 4] = v; o[i-1] = w[8+j]; n = p[i*2][j];`. Only the first and the last select are wrong."""
+        cells = [("add", "1.2-1.10", True, r"\i", "1"), ("sub", "1.2-1.10", True, "@0", "4"), ("sub", "1.1-1.14", True, "{ 1'0 @1 }", "0"),
+                 ("sub", "2.3-2.6", False, r"\i", "1"), ("sub", "2.1-2.17", True, "{ 1'0 @3 }", "0"), ("add", "2.13-2.16", False, "8", r"\j"),
+                 ("mul", "3.7-3.10", False, r"\i", "2"), ("mul", "3.7-3.10", True, "@6", "8"), ("add", "3.11-3.14", True, "@7", r"\j")]
+        def forms(new):
+            """The netlist and the tree. Yosys 0.52 gives line 0 to ranges and to the cells that it adds."""
+            own = lambda place: place if new else "0.0-0.0"
+            tree = [f"  AST_RANGE <dut.sv:{own(x)}>" for x in ("1.2-1.10", "2.2-2.7", "2.12-2.17", "3.6-3.11", "3.11-3.14")]
+            tree += [f"  AST_SUB <dut.sv:{own('1.2-1.10')}>", f"  AST_ADD <dut.sv:{own('1.2-1.10')}>"]      # For [i -: 4].
+            names, text = [], ""
+            for kind, place, added, *pins in cells:
+                place = own(place) if added else place
+                spot = f"$dut.sv:{place.split('.')[0]}"
+                names.append(f"{spot}${kind}${len(names)}" if new else f"${kind}{spot}${len(names)}")
+                tree += [] if added else [f"  AST_{kind.upper()} <dut.sv:{place}>"]
+                a, b = (re.sub(r"@(\d)", lambda m: names[int(m[1])] + "_Y", x) for x in pins)
+                text += (f'  attribute \\src "dut.sv:{place}"\n  cell ${kind} {names[-1]}\n    parameter \\A_WIDTH 4\n    parameter \\B_WIDTH 4\n'
+                         f"    connect \\A {a}\n    connect \\B {b}\n    connect \\Y {names[-1]}_Y\n  end\n")
+            if new:
+                table = 'metadata\n  twines\n    root 1 "j"\n'
+                text = text.replace(r"\j", r"$pub@1  # \j")
+                for n, name in enumerate(names, 1):
+                    table += f'    root {n}0 "{name}"\n    suffix {n}1 {n}0 "_Y"\n'
+                    text = text.replace(name + "_Y", f"$priv@{n}1").replace(name, f"$priv@{n}0  # {name}")
+                text = table + "  end\nend\n" + text
+            return text, modules(["AST_MODULE <dut.sv:1.1-4.10>", *tree])
+        def judge(text, tree):
+            text = named(text)
+            found = arithmetic(text, written(tree))
+            return low_selects(text, found), crossings(found, False)
+        for new in (False, True):
+            text, tree = forms(new)
+            self.assertEqual(judge(text, tree), (["dut.sv"], ["dut.sv"]))
+            # The checks do not pass over a form that they do not know.
+            for old, other in ((r"^  cell ", "  gate "), (r"^  cell (\S+) ", r"  cell \1 as "), (r"1'0", "1'b0"), (r"(\\B) (\d)$", r"\1 32'd\2"),
+                               (r"(\\Y) \S+", r"\1 %7"), (r"^    suffix .*\n", ""), (r"dut\.sv:(\d+)\.\S+\"", r'dut.sv:\1"')):
+                changed = re.sub(old, other, text, flags=re.M)
+                if changed != text:
+                    with self.subTest(new=new, form=other), self.assertRaisesRegex(Unsupported, "RTLIL in an unknown form"):
+                        judge(changed, tree)
 
     def test_the_causes_name_fixtures(self):
         here = Path("differential")

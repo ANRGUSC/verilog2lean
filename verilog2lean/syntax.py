@@ -136,6 +136,14 @@ def suspicious(tree):
     return None
 
 
-def misplaced(dump, top):
+def written(trees):
+    """The kinds and places of the sums, differences and products in the source. The parser makes more
+    of them for selects such as `[i -: 4]`, and gives them the place of the range."""
+    nodes = [n for tree in trees for n in tree.walk()]
+    ranges = {n.place for n in nodes if n.kind == "AST_RANGE"}
+    return {(n.kind[4:].lower(), n.place) for n in nodes if n.kind in ("AST_ADD", "AST_SUB", "AST_MUL") and n.place not in ranges}
+
+
+def misplaced(trees, top):
     """The first write below the top that Yosys may misplace, or None."""
-    return next((x for tree in used(modules(dump), top) if (x := suspicious(tree))), None)
+    return next((x for tree in used(trees, top) if (x := suspicious(tree))), None)

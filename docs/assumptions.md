@@ -124,6 +124,7 @@ These go to slang. `--auto` does that by itself. Each has a test in [test_fideli
 | a write `s.f[i]` to a place in a member that depends on a signal | `Yosys may misplace a write to a chosen place in a member (dut.sv: s.f); use the slang front end` |
 | a write `o[i -: 4]` that may begin below the vector | `Yosys drops a write to a part select that may begin below the vector (dut.sv); use the slang front end` |
 | `p[i][j]` where j may leave its dimension | `Yosys lets an index leave its dimension and takes the next element (dut.sv); use the slang front end` |
+| a source for which the last two rules or the rule on carries apply, with a Yosys whose netlist text has a new form. The checks would find nothing there | `this Yosys writes RTLIL in an unknown form (cell $sub 7); use the slang front end` |
 
 Some of these rules are wider than the errors, so they also send sources to slang that Yosys reads correctly. A place
 counts as constant if only constants and variables of `for` loops give it, since Yosys unrolls loops first.
