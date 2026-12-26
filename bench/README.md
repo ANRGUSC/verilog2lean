@@ -43,7 +43,7 @@ Projects whose results were read before the split can only be in the
 development set. The other families are ordered by a hash and held out until
 they supply a fifth of the sample: 315 modules from 18 projects in 17 families.
 
-**`heldout-4` is sealed.** Its results are reduced to totals before anything is printed or
+**`heldout-4` was sealed until [its one scored run](#the-fourth-held-out-set-scored-december-26-2026) on December 26, 2026.** The tools still treat it so. Its results are reduced to totals before anything is printed or
 saved. Do not open its projects and do not work around this. Once someone reads a held-out failure, the
 set no longer measures generality. `fetch` and `index` leave its projects out
 unless they get `--sealed`, which is for the scoring job.
@@ -325,11 +325,47 @@ or finds a run that breaks it.
 found nothing in the held-out sample. It recognizes 15 of 16 handwritten styles. Whether the sample has queues that it should
 recognize is not known.
 
+## The fourth held-out set, scored December 26, 2026
+
+This is the one scored run of `heldout-4`, on all 888 modules. The tool was frozen at `b60a534` and
+[named beforehand](https://github.com/ANRGUSC/verilog2lean/pull/9#issuecomment-8093895562). Old is `4956507`. The benchmark of `6858167` graded both on the same modules with the same limits.
+
+| Measure | Mark | Old | New | Mark met |
+|---|---:|---:|---:|---|
+| Acceptance of eligible modules | at least 98.5% | 653 of 662 (98.6%) | 653 of 662 (98.6%) | yes |
+| Disagreements with simulation without a declared reading | none | 2 | **2** | **no** |
+| Sequential designs with an invariant or assertion proved | at least 70% | 315 of 509 (61.9%) | **357 of 509 (70.1%)** | yes, by one design |
+| Visible injected faults caught | at least 80% | 2,975 of 4,248 (70.0%) | **3,707 of 4,333 (85.6%)** | yes |
+| Interface rules decided | at least 85% | 202 of 233 (86.7%) | **293 of 331 (88.5%)** | yes |
+| Assertions of the authors decided | at least 65% | 1,514 of 1,960 (77.2%) | 1,534 of 1,985 (77.3%) | yes |
+
+Runs, old and new: translation [51955942925](https://github.com/ANRGUSC/verilog2lean/actions/runs/51955942925), [51955088975](https://github.com/ANRGUSC/verilog2lean/actions/runs/51955088975); proofs [51955925147](https://github.com/ANRGUSC/verilog2lean/actions/runs/51955925147), [51955906965](https://github.com/ANRGUSC/verilog2lean/actions/runs/51955906965);
+rules [51955937079](https://github.com/ANRGUSC/verilog2lean/actions/runs/51955937079), [51955919342](https://github.com/ANRGUSC/verilog2lean/actions/runs/51955919342); assertions [51955931220](https://github.com/ANRGUSC/verilog2lean/actions/runs/51955931220), [51955913288](https://github.com/ANRGUSC/verilog2lean/actions/runs/51955913288).
+
+**Theorems.** Lean checked everything that counts as proved here, and every run that breaks a rule or an assertion.
+
+* *Invariants.* The mark is met by one design, and runs of the same tool differ by about two in a hundred designs. So read it as about 70%, not as above 70%. The gain of
+  42 designs over the old tool is far larger than that.
+* *Rules.* 250 proved and 43 broken by a run, against 188 and 14. The new tool finishes many designs for which the old one ran out of memory, 2 against 16, so the two
+  rates have different denominators. Of all 341 rules that were written, also those of a design whose proof failed, 85.9% are decided. In 22 of the runs that break a rule, the
+  run depends on inputs that belong to no recognized interface. A broken rule is no proof of a bug.
+* *Assertions of the authors.* 1,321 proved and 213 false on some run, against 1,334 and 186, of which 6 were not checked. **There is no gain in the rate.** The old tool lost 5 suites to its memory
+  limit and the new one none. In 55 of the 83 suites every assertion is proved, against 58 of 86.
+* *Queues.* **Slightly worse:** a queue is proved in 13 designs, against 16. In earlier held-out sets no queue was found.
+* *Lost.* 7 designs exceeded the memory limit in the proofs, and one in the rules ended with an error of Lean. All count as misses, except that a rule rate leaves its design out.
+
+**Acceptance and simulation.** 221 modules do not elaborate alone, and 5 have nothing to observe. Of the 653 accepted models, 555 agree with simulation, 5 of them up to open bits and one where Icarus sides with
+the model against Verilator. One differs under a declared reading. 78 were skipped, 15 were too slow, one ended with an error in Lean and one is undecided.
+**Two disagree, as with the old tool. They may be wrong models.** Nobody has opened them, so their cause is not known.
+
+The set has more modules with their authors' assertions than earlier sets, so its rates do not compare one to one with theirs. Six runs that were requested before the
+eight above were [cancelled before any design was graded](https://github.com/ANRGUSC/verilog2lean/pull/9#issuecomment-8094292906), because the setup used up the time of the first designs. `heldout-4` is spent now. The next round needs a new set.
+
 ## Proof coverage, December 26, 2026
 
 This round looks for more facts about designs that nobody tuned the tool for. **All sets here are open.** The retired
 held-out sets are split by project into two halves. Rows of the *tune* half were read during the work. Of the *check* half
-only totals were printed. Both halves were held-out sets of earlier rounds, so neither is a new held-out result. `heldout-4` was not run.
+only totals were printed. Both halves were held-out sets of earlier rounds, so neither is a new held-out result. That is [the section above](#the-fourth-held-out-set-scored-december-26-2026).
 
 Old is commit `4956507`, new is `8449634`. Both ran on the same modules with the same limits. For
 proofs with faults these are 200 seconds for Lean and 600 seconds for the whole design.
