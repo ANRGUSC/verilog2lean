@@ -202,14 +202,55 @@ class Prover:
 
     @functools.cached_property
     def cuts(self):
-        """Bits of each register at which some expression begins or ends to read it."""
-        out, todo = {}, [t for bank in (self.gates, self.outputs, self.next) for t in bank.values()]
+        """Bits of each wire at which some expression begins or ends to read it, also through choices and registers."""
+        out, todo = {}, []
+        def read(t, cuts):
+            """The bits `cuts` of the term matter."""
+            tag, w = t[0], t[1]
+            cuts = {c for c in cuts if 0 < c < w}
+            if tag == "input":
+                have = out.setdefault(t[2], set())
+                if cuts - have and len(have) < 32:
+                    have |= cuts
+                    todo.append(t[2])
+            elif tag == "slice":
+                read(t[3], {t[2], t[2]+w} | {t[2]+c for c in cuts})
+            elif tag == "cat":
+                n = t[3][1]
+                read(t[2], {c-n for c in cuts})
+                read(t[3], cuts)
+            elif tag == "mux":
+                read(t[2], ())
+                read(t[3], cuts)
+                read(t[4], cuts)
+            elif tag == "zext" or tag == "inv" or tag == "sext":
+                read(t[2], cuts)
+            elif tag in ("bin", "cmp"):
+                same = cuts if tag == "bin" and t[2] in ("and", "or", "xor") else ()
+                read(t[3], same)
+                read(t[4], same)
+        for bank in (self.gates, self.outputs, self.next):
+            for t in bank.values():
+                read(t, ())
         while todo:
-            t = todo.pop()
-            if t[0] == "slice" and t[3][0] == "input":
-                out.setdefault(t[3][2], set()).update((t[2], t[2]+t[1]))
-            else:
-                todo += [x for x in t if type(x) is tuple]
+            i = todo.pop()
+            t = self.gates.get(i) or self.next.get(i)
+            if t:
+                read(t, out[i])
+        def shown(t, depth=0):
+            """The bits that matter in the wires that a word copies."""
+            if t[0] == "input":
+                more = shown(self.gates[t[2]], depth+1) if t[2] in self.gates and depth < 12 else set()
+                return out.get(t[2], set()) | more
+            if t[0] == "cat":
+                return {c + t[3][1] for c in shown(t[2], depth+1)} | {t[3][1]} | shown(t[3], depth+1)
+            if t[0] == "mux":
+                return shown(t[3], depth+1) | shown(t[4], depth+1)
+            if t[0] == "slice":
+                return {c - t[2] for c in shown(t[3], depth+1) if t[2] < c < t[2]+t[1]}
+            return set()
+        for i, t in self.next.items():
+            out[i] = out.get(i, set()) | shown(t)
         return out
 
     @functools.cached_property
@@ -287,11 +328,12 @@ class Prover:
     def true(model, l):
         return l == 65 or l > 65 and model[l >> 1] != (l & 1)
 
-    def guided(self, start, initial, rng, count=8, length=40, seconds=8):
-        """Runs that meet assumptions which random inputs hardly ever meet. The solver
-        completes random suggestions for the inputs to a sample that is allowed."""
+    def guided(self, start, initial, rng, count=20, length=48, seconds=8, given=()):
+        """Runs that meet assumptions which random inputs hardly ever meet. Often the inputs of the last
+        sample are allowed again, and so are a few changes. If not, the solver completes random suggestions.
+        The runs in `given` are prolonged first."""
         deadline, sim, out = clock() + seconds, self.sim, []
-        begin = self.beginning(start, initial, [])
+        begin, resets = self.beginning(start, initial, []), dict(start)
         a = [(("assume", n), 0, t) for n, t in enumerate(self.assumed)] + [(("begin", n), 0, t) for n, t in enumerate(begin)]
         clauses, variables, table, lits = self.encode(a, 1)
         must = [l for key, l in lits.items() if key[0] == "assume"]
@@ -306,31 +348,67 @@ class Prover:
                 if model is not None:
                     return model
             return None
+        def allowed(state, u):
+            view, after = sim.cycle(state, u)
+            return (view, after) if self.assumptions(view) else None
+        fresh = lambda i, w, state: sim.word(rng, w, state, i) if w > 1 else int(rng.random() < .5)
         sim.runs(start, initial, count=0)    # Prepare the pools of likely words.
-        while len(out) < count and clock() < deadline:
-            run, state = [], None
-            for t in range(length):
-                u = tuple(sim.word(rng, w, state, i) if w > 1 else int(rng.random() < .5) for i, w in sim.inputs)
-                fixed = must + (bits(sim.registers, state) if t else [l for key, l in lits.items() if key[0] == "begin"])
-                model = complete(fixed, bits(sim.inputs, u))
-                if model is None:
+        given = list(given)
+        while (given or len(out) < count) and clock() < deadline:
+            run, state, u, calm, still = [], None, None, rng.choice((1, 2, 4, 8)), 0
+            if given:
+                run, still = list(given.pop()), rng.choice((0, 2, 4))     # Stay in the state for a while.
+                last = run[-1]
+                u = tuple(last[sim.place[i]] for i, _ in sim.inputs)
+                state = sim.cycle(tuple(last[sim.place[i]] for i, _ in sim.registers), u)[1]
+            for t in range(len(run), len(run)+length):
+                step = None
+                if u is not None:       # Change the last inputs, one after the other.
+                    u = tuple(1-resets[i] if i in resets and i not in sim.events else v for (i, _), v in zip(sim.inputs, u))
+                    step = allowed(state, u)
+                    still -= 1
+                    for k in rng.sample(range(len(u)), min(len(u), calm)) if step and still < 0 else ():
+                        i, w = sim.inputs[k]
+                        if i not in resets or i in sim.events:
+                            other = (*u[:k], 1-u[k] if w == 1 else fresh(i, w, state), *u[k+1:])
+                            more = allowed(state, other)
+                            if more:
+                                step, u = more, other
+                if step is None:
+                    u = tuple(fresh(i, w, state) for i, w in sim.inputs)
+                    fixed = must + (bits(sim.registers, state) if t else [l for key, l in lits.items() if key[0] == "begin"])
+                    model = complete(fixed, bits(sim.inputs, u))
+                    if model is None:
+                        break
+                    first, new = self.sample(table, model, 1, 0, rng)
+                    if t == 0:
+                        state = first if initial is None else tuple(initial.get(i, v) for (i, _), v in zip(sim.registers, first))
+                    # Inputs that no assumption reads keep their random values.
+                    u = tuple(b if i in table else a for (i, _), a, b in zip(sim.inputs, u, new))
+                    if t == 0 and initial is None:
+                        u = tuple(resets.get(i, v) for (i, _), v in zip(sim.inputs, u))
+                    step = allowed(state, u)
+                if step is None:
                     break
-                first, new = self.sample(table, model, 1, 0, rng)
-                if t == 0:
-                    state = first if initial is None else tuple(initial.get(i, v) for (i, _), v in zip(sim.registers, first))
-                # Inputs that no assumption reads keep their random values.
-                u = tuple(b if i in table else a for (i, _), a, b in zip(sim.inputs, u, new))
-                if t == 0 and initial is None:
-                    u = tuple(dict(start).get(i, v) for (i, _), v in zip(sim.inputs, u))
-                view, after = sim.cycle(state, u)
-                if not self.assumptions(view):
-                    break
-                run.append(view)
-                state = after
+                run.append(step[0])
+                state = step[1]
             if len(run) > 1:
                 out.append(run)
             elif not run:
                 break
+        return out
+
+    def disguised(self, run, rng):
+        """The same run with other data: each wide input keeps some changed low bits in all samples.
+        So words that stay the same still do, and the high bits of an address too. None if an assumption then fails."""
+        sim, out = self.sim, []
+        masks = [rng.getrandbits(w*3//4) if w > 3 else 0 for _, w in sim.inputs]
+        state = tuple(run[0][sim.place[i]] for i, _ in sim.registers)
+        for v in run:
+            view, state = sim.cycle(state, tuple(v[sim.place[i]] ^ m for (i, _), m in zip(sim.inputs, masks)))
+            if not self.assumptions(view):
+                return None
+            out.append(view)
         return out
 
     def assumptions(self, view):
@@ -703,17 +781,57 @@ def discover(circuit, starts, seconds=60, seed=1):
     return best
 
 
+def reached(prover, option, runs, rng, seconds=6, most=24, pairs=400):
+    """More runs, in which small registers have values, or pairs of values, that they had rarely or never,
+    if the solver finds a way. Without them the samples suggest too few facts, or false ones."""
+    from .falsify import Falsifier
+    sim, missing = prover.sim, []
+    kind = {r["id"]: r["kind"] for r in prover.c.info["registers"]}
+    small = sorted(((w, i) for i, w in sim.registers if w <= 3 and kind[i] != "$previous"))[:3*most]
+    def count(runs):
+        views = [(r, t) for r in runs for t in range(option.first, len(r))]
+        return views, {i: [r[t][sim.place[i]] for r, t in views] for _, i in small}
+    def more(runs, copies, length):
+        """Go on from samples in which a register has a rare value."""
+        views, column = count(runs)
+        rare = [(n, i, v) for _, i in small for v, n in Counter(column[i]).items() if n < len(views)*.04]
+        begun = []
+        for n, i, v in sorted(rare)[:12]:
+            at = [k for k, x in enumerate(column[i]) if x == v]
+            begun += [r[:t+1] for r, t in (views[k] for k in rng.choices(at, k=copies))]
+        return prolong(begun, length)
+    def prolong(begun, length):
+        begun = [prover.disguised(r, rng) or r for r in begun]
+        return attempt(prover.guided, option.start, option.initial, rng, 0, length, seconds, begun) or [] if begun else []
+    views, column = count(runs)
+    missing += [[(i, w, v)] for w, i in small if len(set(column[i])) == 1 for v in range(1 << w) if v != column[i][0]]
+    # States come before flags, and one of several registers that show the same is enough.
+    moving = [(w, i) for w, i in {tuple(column[i]): (w, i) for w, i in small[::-1] if len(set(column[i])) > 1}.values()][:most]
+    for k, (w, i) in enumerate(moving):
+        for x, j in moving[k+1:]:
+            seen = set(zip(column[i], column[j]))
+            missing += [[(i, w, a), (j, x, b)] for a in sorted(set(column[i])) for b in sorted(set(column[j])) if (a, b) not in seen]
+    if missing:
+        rng.shuffle(missing)
+        missing.sort(key=len)
+        found = [r for r in attempt(Falsifier(prover, option.start, option.initial).visits, missing[:pairs], seconds) or [] if len(r) > 1][:80]
+        runs = runs + (prolong(found*(1 + 80//max(8, len(found))), 16) or found)
+    return runs + more(runs, 8, 12)
+
+
 def explore(prover, engine, option, deadline, seed):
     """Facts for one way to begin."""
     sim, rng, first = prover.sim, engine.rng, option.first
     runs = sim.runs(option.start, option.initial, seed=seed, hold=option.hold)
-    if prover.assumed and sum(map(len, runs)) < 400:
+    if prover.assumed and sum(map(len, runs)) < 800:
         runs += prover.guided(option.start, option.initial, rng)
+    runs = reached(prover, option, runs, rng) if runs and (option.start or option.initial is not None) else runs
     runs = [r for r in runs if len(r) > first]
     if not runs:
         return None     # No run meets the assumptions, so every claim would be empty.
     share = lambda part: clock() + max(0, deadline-clock())*part
     miner = Miner(prover.c, sim, runs, first, option.start)
+    miner.cuts = prover.cuts
     began = clock()
     queues = [(q, screen(sim, laws(q), runs, first)) for q in Finder(miner).find()]
     queues = [(q, rows) for q, rows in queues if len(rows) == len(laws(q))]
@@ -733,7 +851,13 @@ def explore(prover, engine, option, deadline, seed):
             invariant = union(invariant, spread)
             here = {id(f) for f in invariant}
             invariant = union(invariant, engine.preserved([f for f in entered if id(f) not in here], share(.3), invariant))
-    goals = [f for f in entered if f.rank == ASSERTED]
+    goals, here = [f for f in entered if f.rank == ASSERTED], {id(f) for f in invariant}
+    if clock() < deadline and (not invariant or any(id(f) not in here for f in goals)):
+        known = {f.text for f in guesses}
+        more = [f for f in attempt(miner.further) or [] if f.text not in known]
+        more = engine.entered(prover.affordable(screen(sim, more, runs, first)), option, share(.15))
+        rest = [f for f in goals if id(f) not in here]
+        invariant = union(invariant, engine.preserved(rest + more, share(.45), invariant))
     if any(id(f) not in {id(x) for x in invariant} for f in goals) and len(goals) > 1:
         # People often write assertions that carry each other. Fewer guesses leave more time for each.
         invariant = union(invariant, engine.preserved(goals, share(.35)))

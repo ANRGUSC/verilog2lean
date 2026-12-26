@@ -111,6 +111,7 @@ class Miner:
         self.event = {r["id"]: r["event"] for r in info["registers"] if r.get("event")}
         # An output that just shows a register adds nothing to the facts about the register.
         shows = self.shows = {i: e.tree for i, e in circuit.bindings["outputs"]}
+        self.cuts = {}
         self.outputs = [i for i, w in sim.outputs if self.name[i] not in self.checks and w <= WIDE
                         and not (shows[i][0] == "input" and shows[i][2] in self.kind)]
 
@@ -159,6 +160,25 @@ class Miner:
                 out.append(Atom(eq(self.w(i), const(w, v)), f"{self.name[i]} = {number(v)}",
                                 bits([x == v for x in col]), (i, v)))
         return out
+
+    def pieces(self, wires, limit=100):
+        """Conditions on short parts of wide registers, such as the bits of an address that choose a slave."""
+        out = []
+        for i in wires:
+            cuts = sorted({0, self.width[i], *self.cuts.get(i, ())})
+            if self.width[i] <= STATES or len(cuts) > 12:
+                continue
+            for low, high in zip(cuts, cuts[1:]):
+                n = high - low
+                if n > STATES or len(out) >= limit:
+                    continue
+                col = [v >> low & (1 << n)-1 for v in self.columns[i]]
+                name, part = f"{self.name[i]}[{high-1}:{low}]" if n > 1 else f"{self.name[i]}[{low}]", ("slice", n, low, self.w(i))
+                for v in sorted(set(col)):
+                    m = bits([x == v for x in col])
+                    if 0 < m.bit_count() < self.n:
+                        out.append(Atom(eq(part, const(n, v)) if n > 1 else part if v else no(part), f"{name} = {v}", m, (i, (low, v))))
+        return out[:limit]
 
     def equalities(self, wires, limit=40):
         """Conditions that two registers of equal width are equal."""
@@ -364,7 +384,69 @@ class Miner:
                 out.append(Fact(eq(self.w(i), t), f"{self.name[i]} = {left[2:] if left.startswith('+ ') else left}"))
         return out
 
-    def logic(self, atoms, limit, focus=None):
+    def mirrors(self, atoms, limit=2000, most=60):
+        """Registers that equal another register, or the word of a memory at a pointer, under one or two conditions.
+        A bus shows the word of the chosen master, and the output of a queue shows its first word."""
+        full, words, out = (1 << self.n)-1, {}, []
+        moving = [i for i in self.registers if len(set(self.columns[i])) > 1]
+        shown = set()       # Of registers that are always equal, one is enough.
+        for i in moving:
+            if (self.width[i], self.columns[i]) not in shown:
+                shown.add((self.width[i], self.columns[i]))
+                words.setdefault(self.width[i], []).append((self.w(i), self.name[i], self.columns[i], i))
+        widths, reads = set(words), []
+        for i, size, w in self.memories():
+            for p in moving:
+                n = self.width[p]
+                if size > 64 or 1 << n not in (size, 2*size) or p == i:
+                    continue
+                at = self.w(p) if 1 << n == size else ("slice", n-1, 0, self.w(p))
+                col = [v >> (b % size)*w & (1 << w)-1 for v, b in zip(self.columns[i], self.columns[p])]
+                text, word = f"{self.name[i]}[{self.name[p]}{'' if 1 << n == size else f'[{n-2}:0]'}]", self.word_at(i, size, w, at)
+                for part in widths:
+                    for low in {0, w-part} if part <= w else ():
+                        reads.append((word if part == w else ("slice", part, low, word), text if part == w else f"{text}[{low+part-1}:{low}]",
+                                      col if part == w else [v >> low & (1 << part)-1 for v in col], i))
+        literals, once = [], set()
+        for a in sorted(atoms, key=lambda a: self.width[a.about[0]]):
+            if a.mask in once or full ^ a.mask in once:
+                continue
+            once.add(a.mask)
+            about = {a.about[0]} | ({a.about[1]} if a.term[0] == "cmp" and a.term[4][0] == "input" else set())
+            if len(literals) < most and (self.width[a.about[0]] <= STATES or len(about) > 1):
+                literals.append((a.mask, a.term, a.text, about))
+                if self.width[a.about[0]] == 1 or len(about) > 1 or a.about[1] == 0:
+                    literals.append((full ^ a.mask, no(a.term), f"not {a.text}" if " " in a.text else f"{a.text} = 0", about))
+        rows = [(x, y) for group in words.values() for k, x in enumerate(group[:36]) for y in group[k+1:36]]
+        rows += [(x, y) for y in reads[:200] for x in words.get(y[0][1], ())[:12]]
+        for x, y in rows:
+            same = bits([u == v for u, v in zip(x[2], y[2])])
+            if same == full and y[3] in self.registers or same.bit_count() < max(4, self.n*.005):
+                continue
+            fact = eq(x[0], y[0])
+            if same == full:
+                out.append((0, -self.n, Fact(fact, f"{x[1]} = {y[1]}")))
+                continue
+            # Two words often happen to be equal when both are 0 or all ones.
+            top = (1 << x[0][1])-1
+            real = same if top < 16 else same & bits([0 < v < top for v in x[2]])
+            if not real:
+                continue
+            alone = [l for l in literals if not l[0] & ~same and l[0].bit_count() >= 3 and l[0] & real]
+            found = [(l[0].bit_count(), (l,)) for l in alone]
+            rest = [l for l in literals if l not in alone and (l[0] & same).bit_count() >= 3 and not {x[3], y[3]} & l[3]]
+            for k, l in enumerate(rest):
+                for m in rest[k+1:]:
+                    both = l[0] & m[0]
+                    if not both & ~same and both & real and both.bit_count() >= 3 and not l[3] & m[3]:
+                        found.append((both.bit_count(), (l, m)))
+            found.sort(key=lambda f: -f[0])
+            for k, (size, guard) in enumerate(found[:24]):
+                out.append((k//6 + (top == 1), -size, Fact(implies([l[1] for l in guard], fact), " and ".join(l[2] for l in guard) + f" -> {x[1]} = {y[1]}", rank=3)))
+        out.sort(key=lambda f: f[:2])       # Some for each pair of words first.
+        return [f for _, _, f in out[:limit]]
+
+    def logic(self, atoms, limit, focus=None, rare=50):
         """Equivalences and implications between conditions, the least expected first."""
         out, full, classes = [], (1 << self.n)-1, {}
         for a in atoms:
@@ -380,6 +462,7 @@ class Miner:
                 continue
             classes[a.mask] = a
         distinct, found = list(classes.values()), []
+        small = lambda a: self.width[a.about[0]] < STATES
         for k, a in enumerate(distinct):
             for b in distinct[k+1:]:
                 if a.about[0] == b.about[0]:
@@ -389,14 +472,27 @@ class Miner:
                         (a.mask, b.mask, a, b, "not both {0} and {1}"), (full ^ a.mask, full ^ b.mask, a, b, "{0} or {1}")):
                     if x & y == 0:
                         score = x.bit_count() * y.bit_count()
-                        if score * 50 > self.n * self.n:
+                        # The runs look for all pairs of values of small registers, so a missing pair means more there.
+                        if score * (rare if small(a) and small(b) else 50) > self.n * self.n:
                             left = p.term if form != "{0} or {1}" else no(p.term)
                             right = q.term if form != "not both {0} and {1}" else no(q.term)
-                            found.append((score, len(found), Fact(implies([left], right), form.format(p.text, q.text), rank=3)))
-        found.sort(key=lambda x: (-x[0], x[1]))
-        return out, [f for _, _, f in found[:limit]]
+                            found.append((score * 50 > self.n * self.n, score, len(found), Fact(implies([left], right), form.format(p.text, q.text), rank=3)))
+        found.sort(key=lambda x: (-x[1], x[2]))
+        return out, [x[3] for x in found if x[0]][:limit] + [x[3] for x in found if not x[0]][:limit]
 
-    def triples(self, atoms, limit=300, most=56):
+    def between(self, flags, parts, limit=200):
+        """What single flags say about parts of words."""
+        out = []
+        for a in flags:
+            for b in parts:
+                for x, v in ((a.mask, 1), ((1 << self.n)-1 ^ a.mask, 0)):
+                    if x.bit_count() >= 6 and not x & ~b.mask and b.mask.bit_count() < self.n*.9:
+                        said = a.text if v else f"{a.text} = 0"
+                        out.append((x.bit_count(), Fact(implies([a.term if v else no(a.term)], b.term), f"{said} -> {b.text}", rank=3)))
+        out.sort(key=lambda f: -f[0])
+        return [f for _, f in out[:limit]]
+
+    def triples(self, atoms, limit=300, most=56, least=6):
         """Implications between three conditions, where no two of them exclude each other.
         States, pointers and valid bits of a design often fix each other in this way."""
         n, full, seen = self.n, (1 << self.n)-1, set()
@@ -415,11 +511,11 @@ class Miner:
         for i in range(count):
             for j in range(i+1, count):
                 both = meet[i][j]
-                if not both or about[i] & about[j] or size[i]*size[j] < 6*n:
+                if not both or about[i] & about[j] or size[i]*size[j] < least*n:
                     continue
                 worth = size[i]*size[j]
                 for k in range(j+1, count):
-                    if both & rows[k][0] == 0 and meet[i][k] and meet[j][k] and worth*size[k] > 6*n*n and \
+                    if both & rows[k][0] == 0 and meet[i][k] and meet[j][k] and worth*size[k] > least*n*n and \
                             not (about[k] & about[i] or about[k] & about[j]):
                         found.append((worth*size[k], i, j, k))
         found.sort(key=lambda x: -x[0])
@@ -442,8 +538,17 @@ class Miner:
         atoms = self.atoms(self.registers)[:160]
         out += self.counts(atoms)
         atoms += self.equalities(self.registers)
+        self.basis, self.limit = atoms, limit
         same, maybe = self.logic(atoms, limit)
         return out + same + maybe + self.triples(atoms)
+
+    def further(self):
+        """Many more guesses, for a design in which the first ones leave something open."""
+        atoms = self.basis
+        flags = [a for a in atoms if self.width[a.about[0]] == 1]
+        few = [a for a in atoms if self.width[a.about[0]] < STATES and a.about[1] is not None]
+        return self.logic(atoms, self.limit, rare=20000)[1] + self.between(flags, self.pieces(self.registers)) + \
+            self.triples(few, 1500, least=.05) + self.mirrors(atoms)
 
     def conditions_for(self, prover, goals, limit=220):
         """Conditions on the registers behind some goals, the nearest first, and the set of all samples."""
@@ -722,8 +827,9 @@ class Miner:
 
     def word_at(self, i, words, w, address):
         """One word of a memory, as a term."""
-        total, n = self.width[i], self.width[address]
-        a = self.w(address)
+        total = self.width[i]
+        a = self.w(address) if type(address) is int else address
+        n = a[1]
         index = ("zext", total, a) if n < total else a
         return ("slice", w, 0, ("bin", total, "lshr", self.w(i), ("bin", total, "mul", index, const(total, w))
                                 if w & (w-1) else ("bin", total, "shl", index, const(total, w.bit_length()-1))))

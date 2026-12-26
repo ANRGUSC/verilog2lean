@@ -33,7 +33,7 @@ class Falsifier:
         self.first = 1 if start else 0
         # Unlike a proof, a counterexample has to meet every assumption.
         self.assumed = [wire(1, i) for i in sorted(self.sim.assumed)]
-        self.base, self.tries = [], 0
+        self.base, self.tries, self.watched = [], 0, {}
         self.begin = [wire(1, i) if v else no(wire(1, i)) for i, v in self.start]
 
     def simulated(self, goals, seconds, seed=5):
@@ -53,11 +53,33 @@ class Falsifier:
                             break
         return out
 
+    def goal(self, i):
+        """An assertion, or another claim by its number."""
+        return self.watched[i][0] if i in self.watched else wire(1, i)
+
+    def holds(self, i, view):
+        return self.watched[i][1](view) if i in self.watched else view[self.sim.place[i]]
+
+    def visits(self, states, seconds):
+        """Runs that end in the given states. Each is a list of (register, width, value)."""
+        self.watched = {}
+        for n, state in enumerate(states, 1):
+            term = None
+            for i, w, v in state:
+                t = no(eq(wire(w, i), const(w, v)))
+                term = t if term is None else ("bin", 1, "or", term, t)
+            at = [(self.sim.place[i], v) for i, _, v in state]
+            self.watched[-n] = term, lambda view, at=at: any(view[k] != v for k, v in at)
+        try:
+            return list({id(r): r for r in self.solved(list(self.watched), seconds)[0].values()}.values())
+        finally:
+            self.watched = {}
+
     def together(self, goals):
         """Assertions in groups that read much the same logic. One question about all would be too large for some designs."""
         rows = []
         for i in goals:
-            parts = self.p.cone([(2, wire(1, i))], 3)
+            parts = self.p.cone([(2, self.goal(i))], 3)
             rows.append((frozenset((k, x) for k, q in enumerate(parts) for x in (*q["gates"], *q["next"])), i))
         rows.sort(key=lambda r: (len(r[0]), r[1]))
         groups = []
@@ -73,7 +95,7 @@ class Falsifier:
     def solved(self, goals, seconds):
         """Failures that the solver finds, with the depth that it searched completely for all others."""
         out, deadline, rng, depth = {}, clock() + seconds, random.Random(3), []
-        if self.p.cone([(4, wire(1, i)) for i in goals], 5, SIZE//8) is not None:
+        if self.p.cone([(4, self.goal(i)) for i in goals], 5, SIZE//8) is not None:
             groups = [list(goals)]
         else:
             groups = self.together(goals)
@@ -103,7 +125,7 @@ class Falsifier:
         frames = list(range(max(self.first, done), k))
         if not frames:
             return left
-        goals, extra = [((i, f), f, wire(1, i)) for i in left for f in frames], set()
+        goals, extra = [((i, f), f, self.goal(i)) for i in left for f in frames], set()
         near = [(f, t) for f, _, t in self.p.around([(f, t) for _, f, t in goals], k)]
         while left:
             # Assumptions about other parts of the design come in only if a run breaks them.
@@ -126,7 +148,7 @@ class Falsifier:
                 found = {}
                 for i in left:
                     for f in range(self.first, len(views)):
-                        if not views[f][self.sim.place[i]]:
+                        if not self.holds(i, views[f]):
                             found[i] = views[:f+1]
                             break
                 out.update(found)
