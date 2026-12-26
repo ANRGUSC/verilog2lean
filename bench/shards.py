@@ -47,6 +47,8 @@ def guard(parser, args):
             parser.error("a sealed split is graded whole, with --simulate 1 in bench.run")
         if args.confirm != f"score-{args.split}":
             parser.error(f"{args.split} is sealed and scored once: --confirm score-{args.split}")
+        if args.shard[1] > 40:
+            parser.error("a sealed split has at most 40 shards, since a small one would show single designs")
 
 
 def commit(where):

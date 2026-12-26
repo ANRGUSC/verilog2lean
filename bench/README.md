@@ -27,7 +27,7 @@ the benchmark must therefore keep working with the older translator that it is c
 
 ## Sample and split
 
-[projects.json](projects.json) pins 233 projects by commit. The index takes up to 25
+[projects.json](projects.json) pins 252 projects by commit, of which 233 supply modules. The index takes up to 25
 modules from each, chosen by a salted hash, and drops testbenches and
 duplicates. `manifest_sha256` and its three successors freeze the lists.
 
@@ -59,7 +59,10 @@ The projects were chosen on December 25, 2026, before any change to the translat
 1. 133 public GitHub projects were listed by topic, name and one-line description, from memory and from
    searches such as `symbiyosys` or `formal verification`: processors, peripherals, bus fabric, cryptography,
    video, signal processing, networking, memory controllers, on-chip networks, FIFOs, accelerators and
-   teaching designs. None shares an owner or known author with an earlier family. Three could not be cloned.
+   teaching designs. None shares an owner or known author with an earlier family, with one exception. The
+   account `freecores` mirrors the work of many authors, so each of its projects is a family of its own, as before.
+   It has five earlier projects and three new ones, `8051`, `ha1588` and `pipelined_fft_256`. The author lines
+   in their file headers name nobody from the earlier five. Three of the 133 could not be cloned.
 2. A script then dropped projects without a usable module, and those of whose modules more than half are
    copies from another family. A module is a copy if half of its sampled runs of eight tokens occur in one earlier module.
    Single copies in the other projects are left out too, by their hashes in `near_copies`. `bench.corpus pin` does this.
@@ -70,7 +73,7 @@ Nobody opened a source file for this, and no front end, translator or prover ran
 read the files only to index them and to count such sections and port names.
 
 All of the set is held out. It is no copy of the earlier mix: 146 modules are in files with
-an `ifdef FORMAL` section, against 9, 5 and no suites in the earlier held-out sets, and 317 are in files with names
+an `ifdef FORMAL` section, where the earlier held-out sets gave 9, 5 and no suites that translate, and 317 are in files with names
 like those of AXI, Wishbone, APB or ready/valid ports. So its rates do not compare one to one with those of the earlier
 sets. The comparison that counts is the old translator on the same modules.
 
