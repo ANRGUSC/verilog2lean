@@ -82,6 +82,15 @@ def fault(module, rng, inside=""):
     return m
 
 
+def described(module, changed):
+    """The changed cell in words: its type, its name with the place in the source, and the nets that it drives."""
+    name = next(n for n, c in module["cells"].items() if c != changed["cells"][n])
+    cell, new = module["cells"][name], changed["cells"][name]
+    drives = {b for p in ("Y", "Q") for b in cell["connections"].get(p, ())}
+    nets = [n for n, w in module["netnames"].items() if not w["hide_name"] and drives & set(w["bits"])]
+    return " ".join([cell["type"], *([new["type"]] if new["type"] != cell["type"] else []), cell["attributes"].get("src", name), *nets[:3]])
+
+
 def tree(pid):
     """A process and its descendants, with their resident memory in KiB."""
     out, todo = {}, [pid]
@@ -256,7 +265,7 @@ def caught(c, found, bad):
 
 
 def inject(seed, c, found):
-    rng, counts = random.Random(seed), Counter()
+    rng, counts, missed = random.Random(seed), Counter(), []
     begin = (found.behaviour.start, found.behaviour.initial) if found.behaviour else \
         (found.reset["start"] if found.reset else (), None)
     for _ in range(FAULTS):
@@ -272,8 +281,10 @@ def inject(seed, c, found):
         counts["caught"] += hit
         counts["visible"] += seen
         counts["visible_caught"] += hit and seen
+        if seen and not hit:
+            missed.append(described(c.module, m))
     return dict(faults=counts["faults"], caught=counts["caught"], visible=counts["visible"],
-                visible_caught=counts["visible_caught"])
+                visible_caught=counts["visible_caught"], missed=missed)
 
 
 def confirmations(d, c, found, checker):
