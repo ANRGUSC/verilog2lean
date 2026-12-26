@@ -46,6 +46,8 @@ def cut(t, low, w):
         return ("mux", w, t[2], cut(t[3], low, w), cut(t[4], low, w))
     if tag == "bin" and t[2] in ("and", "or", "xor"):
         return ("bin", w, t[2], cut(t[3], low, w), cut(t[4], low, w))
+    if tag == "bin" and t[2] in ("add", "sub", "mul") and not low:
+        return ("bin", w, t[2], cut(t[3], 0, w), cut(t[4], 0, w))
     return ("slice", w, low, t)
 
 
@@ -109,6 +111,8 @@ class Paths:
         t = tuple(self.spelled(x, room) if type(x) is tuple else x for x in t)
         if t[0] == "cat":
             return join(t[2], t[3])
+        if t[0] == "inv" and t[2][0] == "inv":
+            return t[2][2]
         if t[0] == "zext" and t[2][0] == "lit":
             return const(t[1], t[2][2])
         if t[0] == "slice":
@@ -382,7 +386,7 @@ class Paths:
             if value_ == target:
                 continue
             said = self.conditions(guard)
-            text = (said + " -> " if said else "") + f"{name} = {self.say(value)}"
+            text = (said + " -> " if said else "") + f"{name} {'=' if value[0] in ('input', 'lit', 'slice') or value[1] > 1 else '<->'} {self.say(value)}"
             if len(text) > TEXT or text in seen:
                 whole &= text in seen
                 continue

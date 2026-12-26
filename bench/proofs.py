@@ -359,7 +359,7 @@ def main():
         parser.error("name a half of the retired sets")
     sealed = args.split in SEALED or args.half == "check"
     splits = RETIRED if args.half else (args.split,)
-    designs = [d for d in json.loads(args.corpus.read_text()) if d["split"] in splits and args.half in (None, half(d))][args.offset::args.every]
+    designs = [d for d in json.loads(args.corpus.read_text()) if d["split"] in splits and (args.half is None or args.half == half(d))][args.offset::args.every]
     if args.only:
         designs = [d for d in designs if re.search(args.only, d["id"])]
     out = args.corpus.parent.resolve()

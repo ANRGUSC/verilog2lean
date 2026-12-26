@@ -18,19 +18,18 @@ from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
-import random
 import re
 import subprocess
 import time
 
 from .expr import Unsupported
 from .frontend import Options, elaborate
-from .induct import (GROUP, WORK, Prover, Result, attempt, certify, discover, finish_invariant, lean, listed, term, uses, weight)
-from .blast import emit
+from .induct import (GROUP, WORK, Option, Prover, Result, certify, discover, finish, lean, listed, term, weight)
+from .clock import clock
 from .lower import Circuit
 from .mine import const, eq, shifted, wire
 from .queues import laws
-from .refute import Limit, solve
+from .refute import Limit
 from .simulate import leaves
 
 PORT = re.compile(r"(?:[io]_)?(?:(.*?)_)?t?(valid|ready|data)(?:_[io])?")
@@ -288,6 +287,7 @@ class Search:
         if self.prover.sim.assumed:
             raise Unsupported("the source assumes something about its inputs, which the contract cannot carry")
         self.start = ((face.reset, int(face.high)),)
+        self.option = Option(self.start, None, 1, 1)
         self.invariant, self.found = [], None
 
     def follows(self, facts, seconds=20):
@@ -384,11 +384,10 @@ class Search:
                 if not self.found or self.found.depth != 1:
                     break
                 self.prover, self.invariant = self.found.prover, self.found.invariant
-                if self.found.start != self.start:
-                    # The facts were proved from the declared initial values. Keep those that a reset gives too.
-                    rng, p = random.Random(1), self.prover
-                    kept = attempt(p.entered, self.invariant, self.start, None, time.monotonic()+20, rng)
-                    self.invariant = kept and attempt(p.reachable, kept, time.monotonic()+20, rng) or []
+                if self.found.option != self.option:
+                    # The facts were proved from another beginning. Keep those that one cycle of reset gives too.
+                    engine = self.found.engine
+                    self.invariant = engine.preserved(engine.entered(self.invariant, self.option, clock()+20), clock()+20)
             for view in [stated] if stated else self.views():
                 full = self.settle(view)
                 if full:
@@ -400,11 +399,7 @@ class Search:
         p, facts, keep = self.prover, self.invariant, set()
         def used(k, frames, goals):
             given = [("at", f, x.term) for f in frames for x in facts]
-            parts, marks = p.cone([(f[1] if f[0] == "at" else None, f[-1]) for f in given + goals], k), []
-            clauses, _ = emit(k, p.jobs(parts) + [("given", f) for f in given] + [("goal", f) for f in goals], marks)
-            _, steps = solve(clauses, 60, proof=True)
-            here = {h for _, hints in steps for h in hints}
-            return {n % len(facts) for n, m in enumerate(marks) if m in here}
+            return {n % len(facts) for n in certify(p, k, given, goals, 60).needs}
         todo = used(2, (0, 1), goals) if facts else set()
         while todo:
             keep |= todo
@@ -414,8 +409,8 @@ class Search:
     def finish(self, view):
         p, goals = self.prover, rules(self.face, view, self.fns)
         self.invariant = self.needed(goals)
-        result = Result(p, self.start if self.invariant else (), None, self.invariant, [])
-        done = finish_invariant(result, 60) if self.invariant else {}
+        result = Result(p, self.option if self.invariant else Option((), None, 0, 1), self.invariant, [])
+        done = finish(result, 60) if self.invariant else {}
         self.invariant = result.invariant
         groups, todo = [], [goals[k:k+GROUP] for k in range(0, len(goals), GROUP)]
         while todo:
@@ -423,7 +418,7 @@ class Search:
             proof = self.follows(group, 60)
             if proof is None:
                 raise Unsupported("a rule lost its proof")
-            if proof[3] > WORK and len(group) > 1:
+            if proof.work > WORK and len(group) > 1:
                 todo[:0] = [group[:len(group)//2], group[len(group)//2:]]
             else:
                 groups.append((group, proof))
@@ -438,10 +433,6 @@ def namespaced(circuit, name):
     """The model in a namespace of its own."""
     text = circuit.emit().replace("import Verilog2Lean.Validate\n", "import Verilog2Lean.Attach\nimport Verilog2Lean.Validate\n")
     return text.replace("namespace Generated", f"namespace {name}").replace("end Generated\n", "")
-
-
-def proof_text(proof):
-    return f"⟨{uses(proof[0])},\n  {proof[1]}⟩"
 
 
 def fact_text(f):
@@ -484,7 +475,7 @@ def document(found, name):
                 f"def f{m} : BitVec {s.width} → BitVec {face.output.width} := fn{m}.fn {s.width}"]
     given = []
     for k, (group, proof) in enumerate(found.groups):
-        out += [f"def rules_{k} : List Fact := {listed(map(fact_text, group))}", f"def rules_{k}_proof : Proof := {proof_text(proof)}",
+        out += [f"def rules_{k} : List Fact := {listed(map(fact_text, group))}", f"def rules_{k}_proof : Proof := {proof.text()}",
                 f"theorem rules_{k}_given : behaviour.gives design rules_{k}_proof rules_{k} = true := by decide +kernel"]
         given.append(f"Claim.follows behaviour_shape behaviour_base behaviour_step rules_{k}_given s u h t late" if r.invariant else
                      f"Claim.frees behaviour_shape rfl rules_{k}_given s u h t")
@@ -498,9 +489,9 @@ def document(found, name):
     into = " ".join(str(s.width) for s in face.inputs)
     statement = f"{kind}Rules inside {into} {fns} {ranks} {face.reset} {str(face.high).lower()} {ports}"
     out += [f"theorem rules_same : {statement} = {whole} := by with_unfolding_all rfl",
-            f"def clear_proof : Proof := {proof_text(found.clear)}",
+            f"def clear_proof : Proof := {found.clear.text()}",
             f"theorem ruled : Ruled design {face.reset} {str(face.high).lower()} inside.count ({statement}) :=",
-            f"  ruled_of (k := behaviour) (p := clear_proof) behaviour_shape rfl {'(.inr rfl)' if r.invariant else '(.inl rfl)'} (by decide)",
+            f"  ruled_of (k := behaviour) (p := clear_proof) behaviour_shape rfl {'(.inr rfl)' if r.invariant else '(.inl rfl)'} (by decide) (by decide)",
             f"    (fun s u h t {'late' if r.invariant else '_'} f m => {proof} f (rules_same ▸ m)) (by decide +kernel)",
             f"theorem proper : block.proper {lo} = true := by decide +kernel"]
     cap = len(view.cells)

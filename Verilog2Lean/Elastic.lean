@@ -355,13 +355,15 @@ theorem active_eval (reset : Nat) (high : Bool) (e : Env) : (active reset high).
 
 /-- The rules follow from a checked claim that starts with a reset, and from a check of one reset cycle. -/
 theorem ruled_of {n : Netlist} {lo top reset : Nat} {high : Bool} {count : Expr c} {rules : List Fact} {k : Claim} {p : Proof}
-    (sh : shaped n lo top = true) (always : k.always = []) (start : k.start = [] ∨ k.start = [active reset high]) (first : k.first ≤ 1)
+    (sh : shaped n lo top = true) (always : k.always = []) (start : k.start = [] ∨ k.start = [active reset high]) (held : k.hold ≤ 1) (first : k.first ≤ 1)
     (laws : ∀ s u, k.Assumed n s u → ∀ t, k.first ≤ t → ∀ f ∈ rules, f.Holds 2 (from_ n s u t))
     (clear : check n p ([active reset high].map (.at 0)) ([Expr.cmp .eq count (.lit 0)].map (.at 1)) = true) :
     Ruled n reset high count rules where
   after s u h t late := by
     refine laws s u ⟨?_, ?_⟩ t (by omega)
-    · intro e he
+    · intro x hx e he
+      have hx : x = 0 := by omega
+      subst hx
       rcases start with z | z
       · rw [z] at he; cases he
       · rw [z] at he
