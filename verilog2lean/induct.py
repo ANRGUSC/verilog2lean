@@ -436,7 +436,7 @@ class Prover:
         """Facts that hold in the next cycle if all hold in several cycles in a row, and that
         hold in as many cycles from the start. Returns the largest such set that it finds."""
         live, first = [*proved, *open_], first if first is not None else 0 if initial is not None else 1
-        if self.cone([(depth, f.term) for f in live], depth+1, 4*TOTAL) is None:
+        if self.cone([(depth, f.term) for f in live], depth+1, MOST) is None:
             return None
         index = {id(f): n for n, f in enumerate(live)}
         def system(k, begin=()):
@@ -864,8 +864,13 @@ def explore(prover, engine, option, deadline, seed):
     if any(id(f) not in {id(x) for x in invariant} for f in goals) and len(goals) > 1:
         # People often write assertions that carry each other. Fewer guesses leave more time for each.
         invariant = union(invariant, engine.preserved(goals, share(.35)))
-    here = {id(f) for f in invariant}
-    missing, end = [f for f in goals if id(f) not in here], share(.5)
+    # Registers that show the last sample agree with each other after one more step, whatever they held before.
+    def lacking(*sets):
+        here = {id(f) for facts in sets for f in facts}
+        return [f for f in goals if id(f) not in here]
+    deep = lacking(invariant) and attempt(prover.deepen, invariant, lacking(invariant), option.start, option.initial, 2,
+                                          max(share(.3), clock()+3), first, option.hold) or []
+    missing, end = lacking(invariant, deep), share(.5)
     for k, goal in enumerate(missing):
         left = end - clock()
         if left < 2:
@@ -878,6 +883,9 @@ def explore(prover, engine, option, deadline, seed):
         if more and any(f is goal for f in more):
             invariant = union(invariant, more)
     level, shallow = 1, [(invariant, 1)]
+    if any(id(f) not in {id(x) for x in invariant} for f in deep):
+        invariant, level = union(invariant, deep), 2
+        shallow.append((invariant, level))
     for deeper in (3, 8):
         here = {id(f) for f in invariant}
         missing = [f for f in missing if id(f) not in here]
@@ -895,6 +903,7 @@ def explore(prover, engine, option, deadline, seed):
         if q:
             held.append((q, rows))
     relations = prover.affordable(screen(sim, miner.visible() + miner.transitions(), runs, first), step=True)
+    deadline = max(deadline, clock()+20)      # What each step does also needs its share after a long search.
     relations = engine.follow(relations, invariant, share(.8))
     invariant = prover.distinct(invariant, [], share(.5))
     relations = prover.distinct(relations, invariant, share(.9))
@@ -906,7 +915,7 @@ def explore(prover, engine, option, deadline, seed):
 
 WORK = 90000        # Longest proof about samples that the kernel should replay in one theorem.
 PART = 240000       # The same for a part of the induction step that cannot be split.
-ALL = 700000        # For all proofs together, about two minutes and 3 GB in Lean.
+ALL = 450000        # For all proofs together, about a minute and 2 GB in Lean.
 SUITE = 1600000     # The same for a design with assertions.
 GROUP = 48          # Facts about one or two samples in one theorem.
 

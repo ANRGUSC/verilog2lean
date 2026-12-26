@@ -246,6 +246,38 @@ class Behaviour(unittest.TestCase):
         self.assertIn("d = 0 -> n' = n", facts)
         self.assertEqual(lean(document(found)[0], self.dir).returncode, 0)
 
+    def test_a_large_memory_stays_small_for_the_solver(self):
+        """Lean's numbering reserves a word of variables for each address bit, billions for this memory."""
+        source = """module dut(input clk, input rst, input en, input [15:0] d, output reg [15:0] q);
+          reg [15:0] mem [0:4095]; reg [11:0] p;
+          always @(posedge clk) begin
+            if (rst) p <= 0; else if (en) p <= (p == 2999) ? 0 : p + 1;
+            if (en) begin mem[p] <= d; q <= mem[p]; end
+          end
+        endmodule"""
+        c = self.circuit(source)
+        prover = Prover(c)
+        term_of = prover.next[next(r["id"] for r in c.info["registers"] if r["name"] == "q")]
+        clauses, top, _, _ = prover.encode([("q", 0, ("cmp", 1, "eq", term_of, ("lit", 16, 0)))], 1)
+        self.assertLess(top, 1 << 20)
+        found, facts = self.facts(c)
+        self.assertIn("p <= 2999", facts)       # Random runs never come near this value.
+        self.assertEqual(lean(document(found)[0], self.dir).returncode, 0)
+
+    def test_shown_words_agree_after_two_cycles(self):
+        """Two registers show the last inputs. In one step from any state nothing relates them."""
+        source = """module dut(input clk, input rst, input [1:0] g, input [7:0] a, b, output bad);
+          reg [7:0] x, y, z; reg [1:0] h; reg on;
+          always @(posedge clk) begin
+            x <= a; y <= b; z <= g[0] ? a : b; h <= g; on <= !rst;
+          end
+          assign bad = on && z != (h[0] ? x : y);
+          always @(*) assert (!bad);
+        endmodule"""
+        found, _ = self.facts(self.circuit(source))
+        self.assertFalse(found.open)
+        self.assertEqual(lean(document(found)[0], self.dir).returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

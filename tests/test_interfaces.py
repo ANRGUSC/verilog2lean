@@ -5,9 +5,10 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 
-from verilog2lean.interfaces import build
+from verilog2lean.interfaces import build, relabel
 from verilog2lean.invariants import Findings
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -65,6 +66,17 @@ class Interfaces(unittest.TestCase):
                 failure["source"] = failure["source"].replace("lite_rules.sv", "right_rules.sv")
                 says = confirm(c.info, [str(HERE/"lite.sv"), str(rules)], "lite_rules", {}, [], [], failure)
                 self.assertEqual(says["status"], "not confirmed")
+
+    def test_rules_keep_their_place_after_sv2v(self):
+        """The converter drops the names of assertions, but not their order."""
+        rules = [SimpleNamespace(check=f"assert:r{n}", design=design) for n, design in enumerate((True, False, True))]
+        old = dict(flavor="assert", src="converted.v:5.1-5.9", output="assert:$own")
+        checks = [dict(flavor=f, src=f"converted.v:{n}0.1-{n}0.9", output=f"assert:$assert${n}") for n, f in ((3, "assert"), (2, "assume"), (1, "assert"))]
+        relabel(rules, [*checks, old])
+        self.assertEqual([r.check for r in rules], ["assert:$assert$1", "assert:$assert$2", "assert:$assert$3"])
+        rules[0].check = "assert:r0"
+        relabel(rules[:2], [*checks, old])     # Another number or order: nothing is guessed.
+        self.assertEqual(rules[0].check, "assert:r0")
 
 
 if __name__ == "__main__":
