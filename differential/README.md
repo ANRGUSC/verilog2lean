@@ -84,4 +84,28 @@ python3 -m differential.fuzz --reduce 3065
 
 [programs.py](programs.py) writes random sources with mixed widths and signs, selects, functions, memories, generate loops and
 several clocks. [fuzz.py](fuzz.py) compares each with its model as above, and with Verilator.
-FUZZTEXT
+CI compares the first 40 programs. The last larger run took 200, seeds 0 to 199, on December 26:
+
+| Result | Programs |
+|---|---:|
+| Agrees with Icarus. In 40 of them, Verilator differs from Icarus. | 160 |
+| Refused (14), or not accepted by Icarus (15) | 29 |
+| Icarus alone differs from Verilator and the model | 3 |
+| Icarus shows x where the model has a value | 2 |
+| Undecided in 40 seconds | 5 |
+| Both simulators differ from the model | 1 |
+
+80 of the 200 were also evaluated in Lean. The programs that do not agree, as far as they were studied:
+
+* **3065, 3066 and 14: an unknown value in a simulator.** In 3065 an `if` on an unknown register takes the else branch. In 3066 a write to an unknown index has
+  no effect. In 14 a condition is x because a select runs past its vector. For every value of the unknown, the source does something else. The model has
+  those runs, and Verilator, which has no x, agrees with it.
+* **6: a memory read at an unknown address.** Icarus gives x for all bits. The model knows the bits that are the same in every word.
+* **73: a `case` on a signed bit with unsigned items.** The value 1 is extended with zeros and matches `3'd1` (12.5 and 11.8.2). Yosys and slang do
+  so, as did the author of the fixture `control/case_sizing`. Icarus and Verilator extend the sign here. For a single item Icarus does not.
+* **Shift assignments.** Icarus 12 computes the count of `a <<= b + c` in the width of `a`. It has its own width (11.4.1 and 11.6.1), and
+  Verilator, Yosys and slang agree. The generator now avoids this form.
+
+Programs 47, 108 and 177 and the five undecided ones (41, 74, 114, 121, 161) were not studied. In 47 and 108 Verilator agrees with the model.
+
+Earlier runs of this comparison led to two fixes: shift counts beyond 31 bits, and carries that Yosys drops at a wider port.
