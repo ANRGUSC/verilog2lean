@@ -4,20 +4,9 @@ on:
     inputs:
       split:
         description: Held-out runs publish totals only
-        type: string
+        type: choice
+        options: [heldout, development]
         default: heldout
-      simulate:
-        description: Simulate every Nth module
-        type: string
-        default: '2'
-      shards:
-        description: JSON list of parts. A sealed held-out set has one part.
-        type: string
-        default: '["0/1"]'
-      only:
-        description: Regular expression on module ids, for sets that are not sealed
-        type: string
-        default: ''
 permissions:
   contents: read
 jobs:
@@ -25,20 +14,11 @@ jobs:
     runs-on: ubuntu-latest
     container: debian:trixie
     timeout-minutes: 350
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(inputs.shards) }}
-    env:
-      SPLIT: ${{ inputs.split }}
-      SIMULATE: ${{ inputs.simulate }}
-      SHARD: ${{ matrix.shard }}
-      ONLY: ${{ inputs.only }}
     steps:
       - name: Install prerequisites
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends git ca-certificates curl zstd elan python3 python3-venv build-essential ccache yosys verilator iverilog
+          apt-get install -y --no-install-recommends git ca-certificates curl zstd elan python3 python3-venv build-essential ccache yosys verilator
           python3 -m venv /opt/formal
           /opt/formal/bin/pip install yowasp-yosys==0.72.0.0.post1310
           echo /opt/formal/bin >> "$GITHUB_PATH"
@@ -49,14 +29,9 @@ jobs:
       - run: lake build
       - run: python3 -m bench.corpus fetch --root /tmp/rtl
       - run: python3 -m bench.corpus index --root /tmp/rtl
-      - shell: bash
-        run: |
-          python3 -m bench.run --root /tmp/rtl --split "$SPLIT" --simulate "$SIMULATE" --shard "$SHARD" --workers 4 ${ONLY:+--only "$ONLY"}
-          echo "PART=${SHARD/\//-of-}" >> "$GITHUB_ENV"
+      - run: python3 -m bench.run --root /tmp/rtl --split ${{ inputs.split }} --simulate 2 --workers 4
       - uses: actions/upload-artifact@v4
         with:
-          name: totals-${{ inputs.split }}-${{ env.PART }}
-          path: |
-            build/bench/*-summary.json
-            build/bench/*.jsonl
+          name: totals
+          path: build/bench/*-summary.json
           if-no-files-found: error

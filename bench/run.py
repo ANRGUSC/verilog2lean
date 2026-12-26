@@ -25,19 +25,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.setrecursionlimit(20000)
 from bench.corpus import SPLITS  # noqa: E402
-from bench.notices import notices  # noqa: E402
 from bench.simulate import call, compare  # noqa: E402
 from verilog2lean.automatic import automatic  # noqa: E402
 from verilog2lean.expr import Unsupported  # noqa: E402
 from verilog2lean.frontend import Options  # noqa: E402
 
 TIMEOUT = 45
-# Held-out sets whose numbers are published. They are development data now, so details are saved.
-SPENT = {"heldout", "heldout-2", "heldout-3"}
-
-
-def sealed(split):
-    return split.startswith("heldout") and split not in SPENT
 
 
 def reference(d, cache):
@@ -143,11 +136,9 @@ def main():
     parser.add_argument("--simulate", type=int, default=0, metavar="N", help="simulate every Nth module, 0 for none")
     parser.add_argument("--every", type=int, default=1, help="development only: grade every Nth module")
     parser.add_argument("--only", help="development only: regular expression on module ids")
-    parser.add_argument("--shard", default="0/1", metavar="K/N", help="spent sets only: grade part K of N, counted from 0")
     parser.add_argument("--workers", type=int, default=2)
     args = parser.parse_args()
-    shard, shards = map(int, args.shard.split("/"))
-    if sealed(args.split) and (args.only or args.every != 1 or shards != 1):
+    if args.split.startswith("heldout") and (args.only or args.every != 1):
         parser.error("the held-out split is graded whole")
     designs = [d for d in json.loads(args.corpus.read_text()) if d["split"] == args.split]
     if args.only:
@@ -155,36 +146,23 @@ def main():
     out = (args.corpus.parent).resolve()
     cache = out / "reference"
     cache.mkdir(exist_ok=True)
-    jobs = [(d, n, dict(simulate=args.simulate, cache=cache, work=out / "work")) for n, d in enumerate(designs)][shard::shards][::args.every]
+    jobs = [(d, n, dict(simulate=args.simulate, cache=cache, work=out / "work")) for n, d in enumerate(designs)][::args.every]
     os.chdir(args.root)
     rows, started = [], time.time()
     detail = out / f"{args.split}.jsonl"
     with Pool(args.workers, maxtasksperchild=40) as pool:
         for row in pool.imap_unordered(grade, jobs):
             rows.append(row)
-            if not sealed(args.split):
+            if args.split.startswith("development"):
                 with detail.open("w" if len(rows) == 1 else "a") as f:
                     f.write(json.dumps(row) + "\n")
             if len(rows) % 50 == 0:
                 print(f"{len(rows)}/{len(jobs)} after {time.time()-started:.0f} s", flush=True)
     summary = dict(split=args.split, **totals(rows), seconds=round(time.time()-started))
     (out / f"{args.split}-summary.json").write_text(json.dumps(summary, indent=1) + "\n")
-    if sealed(args.split):
+    if args.split.startswith("heldout"):
         shutil.rmtree(out / "work", ignore_errors=True)
     print(json.dumps(summary, indent=1))
-    notices("Totals", [json.dumps(summary)])
-    if not sealed(args.split):
-        notices("To explain", [brief(r) for r in rows if brief(r)])
-
-
-def brief(row):
-    """One line for a design that needs a look."""
-    sim = row.get("simulation", {})
-    if row["grade"] == "refused":
-        return f"{row['id']} refused {row['error'][-160:]!r}"
-    if row["grade"] == "accepted despite a conflict" or sim.get("status", "agree") not in ("agree", "agree up to open bits", "skipped"):
-        return " ".join([row["id"], row["grade"], row["front_end"], sim.get("status", ""), *map(str, (sim.get("ports", ""), sim.get("first", ""), sim.get("detail", "")[-120:]))])
-    return None
 
 
 if __name__ == "__main__":
