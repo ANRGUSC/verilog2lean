@@ -10,19 +10,13 @@ tries readings of the buffers of a circuit and keeps one that fits all samples:
 
 `laws` gives the conditions of Verilog2Lean/Queue.lean for a reading. The solver
 and Lean decide whether they hold."""
+from itertools import chain
 import re
-import time
 
-from .mine import Fact, const, eq, no, shifted
+from .clock import clock
+from .mine import Fact, bits, const, eq, no, shifted
 
 LINE = 16       # Most words of a line, where every word depends on every other.
-
-
-def bits(values):
-    out = 0
-    for k, v in enumerate(values):
-        out |= int(bool(v)) << k
-    return out
 
 
 def laws(q):
@@ -73,14 +67,14 @@ class Reading:
 
 class Finder:
     def __init__(self, miner, seconds=6, limit=4):
-        self.m, self.limit, self.stop = miner, limit, time.monotonic() + seconds
+        self.m, self.limit, self.stop = miner, limit, clock() + seconds
         self.w, self.name, self.columns, self.width = miner.w, miner.name, miner.columns, miner.width
         self.ones = [j for j in dict.fromkeys([*miner.inputs, *miner.named, *miner.registers, *miner.outputs])
                      if self.width[j] == 1 and j not in {j for j, _ in miner.resets}]
         self.following = {i: miner.spelled(e.tree) for i, e in miner.c.bindings["next"] if self.width[i] <= 16}
 
     def late(self):
-        return time.monotonic() > self.stop
+        return clock() > self.stop
 
     def find(self):
         out, seen = [], set()
@@ -93,7 +87,8 @@ class Finder:
                     return
                 if name in seen or w == 1 and out:
                     continue    # Single bits often follow the real queue.
-                q = self.ring(name, words, w, cells, columns, lives) or self.line(name, words, w, cells, columns, lives)
+                still, moves = self.motion(columns, lives)
+                q = still and self.ring(name, words, w, cells, columns, still) or moves and self.line(name, words, w, cells, columns, moves)
                 if q:
                     out.append(q)
                     seen.add(name)
@@ -105,6 +100,20 @@ class Finder:
         if not out:
             look(b for b in buffers if not b[5])
         return out
+
+    def motion(self, columns, lives):
+        """The conditions under which at most one cell changes at a time, as in a ring, and those
+        under which all cells but one keep a word or take that of a neighbor, as in a line."""
+        n, rows = len(columns), list(zip(*columns))
+        ring, line = {}, {}
+        for k in self.m.pairs:
+            a, b = rows[k], rows[k+1]
+            if a == b:
+                continue
+            ring[k] = sum(x != y for x, y in zip(a, b)) < 2
+            line[k] = ring[k] or sum(b[j] != a[j] and (j == 0 or b[j] != a[j-1]) and (j+1 == n or b[j] != a[j+1]) for j in range(n)) < 2
+        good = lambda table: [x for x in lives if all(table.get(k, True) for k in x[2])]
+        return (good(ring), good(line)) if ring else ([], [])
 
     # What to look at
 
@@ -252,8 +261,11 @@ class Finder:
                     continue
                 flipped = r.term[0] == "inv"
                 others = [Reading(("inv", a, p.term), [words-1-v for v in p.values], p.name, p.extra, p.low) for p in positions] if flipped else positions
-                for n in [*counts, *(self.distances(words, r, others) if r.low is not None else ())]:
+                # One reading at a time, since all of them can fill gigabytes.
+                for n in chain(counts, self.distances(words, r, others) if r.low is not None else ()):
                     size = n.values
+                    if any(not 0 <= size[k+1] + g - size[k] <= 1 for k, g in zip(now[:40], gone)):
+                        continue        # Most candidates fail early.
                     came = [size[k+1] + g - size[k] for k, g in zip(now, gone)]
                     if not set(came) <= {0, 1} or not any(came) or max(size) < 2 or any(size[k+1] for k in dead):
                         continue

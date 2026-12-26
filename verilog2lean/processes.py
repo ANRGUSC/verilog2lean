@@ -2,10 +2,13 @@
 
 Synthesis gives every edge-triggered process the values from before the edge
 and evaluates every level-sensitive process completely. A simulator follows the
-source literally. Two patterns separate them:
+source literally. Three patterns separate them:
 
 * a blocking assignment in an edge-triggered process, read by other logic
-* a level-sensitive process that reads a signal missing from its list
+* a level-sensitive process that reads a signal missing from its list, or one that
+  `always @*` does not see because only a called function reads it
+* a register with an asynchronous set beside a reset. When one of them ends, the
+  other acts at once in hardware and at the next event in a simulator. This is only noted.
 
 This scanner reads text, so it can report a harmless case. It then asks for
 an explicit reading and never changes the translation."""
@@ -178,10 +181,10 @@ class Process:
 
 
 def scan(text, top):
-    """(races, missing) as lists of (module, name). Raises Unreadable."""
+    """(races, missing, unread modules, set and reset pairs), mostly as lists of (module, name)."""
     text = re.sub(r'//[^\n]*|/\*.*?\*/|\(\*(?!\s*\)).*?\*\)|"(?:[^"\\\n]|\\.)*"', " ", text, flags=re.S)
     text = re.sub(r"`(?:define|undef|timescale|default_nettype|include|resetall|celldefine|endcelldefine)\b(?:[^\n\\]|\\.)*", " ", text, flags=re.S)
-    races, missing, unread = [], [], []
+    races, missing, unread, pairs = [], [], [], []
     for m in re.finditer(r"\bmodule\s+(?:automatic\s+|static\s+)?([A-Za-z_]\w*)(.*?)\bendmodule\b", text, re.S):
         tokens = TOKEN.findall(m[2])
         found, spans, i = [], [], 0
@@ -200,6 +203,7 @@ def scan(text, top):
                 else:
                     k = p.group(j + 1)
                     event, j = tokens[j+2:k-1], k
+                p.event = [x for x in event if x in ("posedge", "negedge")]
                 p.edges = "posedge" in event or "negedge" in event
                 p.wakes = None if "*" in event else {x for x in event if re.match(r"[A-Za-z_\\]", x)} - WORDS
                 end = p.statement(j)
@@ -219,8 +223,11 @@ def scan(text, top):
         # Text outside processes, without declarations, is where values escape.
         uses = escapes(outside)
         outputs = signals["output"] if m[1] != top else set()
+        hidden = functions(m[2])
         for n, p in enumerate(found):
             if p.edges:
+                if len(p.event) > 2:
+                    pairs += [(m[1], v) for v in sorted((p.blocking | p.other) & signals["all"])]
                 if not p.blocking - p.local:
                     continue
                 others = set().union(set(), *(q.reads for k, q in enumerate(found) if k != n)) | uses | outputs
@@ -228,7 +235,23 @@ def scan(text, top):
             elif p.wakes is not None:
                 lost = p.reads - p.wakes - p.local
                 missing += [(m[1], v) for v in sorted(lost & signals["all"])]
-    return races, missing, sorted(set(unread))
+            else:
+                called = set().union(*(hidden[f] for f in p.reads & hidden.keys()))
+                missing += [(m[1], v) for v in sorted((called - p.reads - p.blocking) & signals["all"])]
+    return races, missing, sorted(set(unread)), pairs
+
+
+def functions(text):
+    """The names in each function body, with those of the functions that it calls, without its own variables."""
+    found = {}
+    for m in re.finditer(r"\bfunction\b([^;(]*?)([A-Za-z_]\w*)\s*([;(].*?)\bendfunction\b", text, re.S):
+        tokens = TOKEN.findall(m[3])
+        own = declared(tokens)["all"] | {m[2]}
+        found[m[2]] = {x for k, x in enumerate(tokens) if re.match(r"[A-Za-z_\\]", x) and tokens[k-1:k] not in (["."], ["::"])} - WORDS - own
+    for _ in found:
+        for name in found:
+            found[name] = found[name].union(*(found[f] for f in found[name] & found.keys()))
+    return found
 
 
 def declared(tokens):

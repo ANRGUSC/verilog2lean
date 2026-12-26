@@ -1,0 +1,330 @@
+=== param/overrides
+about: Parameters set by name, by position and by defparam, with a derived localparam and a derived parameter.
+clauses: 23.10 overriding module parameters; 23.10.1 defparam statement; 6.20.4 local parameters
+constructs: named override, positional override, defparam, localparam, dependent parameter
+--- sv
+module ov_leaf #(parameter W = 4, parameter K = 3, parameter D = K + 1) (
+  input  wire [W-1:0] a, output wire [15:0] y
+);
+  localparam S = W * 100;
+  assign y = a * K + D + S;
+endmodule
+module overrides (
+  input  wire [7:0] a,
+  output wire [15:0] y_def, y_pos, y_name, y_dp, y_dep
+);
+  ov_leaf               u0 (.a(a[3:0]), .y(y_def));
+  ov_leaf #(8, 5)       u1 (.a(a), .y(y_pos));
+  ov_leaf #(.D(0), .W(2)) u2 (.a(a[1:0]), .y(y_name));
+  ov_leaf               u3 (.a(a[5:0]), .y(y_dp));
+  defparam u3.W = 6;
+  defparam u3.K = 10;
+  ov_leaf #(.K(7), .D()) u4 (.a(a[3:0]), .y(y_dep));
+endmodule
+--- py
+class Reference(Base):
+    def out(self, i):
+        def leaf(bits, k, d):
+            return i.a % 2 ** bits * k + d + 100 * bits
+        return dict(y_def=leaf(4, 3, 4), y_pos=leaf(8, 5, 6), y_name=leaf(2, 3, 0), y_dp=leaf(6, 10, 11),
+                    y_dep=leaf(4, 7, 8))
+=== param/param_types
+about: An untyped parameter takes the size and sign of its value, a typed one converts the value.
+clauses: 6.20.2 value parameters; 23.10 overriding module parameters; 11.8.1 rules for expression types
+constructs: typed parameter, untyped parameter, truncating override, signed parameter
+--- sv
+module pt_leaf #(
+  parameter P = 0,
+  parameter [3:0] T = 0,
+  parameter signed [3:0] S = 0,
+  parameter integer I = 0
+) (
+  input  logic [7:0] a,
+  output logic [15:0] p, t, s, i,
+  output logic lt
+);
+  assign p  = {P, 1'b1};
+  assign t  = a + T;
+  assign s  = S;
+  assign i  = I / 2;
+  assign lt = P < 0;
+endmodule
+module param_types (
+  input  logic [7:0] a,
+  output logic [15:0] p0, t0, s0, i0, p1, t1, s1, i1,
+  output logic lt0, lt1
+);
+  pt_leaf #(.P(4'd9), .T(20), .S(9), .I(-5))    u0 (a, p0, t0, s0, i0, lt0);
+  pt_leaf #(.P(-3'sd2), .T(-1), .S(-7), .I(9))  u1 (a, p1, t1, s1, i1, lt1);
+endmodule
+--- py
+SAMPLES = 60
+
+
+class Reference(Base):
+    def out(self, i):
+        # -3'sd2 is 3'b110; S = 9 becomes 4'b1001 = -7; T = 20 becomes 4
+        return dict(p0=9 * 2 + 1, t0=i.a + 4, s0=-7, i0=-2, lt0=0, p1=6 * 2 + 1, t1=i.a + 15, s1=-7, i1=4, lt1=1)
+=== param/generate_if_case
+about: Generate if and case choose hardware, and the branch not taken may hold code that would not fit.
+clauses: 27.5 conditional generate constructs; 27.6 external names for unnamed generate blocks
+constructs: generate if, generate case, unselected branch
+--- sv
+module gi_unit #(parameter W = 8, parameter MODE = 0) (
+  input logic [W-1:0] a, output logic [W-1:0] y
+);
+  generate
+    if (W > 4) begin : g_wide
+      wire [W-5:0] top = a[W-1:4];
+      if (MODE == 0) assign y = {a[3:0], top};
+      else begin : g_m
+        assign y = {top, 4'h0} | W'(MODE);
+      end
+    end else case (MODE)
+      0:       assign y = ~a;
+      1, 2:    assign y = a << MODE;
+      default: assign y = '1;
+    endcase
+  endgenerate
+endmodule
+module generate_if_case (
+  input  logic [7:0] a,
+  output logic [7:0] w0, w5,
+  output logic [3:0] n0, n1, n2, n3
+);
+  gi_unit #(8, 0) u0 (a, w0);
+  gi_unit #(8, 5) u1 (a, w5);
+  gi_unit #(4, 0) u2 (a[3:0], n0);
+  gi_unit #(4, 1) u3 (a[3:0], n1);
+  gi_unit #(4, 2) u4 (a[3:0], n2);
+  gi_unit #(4, 3) u5 (a[3:0], n3);
+endmodule
+--- py
+class Reference(Base):
+    def out(self, i):
+        lo, hi = i.a % 16, i.a // 16
+        return dict(w0=lo * 16 + hi, w5=hi * 16 + 5, n0=15 - lo, n1=lo * 2, n2=lo * 4, n3=15)
+=== param/generate_chain
+about: A ripple adder and a parity chain built by generate for with references into neighbouring blocks.
+clauses: 27.4 loop generate constructs; 23.6 hierarchical names
+constructs: genvar, generate for, hierarchical reference to block, edge condition
+--- sv
+module generate_chain #(parameter N = 6) (
+  input  logic [5:0] a, b,
+  input  logic ci,
+  output logic [5:0] s,
+  output logic co,
+  output logic [5:0] par
+);
+  genvar i;
+  generate
+    for (i = 0; i < N; i = i + 1) begin : bitcell
+      wire cin, cout;
+      if (i == 0) assign cin = ci;
+      else        assign cin = bitcell[i-1].cout;
+      assign s[i] = a[i] ^ b[i] ^ cin;
+      assign cout = (a[i] & b[i]) | (cin & (a[i] ^ b[i]));
+    end
+    for (i = N - 1; i >= 0; i = i - 1) begin : p
+      if (i == N - 1) begin : g assign par[i] = a[i]; end
+      else begin : g assign par[i] = a[i] ^ par[i+1]; end
+    end
+  endgenerate
+  assign co = bitcell[N-1].cout;
+endmodule
+--- py
+DIRECTED = [dict(a=63, b=0, ci=1), dict(a=63, b=63, ci=1), dict(a=21, b=42, ci=1), dict(a=32, b=32, ci=0)]
+
+
+class Reference(Base):
+    def out(self, i):
+        t = i.a + i.b + i.ci
+        return dict(s=t % 64, co=t // 64, par=sum(bin(i.a >> k).count("1") % 2 << k for k in range(6)))
+=== param/genvar_arith
+about: Genvar arithmetic: a doubling step, nested loops and a reduction tree in one flat vector.
+clauses: 27.4 loop generate constructs; 11.5.1 vector bit-select and part-select addressing
+constructs: nested generate for, genvar doubling, power, flat tree
+--- sv
+module genvar_arith (
+  input  logic [31:0] d,
+  output logic [9:0] total,
+  output logic [31:0] rev4,
+  output logic [4:0] marks,
+  output logic [7:0] x
+);
+  logic [9:0] node [1:15];
+  for (genvar l = 0; l < 8; l++) begin : leaf
+    assign node[8 + l] = d[l*4 +: 4];
+  end
+  for (genvar n = 7; n > 0; n--) begin : inner
+    assign node[n] = node[2*n] + node[2*n + 1];
+  end
+  assign total = node[1];
+  for (genvar w = 0; w < 8; w += 2)
+    for (genvar b = 0; b < 8; b++)
+      assign rev4[w*4 + b] = d[w*4 + 7 - b];
+  for (genvar k = 1; k < 32; k = k * 2)
+    if (k == 1 || k == 4 || k == 16) assign marks[$clog2(k)] = d[k];
+    else assign marks[$clog2(k)] = ~d[k];
+  for (genvar i = 0; i < 2**3; i = i + 1)
+    assign x[i] = ^(d & (32'h01010101 << i));
+endmodule
+--- py
+DIRECTED = [dict(d=0xFFFFFFFF), dict(d=0), dict(d=1), dict(d=0x00010116)]
+
+
+class Reference(Base):
+    def out(self, i):
+        by = [(i.d >> 8 * k) & 255 for k in range(4)]
+        def b(k):
+            return i.d >> k & 1
+        r = sum(int(format(v, "08b")[::-1], 2) << 8 * k for k, v in enumerate(by))
+        return dict(total=sum(int(c, 16) for c in "%x" % i.d), rev4=r,
+                    marks=b(1) | (1 - b(2)) << 1 | b(4) << 2 | (1 - b(8)) << 3 | b(16) << 4,
+                    x=by[0] ^ by[1] ^ by[2] ^ by[3])
+=== param/type_parameter
+about: A module with a type parameter, used with an unsigned, a signed and a struct type.
+clauses: 6.20.3 type parameters; 23.10 overriding module parameters; 20.6.2 expression size system function
+constructs: parameter type, $bits of a type, signed type argument
+--- sv
+module tp_ext #(parameter type T = logic [3:0], parameter int W = $bits(T)) (
+  input  logic [7:0] raw,
+  output logic [15:0] ext,
+  output logic [7:0] w,
+  output logic neg
+);
+  T v;
+  assign v = T'(raw[W-1:0]);
+  assign ext = v;
+  assign neg = v < 0;
+  assign w = W;
+endmodule
+module type_parameter (
+  input  logic [7:0] raw,
+  output logic [15:0] e0, e1, e2,
+  output logic [7:0] w0, w1, w2,
+  output logic n0, n1, n2
+);
+  tp_ext u0 (.raw, .ext(e0), .w(w0), .neg(n0));
+  tp_ext #(.T(logic signed [4:0])) u1 (.raw, .ext(e1), .w(w1), .neg(n1));
+  tp_ext #(.T(byte)) u2 (.raw, .ext(e2), .w(w2), .neg(n2));
+endmodule
+--- py
+DIRECTED = [dict(raw=0xFF), dict(raw=0x10), dict(raw=0x80), dict(raw=0x7F), dict(raw=8)]
+SAMPLES = 80
+
+
+class Reference(Base):
+    def out(self, i):
+        return dict(e0=i.raw % 16, e1=sx(i.raw, 5), e2=sx(i.raw, 8), w0=4, w1=5, w2=8, n0=0,
+                    n1=i.raw >> 4 & 1, n2=i.raw >> 7)
+=== param/recursive_module
+about: A module that instantiates itself with a smaller width to count ones.
+clauses: 27.5 conditional generate constructs; 23.3.2 module instantiation syntax
+constructs: recursive instantiation, generate if, unequal halves
+--- sv
+module rm_count #(parameter N = 1) (input logic [N-1:0] a, output logic [3:0] n);
+  if (N == 1) begin : g_one
+    assign n = {3'b0, a};
+  end else begin : g_split
+    localparam L = N / 2;
+    logic [3:0] x, y;
+    rm_count #(.N(L))     lo (.a(a[L-1:0]), .n(x));
+    rm_count #(.N(N - L)) hi (.a(a[N-1:L]), .n(y));
+    assign n = x + y;
+  end
+endmodule
+module recursive_module (input logic [10:0] a, output logic [3:0] n);
+  rm_count #(.N(11)) u (.a(a), .n(n));
+endmodule
+--- py
+DIRECTED = [dict(a=1 << x) for x in range(11)] + [dict(a=2047), dict(a=0)]
+
+
+class Reference(Base):
+    def out(self, i):
+        return dict(n=bin(i.a).count("1"))
+=== param/package_use
+about: Constants, types and functions from packages, by wildcard import, explicit import and scope operator.
+clauses: 26.3 referencing data in packages; 26.2 package declarations; 6.18 user-defined types
+constructs: package, import, ::, package function, package using a package
+--- sv
+package pu_base;
+  parameter int W = 6;
+  localparam logic [W-1:0] MAGIC = 6'h2A;
+  typedef logic [W-1:0] word_t;
+  typedef enum logic [1:0] {ADD = 2'd1, SUB = 2'd2, XOR = 2'd3} op_t;
+endpackage
+package pu_ops;
+  import pu_base::*;
+  localparam int K = W * 2;
+  function automatic word_t apply(input op_t op, input word_t a, b);
+    case (op)
+      ADD:     return a + b;
+      SUB:     return a - b;
+      XOR:     return a ^ b;
+      default: return MAGIC;
+    endcase
+  endfunction
+endpackage
+module package_use import pu_base::*; (
+  input  logic [1:0] op,
+  input  logic [5:0] a, b,
+  output logic [5:0] y, m,
+  output logic [7:0] k
+);
+  import pu_ops::apply;
+  localparam int W = 3;             // hides the imported W
+  assign y = apply(op_t'(op), a, b);
+  assign m = MAGIC ^ {W{2'b01}};
+  assign k = pu_ops::K + pu_base::W + W;
+endmodule
+--- py
+DIRECTED = [dict(op=x, a=y, b=z) for x in range(4) for y, z in ((63, 1), (0, 1))]
+
+
+class Reference(Base):
+    def out(self, i):
+        y = {1: i.a + i.b, 2: i.a - i.b, 3: i.a ^ i.b}.get(i.op, 42)
+        return dict(y=y, m=0b101010 ^ 0b010101, k=12 + 6 + 3)
+=== param/macros
+about: Text macros with arguments, unprotected by parentheses, plus conditional compilation.
+clauses: 22.5.1 `define; 22.5.2 `undef; 22.6 `ifdef, `else, `elsif, `endif, `ifndef
+constructs: `define with arguments, `ifdef, `elsif, `undef, redefinition
+--- sv
+`define MC_W 8
+`define MC_SUM(x, y) x + y
+`define MC_MAX(x, y) ((x) > (y) ? (x) : (y))
+`define MC_FAST
+`undef MC_SLOW
+module macros (
+  input  logic [7:0] a, b,
+  output logic [15:0] prod,
+  output logic [7:0] big, sel, late
+);
+  localparam K = `MC_W;
+  assign prod = `MC_SUM(a, b) * 2;
+  assign big  = `MC_MAX(a ^ 8'h0F, b);
+`ifdef MC_SLOW
+  assign sel = 8'd0;
+`elsif MC_FAST
+  `ifndef MC_W
+  assign sel = 8'd1;
+  `else
+  assign sel = a - `MC_W'd3;
+  `endif
+`else
+  assign sel = 8'd2;
+`endif
+`undef MC_W
+`define MC_W 5
+  assign late = K + `MC_W;
+endmodule
+--- py
+DIRECTED = [dict(a=1, b=1), dict(a=255, b=255), dict(a=0x0F, b=0), dict(a=0, b=15)]
+
+
+class Reference(Base):
+    def out(self, i):
+        # the sum macro expands to a + b * 2
+        return dict(prod=i.a + 2 * i.b, big=max(i.a ^ 15, i.b), sel=i.a - 3, late=13)

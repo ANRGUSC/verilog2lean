@@ -1,14 +1,35 @@
 name: Verify
 on:
   push:
+    branches: [main, multi-agent]
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: verify-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/multi-agent' && github.ref != 'refs/heads/main' }}
 jobs:
+  quick:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 15
+    steps:
+      - name: Install prerequisites
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl zstd elan python3 python3-venv yosys iverilog
+          python3 -m venv /opt/formal
+          /opt/formal/bin/pip install yowasp-yosys==0.72.0.0.post1310
+          echo /opt/formal/bin >> "$GITHUB_PATH"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: elan toolchain install "$(cat lean-toolchain)"
+      - name: Quick tier of the regression suite
+        run: |
+          git config --global --add safe.directory "$PWD"
+          bash scripts/regress.sh quick
   proof:
     runs-on: ubuntu-latest
     container: debian:trixie
@@ -17,7 +38,7 @@ jobs:
       - name: Install prerequisites
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends git ca-certificates curl zstd elan python3 python3-venv build-essential yosys iverilog ghdl-mcode
+          apt-get install -y --no-install-recommends git ca-certificates curl zstd elan python3 python3-venv build-essential yosys iverilog verilator ccache ghdl-mcode
           python3 -m venv /opt/formal
           /opt/formal/bin/pip install yowasp-yosys==0.72.0.0.post1310 z3-solver==4.15.4.0
           echo /opt/formal/bin >> "$GITHUB_PATH"

@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: If you use this software, please cite it as below.
+title: Verilog2Lean
+type: software
+version: 0.1.0
+# PENDING(release): add a line "date-released: YYYY-MM-DD" on the day of the release.
+license: BSD-3-Clause
+repository-code: https://github.com/ANRGUSC/verilog2lean
+abstract: >-
+  Translates synthesizable Verilog and SystemVerilog into executable Lean 4 models and
+  checks mathematical properties of the generated circuits.
+authors:
+  - family-names: Krishnamachari
+    given-names: Bhaskar
+    affiliation: University of Southern California
+  - name: Verilog2Lean contributors

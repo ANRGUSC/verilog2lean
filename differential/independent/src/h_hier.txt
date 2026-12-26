@@ -1,0 +1,308 @@
+=== hierarchy/port_resize
+about: Port connections of the wrong width are cut or extended, and the sign of the source decides how.
+clauses: 23.3.3 port connection rules; 10.8 assignment-like contexts; 11.8.1 rules for expression types; 10.7 assignment extension and truncation
+constructs: wider port, narrower port, signed actual, unsigned actual, output truncation
+note: Icarus 12 differs on part_into_s and sum_in. It sign extends the part select s[3:0], which 11.8.1 makes unsigned, and it computes u + s in 4 bits, although 10.8 makes an input port connection an assignment-like context of the port's 8 bits. Verilator agrees with the reference.
+--- sv
+module pr_sub (
+  input  logic [7:0] x,
+  input  logic signed [7:0] sx,
+  output logic [7:0] ox, osx,
+  output logic signed [3:0] so
+);
+  assign ox  = x;
+  assign osx = sx;
+  assign so  = x[3:0];
+endmodule
+module port_resize (
+  input  logic signed [3:0] s,
+  input  logic [3:0] u,
+  input  logic [11:0] w,
+  output logic [7:0] s_into_u, u_into_s, w_cut,
+  output logic [7:0] ext_out,
+  output logic [2:0] cut_out,
+  output logic [7:0] part_into_s, sum_in
+);
+  logic [7:0] n0, n1, n2, n3;
+  logic signed [3:0] n4;
+  pr_sub a (.x(s), .sx(u), .ox(s_into_u), .osx(u_into_s), .so(ext_out));
+  pr_sub b (.x(w), .sx(s[3:0]), .ox(w_cut), .osx(part_into_s), .so(n4));
+  pr_sub c (.x(u + s), .sx(w[11:4]), .ox(sum_in), .osx(cut_out), .so());
+endmodule
+--- py
+DIRECTED = [dict(s=8, u=8, w=0xFFF), dict(s=15, u=1, w=0x100), dict(s=1, u=15, w=0x0F8)]
+
+
+class Reference(Base):
+    def out(self, i):
+        # so is a signed 4-bit output driving an 8-bit net: it is sign extended
+        return dict(s_into_u=sx(i.s, 4), u_into_s=i.u, w_cut=i.w % 256, ext_out=sx(i.s, 4), cut_out=i.w >> 4 & 7,
+                    part_into_s=i.s, sum_in=i.u + i.s)
+=== hierarchy/implicit_nets
+about: An undeclared name in a port connection or on the left of an assign is a one-bit net.
+clauses: 6.10 implicit declarations; 23.3.3 port connection rules; 22.8 `default_nettype
+constructs: implicit net, one-bit truncation, zero extension
+--- sv
+module in_add (input wire [3:0] a, b, output wire [3:0] s, output wire c);
+  assign {c, s} = a + b;
+endmodule
+module implicit_nets (
+  input  wire [3:0] a, b,
+  output wire [3:0] y,
+  output wire c, z
+);
+  in_add u0 (.a(a), .b(b), .s(narrow), .c(carry));
+  in_add u1 (.a(narrow), .b(b), .s(y), .c());
+  assign c = carry;
+  assign odd = a[0] ^ b[1];
+  assign z = odd;
+endmodule
+--- py
+DIRECTED = [dict(a=1, b=1), dict(a=15, b=15), dict(a=2, b=5)]
+
+
+class Reference(Base):
+    def out(self, i):
+        t = i.a + i.b
+        return dict(y=t % 2 + i.b, c=t > 15, z=i.a % 2 ^ i.b // 2 % 2)
+=== hierarchy/instance_array
+about: An array of instances takes one bit slice each from a wide connection and shares a scalar one.
+clauses: 23.3.3.5 connecting module instances to instance arrays; 28.3.6 primitive instance connection list
+constructs: instance array, per-instance slices, broadcast connection, ascending instance range
+--- sv
+module ia_cell (input wire [1:0] d, input wire inv, output wire [1:0] q);
+  assign q = {d[0], d[1]} ^ {2{inv}};
+endmodule
+module instance_array (
+  input  wire [7:0] d,
+  input  wire inv,
+  input  wire [3:0] each,
+  output wire [7:0] q, r, asc
+);
+  ia_cell u [3:0] (.d(d), .inv(inv), .q(q));
+  ia_cell v [3:0] (.d(d), .inv(each), .q(r));
+  ia_cell w [0:3] (.d(d), .inv(each), .q(asc));
+endmodule
+--- py
+DIRECTED = [dict(d=0x01, inv=0, each=1), dict(d=0x80, inv=1, each=8), dict(d=0x24, inv=0, each=6)]
+
+
+class Reference(Base):
+    def out(self, i):
+        sw = (i.d & 0x55) << 1 | (i.d & 0xAA) >> 1
+        ev = sum((i.each >> k & 1) * 3 << 2 * k for k in range(4))
+        # whatever the direction of the instance range, the rightmost index gets the rightmost bits
+        return dict(q=sw ^ (255 if i.inv else 0), r=sw ^ ev, asc=sw ^ ev)
+=== hierarchy/name_connections
+about: Implicit .name and .* connections next to explicit overrides and an open output.
+clauses: 23.3.2.3 connecting module instance using implicit named port connections (.name); 23.3.2.4 connecting module instance using wildcard named port connections (.*)
+constructs: .name, .*, unconnected output
+--- sv
+module nc_alu (input logic [3:0] a, b, input logic sub, output logic [3:0] y, output logic z, output logic c);
+  assign {c, y} = sub ? {1'b0, a} - b : a + b;
+  assign z = y == 0;
+endmodule
+module name_connections (
+  input  logic [3:0] a, b,
+  input  logic sub,
+  output logic [3:0] y, y2, y3,
+  output logic z, z2, c
+);
+  nc_alu u0 (.*);
+  nc_alu u1 (.a, .b(y), .sub(1'b1), .y(y2), .z(z2), .c());
+  nc_alu u2 (.*, .a(b), .b(a), .y(y3), .z(), .c());
+endmodule
+--- py
+DIRECTED = [dict(a=3, b=3, sub=1), dict(a=0, b=1, sub=1), dict(a=15, b=1, sub=0), dict(a=0, b=0, sub=0)]
+
+
+class Reference(Base):
+    def out(self, i):
+        t = i.a - i.b if i.sub else i.a + i.b
+        y2 = (i.a - t) % 16
+        return dict(y=t, z=t % 16 == 0, c=not 0 <= t <= 15, y2=y2, z2=y2 == 0,
+                    y3=i.b - i.a if i.sub else i.b + i.a)
+=== hierarchy/interface_modports
+about: A valid/ready producer and consumer joined by an interface with modports and a parameter.
+clauses: 25.5 modports; 25.3 interface syntax; 25.8 parameterized interfaces
+constructs: interface, modport, interface parameter, signal in interface body
+clocks: clk=posedge
+--- sv
+interface im_bus #(parameter W = 4) (input logic clk);
+  logic valid, ready;
+  logic [W-1:0] data;
+  logic fire;
+  assign fire = valid & ready;
+  modport src (input clk, output valid, data, input ready, fire);
+  modport dst (input clk, valid, data, fire, output ready);
+endinterface
+module im_src (input logic rst, go, im_bus.src b);
+  always_ff @(posedge b.clk)
+    if (rst) begin b.valid <= 0; b.data <= 0; end
+    else if (!b.valid) b.valid <= go;
+    else if (b.fire) begin b.valid <= go; b.data <= b.data + 6'd5; end
+endmodule
+module im_dst (input logic rst, open, im_bus.dst b, output logic [7:0] sum);
+  assign b.ready = open;
+  always_ff @(posedge b.clk)
+    if (rst) sum <= 0;
+    else if (b.fire) sum <= sum + b.data;
+endmodule
+module interface_modports (
+  input  logic clk, rst, go, open,
+  output logic valid,
+  output logic [5:0] data,
+  output logic [7:0] sum
+);
+  im_bus #(.W(6)) bus (.clk(clk));
+  im_src s (.rst, .go, .b(bus));
+  im_dst d (.rst, .open, .b(bus), .sum);
+  assign valid = bus.valid;
+  assign data = bus.data;
+endmodule
+--- py
+RESET = dict(rst=1)
+DIRECTED = [dict(go=1, open=0), dict(go=0, open=0), dict(go=0, open=1), dict(go=1, open=1), dict(go=1, open=1), dict(go=1, open=1)]
+
+
+class Reference(Base):
+    def start(self):
+        self.v = self.d = self.s = None
+
+    def out(self, i):
+        return dict(valid=self.v, data=self.d, sum=self.s)
+
+    def tick(self, i, edges):
+        if i.rst:
+            self.v = self.d = self.s = 0
+        elif not self.v:
+            self.v = i.go
+        elif i.open:
+            self.s = (self.s + self.d) % 256
+            self.d = (self.d + 5) % 64
+            self.v = i.go
+=== hierarchy/interface_function
+about: Two interface instances passed whole to a crossing module, with a function inside the interface.
+clauses: 25.3.2 interface example using a named bundle; 25.7 tasks and functions in interfaces
+constructs: interface without modport, interface function, combinational interface
+--- sv
+interface ia_pair;
+  logic [3:0] hi, lo;
+  function automatic logic [3:0] mix(input logic [3:0] k);
+    return (hi & k) | (lo & ~k);
+  endfunction
+endinterface
+module ia_cross (ia_pair p, ia_pair q, input logic x);
+  assign q.hi = x ? p.lo : p.hi;
+  assign q.lo = x ? p.hi : p.lo;
+endmodule
+module interface_function (
+  input  logic [3:0] a, b, k,
+  input  logic x,
+  output logic [3:0] hi, lo, m
+);
+  ia_pair i0 ();
+  ia_pair i1 ();
+  assign i0.hi = a;
+  assign i0.lo = b;
+  ia_cross c (.p(i0), .q(i1), .x(x));
+  assign hi = i1.hi;
+  assign lo = i1.lo;
+  always_comb m = i1.mix(k);
+endmodule
+--- py
+class Reference(Base):
+    def out(self, i):
+        h, l = (i.b, i.a) if i.x else (i.a, i.b)
+        return dict(hi=h, lo=l, m=h & i.k | l & (15 - i.k))
+=== hierarchy/gate_primitives
+about: Gate primitives with several inputs, buffers with several outputs and a structural full adder.
+clauses: 28.4 and, nand, nor, or, xor, and xnor gates; 28.5 buf and not gates
+constructs: and, nand, xor with three inputs, not with two outputs, xnor
+--- sv
+module gate_primitives (
+  input  wire a, b, c,
+  output wire s, co, nd, xn, n1, n2, bf
+);
+  wire t1, t2, t3;
+  xor  x1 (s, a, b, c);
+  and  (t1, a, b), (t2, a, c), (t3, b, c);
+  or   o1 (co, t1, t2, t3);
+  nand (nd, a, b, c);
+  xnor (xn, a, b, c);
+  not  (n1, n2, a);
+  buf  b1 (bf, c);
+endmodule
+--- py
+DIRECTED = [dict(a=x & 1, b=x >> 1 & 1, c=x >> 2) for x in range(8)]
+SAMPLES = 60
+
+
+class Reference(Base):
+    def out(self, i):
+        t = i.a + i.b + i.c
+        # xnor of three inputs is the inverted parity, not a chain of xnors
+        return dict(s=t % 2, co=t > 1, nd=t < 3, xn=1 - t % 2, n1=1 - i.a, n2=1 - i.a, bf=i.c)
+=== hierarchy/tristate_bus
+about: An internal bus driven by one of three tristate buffers, exactly one of them enabled.
+clauses: 28.6 bufif1, bufif0, notif1, and notif0 gates; 6.6.1 wire and tri nets; 11.4.11 conditional operator
+constructs: tri, 'bz, bufif1, resolved net
+--- sv
+module tristate_bus (
+  input  wire [1:0] sel,
+  input  wire [3:0] a, b, c,
+  output wire [3:0] y
+);
+  tri [3:0] bus;
+  assign bus = (sel == 2'd0) ? a : 4'bz;
+  assign bus = (sel == 2'd1) ? b : 'z;
+  bufif1 g [3:0] (bus, c, sel[1]);
+  assign y = bus;
+endmodule
+--- py
+DIRECTED = [dict(sel=x, a=1, b=2, c=4) for x in range(4)]
+
+
+class Reference(Base):
+    def out(self, i):
+        return dict(y=(i.a, i.b, i.c, i.c)[i.sel])
+=== hierarchy/inout_pad
+about: A bidirectional pad between two modules: a register file side and a host side that take turns.
+clauses: 23.3.3.1 port connection rules for nets with same-direction ports; 6.6.1 wire and tri nets; 23.2.2 port declarations
+constructs: inout port, output enable, two modules on one net
+clocks: clk=posedge
+--- sv
+module ip_dev (input wire clk, rst, rd, inout wire [7:0] dq);
+  reg [7:0] r;
+  assign dq = rd ? r : 8'hzz;
+  always @(posedge clk)
+    if (rst) r <= 8'h5A;
+    else if (!rd) r <= dq;
+endmodule
+module inout_pad (
+  input  wire clk, rst, rd,
+  input  wire [7:0] wdata,
+  output wire [7:0] seen
+);
+  wire [7:0] dq;
+  assign dq = rd ? 8'hzz : wdata;
+  ip_dev u (.clk(clk), .rst(rst), .rd(rd), .dq(dq));
+  assign seen = dq;
+endmodule
+--- py
+RESET = dict(rst=1)
+DIRECTED = [dict(rd=1), dict(rd=0, wdata=0xC3), dict(rd=1), dict(rd=1), dict(rd=0, wdata=0), dict(rd=1)]
+
+
+class Reference(Base):
+    def start(self):
+        self.r = None
+
+    def out(self, i):
+        return dict(seen=self.r if i.rd else i.wdata)
+
+    def tick(self, i, edges):
+        if i.rst:
+            self.r = 0x5A
+        elif not i.rd:
+            self.r = i.wdata

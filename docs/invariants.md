@@ -11,12 +11,12 @@ For a small [FIFO](../examples/fifo.sv) this prints, among others,
 Premise: rst = 1 at the first sample
   behaviour_0: count <= 8
   behaviour_1: count[2:0] = wptr - rptr
-  behaviour_fact_0: dout = mem[rptr]
-  behaviour_fact_1: full <-> count = 8
-  behaviour_fact_7: rst = 0 and take and put = 0 -> count' = count - 1
-  behaviour_fact_10: rst = 0 and put -> wptr' = wptr + 1
-  behaviour_fact_11: rst = 0 and put = 0 -> mem' = mem
-  behaviour_fact_12: rst = 0 and put -> mem'[wptr] = din
+  behaviour_fact_0: full <-> count = 8
+  behaviour_fact_10: rst = 0 -> count' = (count + put) - take
+  behaviour_fact_13: rst = 0 and put -> wptr' = wptr + 1
+  behaviour_fact_14: dout = mem[rptr]
+  behaviour_fact_15: rst = 0 and put -> mem'[wptr] = din
+  behaviour_fact_16: rst = 0 and put = 0 -> mem' = mem
   behaviour_queue_0_order: mem is a queue: din enters if put, dout leaves if take, in order,
     with count words inside (while rst = 0)
 Premise: rst = 1 at any sample
@@ -85,8 +85,9 @@ open: assert:in_order (no failure within 32 samples)
 ```
 
 * The JSON report lists the inputs and registers of every sample.
-* `Run.fails` in [Witness.lean](../Verilog2Lean/Witness.lean) proves about the
-  model that the run begins with the reset, or in the declared initial state,
+* Lean's kernel replays the run on the circuit, sample by sample. `Run.replayed` in
+  [Play.lean](../Verilog2Lean/Play.lean) turns that into a theorem about the
+  model: the run begins with the reset, or in the declared initial state,
   meets every `assume` of the source, and makes the assertion false.
 * [confirm.py](../verilog2lean/confirm.py) writes a test bench for the run and replays it in
   Icarus Verilog on the original source. This does not depend on the model. If the simulator
@@ -102,19 +103,27 @@ interfaces, and checks them in the same way.
 
 1. The circuit runs on random inputs. They favor constants that the design
    compares with. If random inputs rarely meet the assumptions, a SAT solver
-   completes them to allowed ones.
-2. [mine.py](../verilog2lean/mine.py) proposes facts that no sample contradicts.
-3. [induct.py](../verilog2lean/induct.py) asks CaDiCaL for a counterexample to
+   completes them to allowed ones. The solver also looks for runs to values, and pairs
+   of values, of small registers that no random run had.
+2. [mine.py](../verilog2lean/mine.py) proposes facts that no sample contradicts, and
+   [paths.py](../verilog2lean/paths.py) reads others off the circuit.
+3. [inductive.py](../verilog2lean/inductive.py) asks CaDiCaL for a counterexample to
    "all proposed facts hold now, so they hold in the next cycle". It drops the
-   refuted facts and repeats. The rest is an invariant.
-4. The same loop checks which sample facts and transitions follow.
-5. Facts that follow from others are dropped. Assertions always stay.
+   refuted facts and repeats. The rest is an invariant. Facts are asked about in groups
+   that share logic, so one hard group does not take the others down.
+4. [bounds.py](../verilog2lean/bounds.py) looks for ranges and lists of values of single registers without samples:
+   it starts with the first value and adds each value that one more cycle can reach.
+   This finds the limit of a counter that no random run fills. For a register that an enable loads from a table, the
+   premise is that the enable is on in the first sample.
+5. The same loop checks which sample facts and transitions follow.
+6. Facts that follow from others are dropped. Assertions always stay.
 
-If an assertion does not follow, the solver's counterexample shows a state from which
-it fails. If no random run came close to that state, the tool guesses a clause that
-excludes it and tries to prove the clause as well, and so on. This finds facts that
-only one assertion needs. If that fails too, the induction may assume three
-or eight cycles in a row.
+If an assertion or a rule of an interface does not follow, or nothing is found, the tool tries more:
+
+* many more guesses, such as "if this state, then these two registers are equal",
+* an induction that assumes two cycles in a row, later three or eight,
+* clauses from counterexamples. The solver shows a state from which the assertion fails. If no run
+  came close to that state, the tool guesses a clause that excludes it, tries to prove the clause as well, and so on.
 
 A second method, [exact reachability](#exact-reachability), adds small register
 groups whose joint values say more.
@@ -129,6 +138,7 @@ encoder needs trust. A mistake in either makes the proof fail.
 | --- | --- |
 | [Refute.lean](../Verilog2Lean/Refute.lean) | A checker for reverse unit propagation. `refutes_sound`: no assignment satisfies a refuted clause list. |
 | [Blast.lean](../Verilog2Lean/Blast.lean) | Clauses for every circuit expression at every width. `blast_sound`: the values of a real evaluation satisfy them. |
+| [Play.lean](../Verilog2Lean/Play.lean) | Evaluation of one run with natural numbers. `Run.replayed`: the assertion is false at the end of the run. |
 | [Queue.lean](../Verilog2Lean/Queue.lean) | From laws about each cycle to the order of all words. |
 | [Induct.lean](../Verilog2Lean/Induct.lean) | A window of consecutive cycles. `check_sound`: premises imply goals in every window. `Claim.holds`: induction over time. |
 
@@ -139,7 +149,19 @@ The theorems use only `propext`, `Classical.choice` and `Quot.sound`, and never
 `Lean.ofReduceBool`. The checker is written for the kernel: it uses recursors
 and the natural number operations that the kernel computes directly. A step of
 a solver proof costs about a tenth of a millisecond. Proofs are split so that
-each theorem stays within memory.
+each theorem stays within memory, and [slim.py](../verilog2lean/slim.py) first leaves out all logic that
+the solver's proof does not use. If all proofs together would take too long, the last facts are dropped.
+
+### When Lean's time ends
+
+`--timeout SECONDS` bounds Lean's work, 900 seconds without it. The file is ordered so that an early end
+still leaves something: first the invariant, then queues, resets, assertions and failing runs, and last the facts about one cycle.
+A large invariant is split into stages, the cheap ones first. Each stage with those before it is an
+invariant on its own, and `Claim.Kept.more` in Lean carries it over to the next.
+
+If the time or the memory ends, the tool keeps the theorems that Lean has finished, cuts the file after the last of them, and reports
+only these. It prints how many facts it left out, and the report has their number as `claims_left_out`. An
+assertion among them is listed as open. If Lean rejects anything, nothing counts.
 
 [Tests](../tests/test_induct.py) compare both encoders clause by clause, and
 require that Lean rejects a correct proof when one constant of the circuit changes.
@@ -161,9 +183,19 @@ a checked certificate into a theorem about every cycle.
 * **A fact says what the design does, not what it should do.** If the design has
   a bug, the facts describe the bug. Facts help to review a design and to notice
   a later change. Assertions written by people state intent.
+* The search for a failing run starts with the reset that the tool recognizes. If an `assume` in the source
+  forbids that reset, the search finds nothing, also if the assertion can fail.
 * Division, remainder and products of two variables wider than ten bits can
   have any value in a proof.
 * An assertion listed as `open` is not proved. It can still be false.
+* A design whose registers can take every combination of values has no invariant. Many memories,
+  synchronizers and pipelines are of this kind. The tool then reports only sample facts and transitions.
+  [The benchmark](../bench/README.md#proof-coverage-december-26-2026) counts them.
+* The searches have time limits, in processor time. For small designs like those in the tutorials none of them is
+  reached, and the facts and their order do not depend on the machine. For large designs a slower machine can find fewer facts. Another
+  version of Yosys can also change them.
+* Memories above about 2,000 bits get no facts about reads and writes, because each such fact needs all
+  words twice. A fault in their write enable goes unnoticed.
 * The search proposes fixed forms of facts. It finds no loop invariant of an
   arithmetic unit, for example.
 * Facts start after one reset sample, or from the declared initial values.

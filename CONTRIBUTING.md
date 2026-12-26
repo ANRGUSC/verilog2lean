@@ -14,7 +14,7 @@ Bug reports, comparisons with other tools and suggestions for improvement are we
 
 - Review and understand the changes before submitting them.
 - Be prepared to explain your approach and respond to review comments.
-- Run the relevant tests and checks.
+- Run the relevant tests and checks. [The regression suite](docs/regression.md) starts with `bash scripts/regress.sh quick`.
 - Disclose significant limitations and unresolved issues.
 - Avoid submitting large volumes of speculative or unreviewed AI-generated changes.
 

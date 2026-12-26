@@ -1,0 +1,432 @@
+=== control/casez_overlap
+about: Overlapping casez items: the first match wins, with ? and z as wildcards.
+clauses: 12.5.1 case statement with do-not-cares; 12.5 case statement
+constructs: casez, ?, priority order, default
+--- sv
+module casez_overlap (
+  input  logic [4:0] r,
+  output logic [2:0] g,
+  output logic [1:0] k
+);
+  always_comb
+    casez (r)
+      5'b????1: g = 3'd1;
+      5'b???1?: g = 3'd2;
+      5'b??1??: g = 3'd3;
+      5'b1zzzz: g = 3'd4;
+      default:  g = 3'd0;
+    endcase
+  always_comb
+    casez (r)
+      5'b1?0??: k = 2'd1;
+      5'b1????: k = 2'd2;
+      5'b?????: k = 2'd3;
+    endcase
+endmodule
+--- py
+DIRECTED = [dict(r=x) for x in range(32)]
+SAMPLES = 60
+
+
+class Reference(Base):
+    def out(self, i):
+        g = next((n + 1 for n in range(3) if i.r >> n & 1), 4 if i.r >= 16 else 0)
+        return dict(g=g, k=3 if i.r < 16 else (2 if i.r & 4 else 1))
+=== control/casex_items
+about: casex with x and z digits as do-not-cares and a comma list of items.
+clauses: 12.5.1 case statement with do-not-cares
+constructs: casex, item list, x in item
+--- sv
+module casex_items (
+  input  logic [3:0] op,
+  output logic [2:0] y
+);
+  always @*
+    casex (op)
+      4'b00xx, 4'b110z: y = 3'd1;
+      4'bx01x:          y = 3'd2;
+      4'b01?0:          y = 3'd3;
+      4'b1xx1:          y = 3'd4;
+      default:          y = 3'd7;
+    endcase
+endmodule
+--- py
+DIRECTED = [dict(op=x) for x in range(16)]
+SAMPLES = 60
+
+
+class Reference(Base):
+    #        0  1  2  3  4  5  6  7  8  9  a  b  c  d  e  f
+    TABLE = [1, 1, 1, 1, 3, 7, 3, 7, 7, 4, 2, 2, 1, 1, 7, 4]
+
+    def out(self, i):
+        return dict(y=self.TABLE[i.op])
+=== control/case_inside
+about: case inside with ranges, wildcards and single values, first match first.
+clauses: 12.5.4 set membership case statement; 11.4.13 set membership operator
+constructs: case inside, value range, inside expression
+--- sv
+module case_inside (
+  input  logic [7:0] a,
+  input  logic signed [7:0] s,
+  output logic [2:0] y,
+  output logic hit, shit
+);
+  always_comb
+    case (a) inside
+      8'd0, 8'd255:      y = 3'd0;
+      [8'd1:8'd15]:      y = 3'd1;
+      8'b1???_0001:      y = 3'd2;
+      [8'd10:8'd130]:    y = 3'd3;
+      default:           y = 3'd4;
+    endcase
+  assign hit  = a inside {8'h41, [8'h61:8'h7A], 8'b1111_00??};
+  assign shit = s inside {[-8'sd5:8'sd5]};
+endmodule
+--- py
+DIRECTED = [dict(a=x, s=y) for x, y in ((0, 0), (255, 251), (1, 250), (15, 5), (16, 6), (0x81, 0), (0x91, 128), (130, 127), (131, 255), (0x41, 0), (0x60, 0), (0x61, 0), (0x7A, 0), (0x7B, 0), (0xF3, 0), (0xF4, 0))]
+
+
+class Reference(Base):
+    def out(self, i):
+        a = i.a
+        if a in (0, 255):
+            y = 0
+        elif a < 16:
+            y = 1
+        elif a >= 128 and a % 16 == 1:
+            y = 2
+        else:
+            y = 3 if a <= 130 else 4
+        return dict(y=y, hit=a == 0x41 or 0x61 <= a <= 0x7A or 0xF0 <= a <= 0xF3, shit=abs(sx(i.s, 8)) <= 5)
+=== control/unique_priority
+about: unique, unique0 and priority qualifiers on full and non-overlapping decisions do not change the result.
+clauses: 12.5.3 unique-case, unique0-case, and priority-case; 12.4.2 unique-if, unique0-if, and priority-if
+constructs: unique case, priority casez, unique0 if
+--- sv
+module unique_priority (
+  input  logic [1:0] s,
+  input  logic [2:0] r,
+  input  logic [3:0] a, b, c, d,
+  output logic [3:0] m,
+  output logic [1:0] p,
+  output logic [3:0] w
+);
+  always_comb
+    unique case (s)
+      2'd0: m = a;
+      2'd1: m = b;
+      2'd2: m = c;
+      2'd3: m = d;
+    endcase
+  always_comb
+    priority casez (r)
+      3'b1??: p = 2'd3;
+      3'b?1?: p = 2'd2;
+      3'b??1: p = 2'd1;
+      3'b000: p = 2'd0;
+    endcase
+  always_comb begin
+    w = 4'd0;
+    unique0 if (s == 2'd1) w = a + b;
+    else if (s == 2'd2) w = c - d;
+  end
+endmodule
+--- py
+DIRECTED = [dict(s=x, r=y) for x in range(4) for y in range(8)]
+
+
+class Reference(Base):
+    def out(self, i):
+        return dict(m=[i.a, i.b, i.c, i.d][i.s], p=i.r.bit_length(),
+                    w={1: i.a + i.b, 2: i.c - i.d}.get(i.s, 0))
+=== control/case_sizing
+about: All case items and the selector are widened to the widest and are signed only if all are signed.
+clauses: 12.5 case statement; 11.8.1 rules for expression types; 11.6.1 rules for expression bit lengths
+constructs: case, mixed width, signed item, carry in selector
+note: Verilator 5.020 differs on y_mix for s = 4'hF: it takes the item -1. By 12.5 all items and the selector are sized and typed together, so the unsigned 5'd15 makes s zero extended and -1 is 32'hFFFFFFFF. Icarus agrees with the reference.
+--- sv
+module case_sizing (
+  input  logic [3:0] a, b,
+  input  logic signed [3:0] s,
+  output logic [1:0] y_sum, y_neg, y_mix, y_x
+);
+  always_comb
+    case (a + b)
+      4'd0:    y_sum = 2'd1;
+      5'd16:   y_sum = 2'd2;
+      5'd30:   y_sum = 2'd3;
+      default: y_sum = 2'd0;
+    endcase
+  always_comb
+    case (s)
+      -1:      y_neg = 2'd1;
+      -8:      y_neg = 2'd2;
+      7:       y_neg = 2'd3;
+      default: y_neg = 2'd0;
+    endcase
+  always_comb
+    case (s)
+      -1:      y_mix = 2'd1;
+      5'd15:   y_mix = 2'd2;
+      default: y_mix = 2'd0;
+    endcase
+  always_comb
+    case (a)
+      4'b1x01: y_x = 2'd1;
+      4'b1001: y_x = 2'd2;
+      4'b000z: y_x = 2'd3;
+      default: y_x = 2'd0;
+    endcase
+endmodule
+--- py
+DIRECTED = [dict(a=15, b=1, s=15), dict(a=0, b=0, s=8), dict(a=15, b=15, s=7), dict(a=9, b=7, s=0), dict(a=1, b=15, s=1), dict(a=13, b=0, s=9)]
+
+
+class Reference(Base):
+    def out(self, i):
+        # y_mix: 5'd15 makes the comparison unsigned, s is zero extended to 32 bits and equals 15 for 4'hF
+        return dict(y_sum={0: 1, 16: 2, 30: 3}.get(i.a + i.b, 0), y_neg={15: 1, 8: 2, 7: 3}.get(i.s, 0),
+                    y_mix=2 if i.s == 15 else 0, y_x=2 if i.a == 9 else 0)
+=== control/case_true
+about: The reversed form case (1'b1) with computed items, plus a default in the middle and one that falls to a prior value.
+clauses: 12.5.2 constant expression in case statement; 12.5 case statement
+constructs: case (1'b1), default not last, empty item statement
+--- sv
+module case_true (
+  input  logic [7:0] a,
+  output logic [2:0] y,
+  output logic [1:0] z,
+  output logic [1:0] w
+);
+  always_comb
+    case (1'b1)
+      a < 8'd10:  y = 3'd1;
+      a[7]:       y = 3'd2;
+      ^a:         y = 3'd3;
+      a[3] & a[2]: y = 3'd4;
+      default:    y = 3'd5;
+    endcase
+  always_comb
+    case (a[1:0])
+      2'd1:    z = 2'd3;
+      default: z = 2'd0;
+      2'd2:    z = 2'd1;
+      2'd1:    z = 2'd2;
+    endcase
+  always_comb begin
+    w = 2'd2;
+    case (a[5:4])
+      2'd0: ;
+      2'd1: w = 2'd1;
+      2'd3: begin end
+      default: w = 2'd3;
+    endcase
+  end
+endmodule
+--- py
+class Reference(Base):
+    def out(self, i):
+        a = i.a
+        rules = [a < 10, a > 127, bin(a).count("1") % 2 == 1, a % 16 > 11, True]
+        return dict(y=rules.index(True) + 1, z=(0, 3, 1, 0)[a % 4], w=(2, 1, 3, 2)[a // 16 % 4])
+=== control/dangling_else
+about: An else belongs to the nearest if, whatever the indentation says.
+clauses: 12.4 conditional if-else statement; 12.4.1 if-else-if construct
+constructs: if, dangling else, begin-end
+--- sv
+module dangling_else (
+  input  logic a, b, c,
+  output logic [1:0] y, z, w
+);
+  always_comb begin
+    y = 2'd0;
+    if (a)
+      if (b) y = 2'd1;
+    else y = 2'd2;
+  end
+  always_comb begin
+    z = 2'd0;
+    if (a) begin
+      if (b) z = 2'd1;
+    end else z = 2'd2;
+  end
+  always_comb begin
+    w = 2'd0;
+    if (a) if (b) w = 2'd1; else if (c) w = 2'd2; else w = 2'd3;
+  end
+endmodule
+--- py
+DIRECTED = [dict(a=x & 1, b=x >> 1 & 1, c=x >> 2) for x in range(8)]
+SAMPLES = 60
+
+
+class Reference(Base):
+    def out(self, i):
+        return dict(y=(2, 1)[i.b] if i.a else 0, z=(0, 1)[i.b] if i.a else 2,
+                    w=0 if not i.a else 1 if i.b else 2 if i.c else 3)
+=== control/for_break
+about: Search loops that leave early with break and skip with continue.
+clauses: 12.8 jump statements; 12.7.1 the for-loop
+constructs: for, break, continue, local loop variable
+--- sv
+module for_break (
+  input  logic [7:0] a,
+  input  logic [7:0] skip,
+  output logic [3:0] first, last, seen,
+  output logic found
+);
+  always_comb begin
+    first = 4'd8;
+    found = 1'b0;
+    for (int i = 0; i < 8; i++)
+      if (a[i]) begin
+        first = 4'(i);
+        found = 1'b1;
+        break;
+      end
+  end
+  always_comb begin
+    last = 4'd8;
+    for (int i = 7; i >= 0; i--) begin
+      if (!a[i]) continue;
+      last = 4'(i);
+      break;
+    end
+  end
+  always_comb begin
+    seen = '0;
+    for (int i = 0; i < 8; i++) begin
+      if (skip[i]) continue;
+      if (seen == 4'd3) break;
+      seen += 4'(a[i]);
+    end
+  end
+endmodule
+--- py
+DIRECTED = [dict(a=0, skip=0), dict(a=255, skip=0), dict(a=255, skip=0x55), dict(a=0x80, skip=0), dict(a=1, skip=1)]
+
+
+class Reference(Base):
+    def out(self, i):
+        ones = [k for k in range(8) if i.a >> k & 1]
+        n = bin(i.a & ~i.skip).count("1")
+        return dict(first=min(ones, default=8), last=max(ones, default=8), found=bool(ones), seen=min(n, 3))
+=== control/named_disable
+about: The Verilog-2005 way to leave a loop: disable of a named block.
+clauses: 9.6.2 disable statement; 9.3.4 block names
+constructs: named block, disable, integer loop variable
+--- sv
+module named_disable (
+  input  wire [7:0] req,
+  input  wire [2:0] skip,
+  output reg  [2:0] idx,
+  output reg  any,
+  output reg  [3:0] visited
+);
+  integer i;
+  always @* begin
+    idx = 0; any = 0; visited = 0;
+    begin : search
+      for (i = 0; i < 8; i = i + 1) begin : body
+        if (i == skip) disable body;
+        visited = visited + 1;
+        if (req[i]) begin
+          idx = i;
+          any = 1;
+          disable search;
+        end
+      end
+    end
+    if (!any) idx = 3'd7;
+  end
+endmodule
+--- py
+DIRECTED = [dict(req=0, skip=0), dict(req=1, skip=0), dict(req=1, skip=1), dict(req=0x80, skip=7), dict(req=0x84, skip=2)]
+
+
+class Reference(Base):
+    def out(self, i):
+        order = [k for k in range(8) if k != i.skip]
+        hits = [k for k in order if i.req >> k & 1]
+        if not hits:
+            return dict(idx=7, any=0, visited=7)
+        return dict(idx=hits[0], any=1, visited=order.index(hits[0]) + 1)
+=== control/while_repeat
+about: while and repeat loops with bounds that a tool can find from the operand width.
+clauses: 12.7.4 the while-loop; 12.7.2 the repeat loop; 12.7.5 the do...while-loop
+constructs: while, repeat, do-while, Kernighan bit count
+--- sv
+module while_repeat (
+  input  logic [5:0] a,
+  input  logic [2:0] n,
+  output logic [2:0] ones,
+  output logic [7:0] rep,
+  output logic [2:0] digits
+);
+  logic [5:0] t, v;
+  always_comb begin
+    ones = '0;
+    t = a;
+    while (t != 0) begin
+      t = t & (t - 6'd1);
+      ones = ones + 3'd1;
+    end
+  end
+  always_comb begin
+    rep = {2'b0, a};
+    repeat (n) rep = {rep[6:0], rep[7]};
+  end
+  always_comb begin
+    digits = '0;
+    v = a;
+    do begin
+      v = v >> 2;
+      digits = digits + 3'd1;
+    end while (v != 0);
+  end
+endmodule
+--- py
+DIRECTED = [dict(a=0, n=0), dict(a=63, n=7), dict(a=3, n=1), dict(a=4, n=3), dict(a=16, n=5)]
+
+
+class Reference(Base):
+    def out(self, i):
+        d = 1 + (i.a >= 4) + (i.a >= 16)
+        r = i.a << i.n
+        return dict(ones=bin(i.a).count("1"), rep=r % 256 | r // 256, digits=d)
+=== control/nested_loops
+about: Nested loops build a transposed bit matrix and a triangular parity.
+clauses: 12.7.1 the for-loop; 12.7.3 the foreach-loop; 11.5.1 vector bit-select and part-select addressing
+constructs: nested for, foreach, dependent bound
+--- sv
+module nested_loops (
+  input  logic [15:0] m,
+  output logic [15:0] tr,
+  output logic [3:0] tri_par,
+  output logic [3:0] colsum
+);
+  logic [3:0][3:0] p;
+  assign p = m;
+  always_comb begin
+    for (int r = 0; r < 4; r++)
+      for (int c = 0; c < 4; c++)
+        tr[r*4 + c] = m[c*4 + r];
+    tri_par = '0;
+    for (int r = 0; r < 4; r++)
+      for (int c = 0; c <= r; c++)
+        tri_par[r] = tri_par[r] ^ p[r][c];
+    colsum = '0;
+    foreach (p[r]) colsum = colsum ^ p[r];
+  end
+endmodule
+--- py
+DIRECTED = [dict(m=0x8421), dict(m=0x000F), dict(m=0x1111), dict(m=0x7310)]
+
+
+class Reference(Base):
+    def out(self, i):
+        rows = [[(i.m >> 4 * r + c) & 1 for c in range(4)] for r in range(4)]
+        tr = sum(rows[c][r] << 4 * r + c for r in range(4) for c in range(4))
+        return dict(tr=tr, tri_par=sum(sum(rows[r][:r + 1]) % 2 << r for r in range(4)),
+                    colsum=sum(sum(rows[r][c] for r in range(4)) % 2 << c for c in range(4)))
