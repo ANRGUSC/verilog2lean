@@ -29,6 +29,7 @@ GHDL. `picorv32` needs a native `yosys` and the network, and `corpus` needs Veri
 | core | `tests/test_fifos.py` | lost recognition of one of sixteen FIFO styles, queue claims about broken FIFOs |
 | core | `tests/test_interfaces.py` | wrong rules, and failures that the simulator does not confirm |
 | core | `tests/test_known.py` | certificates that survive a changed model, a timeout or a foreign axiom |
+| core | `tests/test_compose.py`, `tests/Compose.lean`, `examples/compose/check.sh` | a contract for a broken block, a system whose circuit, claim or connections were changed, a misread reset |
 | core | `tests/test_install.py` | commands that work only inside the repository, a Yosys that is too old, a library of another version |
 | core | `tests/test_docs.py` | documents whose commands or links do not work, versions that differ |
 | core | `differential/run.py`, `differential/test_runner.py` | models that differ from Icarus Verilog on arithmetic, shifts, memories and hierarchy, and a runner that accepts bad data |

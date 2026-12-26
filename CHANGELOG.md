@@ -19,7 +19,8 @@ The first version. [The release notes](docs/release-notes/0.1.0.md) say what is 
 * Assertions of the source, `assert property` with bounded delays, and rules of AXI, AXI-Stream, Wishbone, APB, valid/ready and FIFO ports.
 * For a false assertion, a run that Lean checks and Icarus Verilog replays on the source.
 * PENDING(V3): results on proof coverage.
-* PENDING(V4): composition.
+* Contracts of blocks with `valid` and `ready` (`verilog2lean contract`), and of whole systems of such blocks (`verilog2lean compose`).
+  For a broken block, a run that Lean checks and Icarus Verilog replays.
 
 ### Installation
 

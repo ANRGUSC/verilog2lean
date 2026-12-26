@@ -11,6 +11,7 @@ check that `verilog2lean doctor` finds everything.
 | [3. A false assertion](3-counterexample.md) | How to get a run that breaks an assertion, and see it in a simulator |
 | [4. Interface rules](4-interface.md) | How to check an AXI4-Lite slave without writing an assertion |
 | [5. Your own design](5-your-design.md) | What a refusal means, and what to do about it |
+| [6. A system from its blocks](6-composition.md) | How contracts of blocks with `valid` and `ready` give one of the whole system |
 
 Each one takes a few minutes and stands alone. Work in an empty directory. In a checkout of
 this repository without an installation, write `python3 -m verilog2lean.cli` in place of `verilog2lean`.

@@ -10,4 +10,7 @@ proved, what is tested and what is assumed.
 
 Regenerate every model and proof that an earlier commit made.
 
-PENDING(V2-V4): one line for each result on fidelity, proof coverage and composition.
+Systems of stream blocks are proved from the contracts of their blocks.
+
+PENDING(V2): one line for the result on fidelity.
+PENDING(V3): one line for the result on proof coverage.

@@ -7,6 +7,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/"scripts"))
@@ -101,6 +102,20 @@ class Release(unittest.TestCase):
             wrong = "\n".join(release_check.differences(Path(tmp))[1])
             for place in ("pyproject.toml", "CITATION.cff", "CHANGELOG.md", "docs/release-notes", "docs/install.md", "Lean version"):
                 self.assertIn(place, wrong)
+
+    def test_a_place_to_fill_in_stops_only_a_release(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            (root/"CHANGELOG.md").write_text("## 0.1.0 (2026-01-01)\n")
+            (root/"notes.md").write_text("one\n" + release_check.PENDING + "V9): a number\n")
+            subprocess.run(["git", "add", "."], cwd=tmp, check=True)
+            self.assertEqual(release_check.pending(root), ["notes.md:2: " + release_check.PENDING + "V9): a number"])
+            for final, code in (([], 0), (["--final"], 1)):
+                with patch.object(release_check, "pending", lambda: ["here"]), patch.object(sys, "argv", ["x", *final]), \
+                        patch("builtins.print"), self.assertRaises(SystemExit) as end:
+                    release_check.main()
+                self.assertEqual(end.exception.code, code)
 
     def test_every_script_of_the_workflow_is_in_the_regression_suite(self):
         workflow = (ROOT/".github/workflows/verify.yml").read_text()

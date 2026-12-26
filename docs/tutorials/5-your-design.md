@@ -153,3 +153,5 @@ verilog2lean crosscheck build/Pulse.lean
 "status": "equivalent",
 ...
 ```
+
+Next: [a system from its blocks](6-composition.md).

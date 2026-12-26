@@ -10,7 +10,7 @@ Translate synthesizable Verilog and SystemVerilog into executable Lean 4 models 
 
 * [Install](docs/install.md) the Python package and the Lean library, on Ubuntu 24.04, Debian 13 or macOS, or in a Lake project of your own.
   <!-- PENDING(release): remove this sentence. --> Version 0.1.0 is not published yet, so install from a checkout.
-* [Five tutorials](docs/tutorials/README.md) for hardware engineers who are new to Lean: a first proof, a FIFO, a false assertion, interface rules, and your own design.
+* [Six tutorials](docs/tutorials/README.md) for hardware engineers who are new to Lean: a first proof, a FIFO, a false assertion, interface rules, your own design, and a system from its blocks.
 * [Release notes](docs/release-notes/0.1.0.md): what is proved, what is tested and what is assumed.
 
 ## Flagship demo · PicoRV32 runs a compiled C function
@@ -65,7 +65,7 @@ This recognizes AXI, AXI-Stream, Wishbone, APB, valid/ready and FIFO ports by th
 bash examples/compose/check.sh
 ```
 
-FIFOs, skid buffers, pipeline stages and merges with valid and ready each get a contract: every word leaves once and in order, and none waits forever if the receiver does not refuse forever. Lean proves the contract of the whole system from those of its blocks, for the flat circuit of the top module and for all time. Exchange a FIFO for another one, and the same system theorem applies. [Read how, and use it on your own blocks](docs/composition.md).
+FIFOs, skid buffers, pipeline stages and merges with valid and ready each get a contract: every word leaves once and in order. If the senders keep each offer until it is taken, the receiver does not refuse forever and no further reset comes, no word waits forever. Lean proves the contract of the whole system from those of its blocks, for the flat circuit of the top module and for all time. Exchange a FIFO for another one, and the same system theorem applies. [Read how, and use it on your own blocks](docs/composition.md).
 
 ## Use your own design
 

@@ -42,7 +42,7 @@ tutorials() {
     local bin; bin=$(mktemp -d)
     printf '#!/bin/sh\nPYTHONPATH="%s" exec python3 -m verilog2lean.cli "$@"\n' "$PWD" > "$bin/verilog2lean"
     chmod +x "$bin/verilog2lean"
-    PATH="$bin:$PATH" python3 scripts/docs.py docs/tutorials/[1-5]-*.md
+    PATH="$bin:$PATH" python3 scripts/docs.py docs/tutorials/[1-6]-*.md
     rm -r "$bin"
 }
 picorv32() { bash examples/picorv32/run.sh; }        # Fetches two pinned public sources.
