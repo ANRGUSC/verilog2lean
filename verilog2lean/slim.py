@@ -80,8 +80,11 @@ def slim(prover, k, parts, given, goals, steps, clauses, rows):
     for old, new in pairs:
         if old[1]-old[0] == new[1]-new[0] and old[3]-old[2] == new[3]-new[2]:
             move = 2*(new[2]-old[2])
-            for l in range(2*old[2], 2*old[3]):
-                literal[l] = l + move
+            if old[3] - old[2] < 1 << 16:
+                literal.update((l, l + move) for l in range(2*old[2], 2*old[3]))
+            else:       # Most of these variables occur nowhere.
+                there = {l for c in clauses[total-old[1]:total-old[0]] for l in c} | set(old[4])
+                literal.update((x, x + move) for l in there if old[2] <= l >> 1 < old[3] for x in (l, l ^ 1))
             for c in range(new[1]-new[0]):
                 place[old[0]+c] = new[0]+c
         else:

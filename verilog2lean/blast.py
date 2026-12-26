@@ -18,9 +18,11 @@ def own(op, w):
 
 
 class Blaster:
-    """Clauses in the reverse of the order in Lean, which adds at the front."""
-    def __init__(self):
-        self.out = []
+    """Clauses in the reverse of the order in Lean, which adds at the front. For a search alone, `tight` leaves
+    out the variables that Lean's numbering reserves for address bits that are always 0. A large memory has
+    billions of them."""
+    def __init__(self, tight=False):
+        self.out, self.tight = [], tight
 
     def gand(self, o, a, b):
         if a <= TRUE:
@@ -94,7 +96,8 @@ class Blaster:
                         move = now[k+step] if k + step < w else fill
                     new.append(self.gmux(s, o+k, move, now[k]))
                 now = new
-            o += w
+            if s != FALSE or not self.tight:
+                o += w
         return now
 
     def look(self, o, w, a, count, need, step=1, n=0):
@@ -106,7 +109,7 @@ class Blaster:
             return (a + [FALSE]*need)[:need]
         s = count[n]
         r = self.look(o, w, a, count, min(w, need+step), 2*step, n+1)
-        o += n*w
+        o += w*(sum(x != FALSE for x in count[:n]) if self.tight else n)
         return [self.gmux(s, o+k, r[k+step] if k+step < len(r) else FALSE, r[k]) for k in range(need)]
 
     def mul(self, o, w, a, b):
@@ -116,7 +119,8 @@ class Blaster:
                 row = [self.gand(o+k, x, s) for k, x in enumerate(a)]
                 total = self.add(o+w, total, row, FALSE)
             a = ([FALSE] + a)[:w]
-            o += 4*w
+            if s != FALSE or not self.tight:
+                o += 4*w
         return total
 
     def less(self, signed, w, o, a, b):
@@ -172,6 +176,9 @@ class Blaster:
                 return [self.less(op == "sle", m, o, b, a) ^ 1], o+m+2
             return [self.less(op == "slt", m, o, a, b)], o+m+2
         end = o + own(op, w)
+        if self.tight and op in ("shl", "lshr", "ashr", "mul"):
+            some = sum(x != FALSE for x in b)
+            end = o + (w*some if op != "mul" else 4*w*some if w <= 10 or all(x <= TRUE for x in b) else w)
         gate = {"and": self.gand, "or": self.gor, "xor": self.gxor}.get(op)
         if gate:
             return [gate(o+k, x, y) for k, (x, y) in enumerate(zip(a, b))], end
@@ -187,7 +194,7 @@ class Blaster:
         if op == "mul":
             if w <= 10 or all(x <= TRUE for x in b):
                 return self.mul(o, w, a, b), end
-            o += 4*w*w
+            o += 0 if self.tight else 4*w*w
         return [2*(o+k) for k in range(w)], end
 
 

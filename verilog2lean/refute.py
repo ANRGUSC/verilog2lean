@@ -72,7 +72,7 @@ def folder():
 
 
 def solve(clauses, seconds=20, proof=False, variables=None, more=()):
-    """A model as a list of truth values, or None (with proof steps) if there is none.
+    """A model as a list of truth values (or by variable, if their numbers are large), or None (with proof steps) if there is none.
     `more` has further clauses, for one question about a fixed list."""
     global _solver
     _solver = _solver or solver()
@@ -82,6 +82,13 @@ def solve(clauses, seconds=20, proof=False, variables=None, more=()):
             return None, [([], [k])] if proof else None
     if variables is None:
         variables = max((l >> 1 for c in clauses for l in c), default=SPARE)
+        if variables > 1 << 20:     # Few of so many numbers are in use. The solver gets the others without gaps.
+            names = sorted({l >> 1 for c in clauses for l in c if l > 65})
+            short = {v: n for n, v in enumerate(names, SPARE+1)}
+            put = lambda l: l if l <= 65 else 2*short[l >> 1] + (l & 1)
+            model, steps = solve([[put(l) for l in c] for c in clauses], seconds, proof, len(names)+SPARE)
+            back = lambda l: l if l <= 65 else 2*names[(l >> 1) - SPARE - 1] + (l & 1)
+            return model and {v: model[n] for v, n in short.items()}, steps and [([back(l) for l in c], hints) for c, hints in steps]
     with tempfile.TemporaryDirectory(dir=folder()) as tmp:
         cnf, lrat = Path(tmp)/"p.cnf", Path(tmp)/"p.lrat"
         with cnf.open("w") as f:

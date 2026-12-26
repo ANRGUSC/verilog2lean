@@ -14,6 +14,7 @@ from .refute import Limit
 
 GATES = 9000        # About the most logic behind one group.
 SIZE = 64           # Most facts of one group.
+STORED = 2500000    # Most clauses to keep for later questions, about a gigabyte.
 
 
 class Group:
@@ -30,7 +31,7 @@ class Engine:
     def __init__(self, prover, rng):
         self.p, self.rng = prover, rng
         self.registers = {i for i, _ in prover.sim.registers}
-        self.logic, self.states = {}, {}
+        self.logic, self.states, self.stored = {}, {}, []
 
     # What a fact depends on
 
@@ -100,6 +101,7 @@ class Engine:
         Facts in `given` are known to hold in every cycle."""
         live, groups = {id(f): f for f in facts}, self.grouped(facts)
         known = {id(f) for f in given}
+        self.stored = []
         users = {}
         def prepare(g):
             g.given = self.related(g.facts, [*given, *(f for f in facts if id(f) in live)])
@@ -151,6 +153,11 @@ class Engine:
             a = [(("given", id(f)), 0, f.term) for f in g.given] + [(("goal", id(f)), 1, f.term) for f in g.facts]
             a += [(("assume", f, n), f, t) for f, n, t in p.around([(f, t) for _, f, t in a], 2)]
             g.system = p.encode(a, 2)
+            self.stored.append(g)
+            if sum(len(h.system[0]) for h in self.stored) > STORED:     # Encode the others again when their turn comes.
+                for h in self.stored[:-1]:
+                    h.system = None
+                self.stored = [g]
         clauses, top, table, lits = g.system
         fixed = [l for key, l in lits.items() if key[0] == "assume"]
         while g.facts:

@@ -9,6 +9,7 @@ from .mine import Fact, WIDE, const, eq, number, ule
 from .refute import Limit
 
 LIST = 24           # Most values in a list.
+STORED = 2500000    # Most clauses to keep for later questions, about a gigabyte.
 GATES = 6000        # About the most logic behind one group of registers.
 
 
@@ -163,6 +164,8 @@ def widen(engine, miner, given, deadline):
                 a += [(("given", m), 0, f.term) for m, f in enumerate(known)]
                 a += [(("assume", f, m), f, t) for f, m, t in p.around([(f, t) for _, f, t in a], 2)]
                 clauses, top, table, lits = p.encode(a, 2)
+                if len(clauses) + sum(len(s[0]) for s in systems.values()) > STORED:
+                    systems.clear()
                 systems[n] = clauses, top, table, [l for key, l in lits.items() if key[0] in ("given", "assume")]
             clauses, top, table, fixed = systems[n]
             extra, picks, count = [(l,) for l in fixed], [], [top]

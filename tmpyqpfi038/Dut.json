@@ -1,0 +1,168 @@
+{
+  "sources": [
+    {
+      "path": "/home/claude/wt/v3/tmpyqpfi038/dut.sv",
+      "sha256": "1d9f87f52ae1e4a6eaa752f407d4ef45df7c79e2367821f1d0400339386932fc"
+    }
+  ],
+  "dependencies": [],
+  "missing_includes": [],
+  "source_notes": [],
+  "readings": [],
+  "concurrent_assertions": [],
+  "top": "dut",
+  "parameters": {},
+  "defines": [],
+  "elaboration": {
+    "sv2v": false,
+    "slang": false,
+    "single_unit": false,
+    "defer": false,
+    "yosys_memory_mib": null,
+    "incdirs": [],
+    "zero_delay": false,
+    "pragmas": false,
+    "implicit_nets": false,
+    "late_declarations": false,
+    "edge_order": false,
+    "full_sensitivity": false,
+    "undriven": false,
+    "tristate": false,
+    "expand_memory": false
+  },
+  "creator": "Yosys 0.52 (git sha1 fee39a3284c90249e1d9684cf6944ffbbcbb8f90, g++ 13.3.0-6ubuntu2~24.04.2 -fPIC -O3)",
+  "netlist_sha256": "33a103aaf3b5b857062926c563727ebbd48ca0792c25f6e7bcbb9fca1f08d8b1",
+  "sv2v": null,
+  "synthesis": "read_verilog -sv -noautowire  /home/claude/wt/v3/tmpyqpfi038/dut.sv; hierarchy -check -top dut; proc; flatten; setattr -set keep 1 t:$check; opt_clean; check; opt_expr -keepdc; opt_clean; opt_mem; memory_collect; opt -keepdc; check",
+  "diagnostics": [],
+  "relaxations": [
+    {
+      "option": "assertions",
+      "reason": "unsupported cell $check at $assert$/home/claude/wt/v3/tmpyqpfi038/dut.sv:4$8"
+    }
+  ],
+  "front_end": "yosys",
+  "front_end_failures": [],
+  "inputs": [
+    {
+      "id": 1,
+      "name": "clk",
+      "width": 1
+    },
+    {
+      "id": 2,
+      "name": "rst",
+      "width": 1
+    },
+    {
+      "id": 3,
+      "name": "go",
+      "width": 1
+    }
+  ],
+  "registers": [
+    {
+      "id": 4,
+      "name": "n",
+      "width": 4,
+      "cell": "$auto$ff.cc:266:slice$19",
+      "kind": "$sdffe"
+    }
+  ],
+  "choices": [],
+  "gates": [
+    {
+      "id": 5,
+      "name": "$add$/home/claude/wt/v3/tmpyqpfi038/dut.sv:2$2",
+      "width": 32,
+      "kind": "$add",
+      "src": "/home/claude/wt/v3/tmpyqpfi038/dut.sv:2.68-2.73"
+    },
+    {
+      "id": 6,
+      "name": "$eq$/home/claude/wt/v3/tmpyqpfi038/dut.sv:3$4",
+      "width": 1,
+      "kind": "$eq",
+      "src": "/home/claude/wt/v3/tmpyqpfi038/dut.sv:3.27-3.33"
+    },
+    {
+      "id": 7,
+      "name": "$logic_not$/home/claude/wt/v3/tmpyqpfi038/dut.sv:3$6",
+      "width": 1,
+      "kind": "$logic_not",
+      "src": "/home/claude/wt/v3/tmpyqpfi038/dut.sv:3.43-3.46"
+    },
+    {
+      "id": 8,
+      "name": "$ne$/home/claude/wt/v3/tmpyqpfi038/dut.sv:4$9",
+      "width": 1,
+      "kind": "$ne",
+      "src": "/home/claude/wt/v3/tmpyqpfi038/dut.sv:4.31-4.37"
+    },
+    {
+      "id": 9,
+      "name": "$procmux$10",
+      "width": 1,
+      "kind": "$mux",
+      "src": "/home/claude/wt/v3/tmpyqpfi038/dut.sv:3.27-3.33|/home/claude/wt/v3/tmpyqpfi038/dut.sv:3.23-3.48"
+    }
+  ],
+  "outputs": [
+    {
+      "id": 10,
+      "name": "n",
+      "width": 4
+    },
+    {
+      "id": 11,
+      "name": "assert:$assert$/home/claude/wt/v3/tmpyqpfi038/dut.sv:4$8",
+      "width": 1
+    },
+    {
+      "id": 12,
+      "name": "assume:$assume$/home/claude/wt/v3/tmpyqpfi038/dut.sv:3$5",
+      "width": 1
+    }
+  ],
+  "cell_counts": {
+    "$add": 1,
+    "$check": 2,
+    "$sdffe": 1,
+    "$eq": 1,
+    "$logic_not": 1,
+    "$ne": 1,
+    "$mux": 1
+  },
+  "clock": {
+    "name": "clk",
+    "edge": "rising"
+  },
+  "events": [],
+  "ports_only": false,
+  "excluded_prints": [],
+  "event_mode": false,
+  "features": [
+    "assertions"
+  ],
+  "checks": [
+    {
+      "output": "assert:$assert$/home/claude/wt/v3/tmpyqpfi038/dut.sv:4$8",
+      "flavor": "assert",
+      "trigger": [],
+      "src": "/home/claude/wt/v3/tmpyqpfi038/dut.sv:4.23-4.38"
+    },
+    {
+      "output": "assume:$assume$/home/claude/wt/v3/tmpyqpfi038/dut.sv:3$5",
+      "flavor": "assume",
+      "trigger": [],
+      "src": "/home/claude/wt/v3/tmpyqpfi038/dut.sv:3.35-3.47"
+    }
+  ],
+  "opaque": [],
+  "initial_state": "arbitrary",
+  "init_attributes": {},
+  "clock_as_data": [],
+  "lean_sha256": "1a6c89aa11b82656f694c22bff2fecfafb598e8949651ea89546d038beb95517",
+  "scope": "synchronous synthesized two-state netlist",
+  "checked_by_generator": false
+}

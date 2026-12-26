@@ -22,6 +22,7 @@ from .sweep import settled
 
 WEIGHT = 9000       # Most gates behind one guess.
 TOTAL = 40000       # Most gates in one solver call.
+MOST = 400000       # The same for encodings of any kind, about half a gigabyte of clauses.
 
 
 def reads(t, out):
@@ -289,8 +290,10 @@ class Prover:
     def encode(self, facts, k):
         """Clauses of the window with a literal for each fact, given as (key, sample, term)."""
         roots = [(f, t) for _, f, t in facts]
-        parts = self.cone(roots, k)
-        b, o, table = Blaster(), SPARE+1, {}
+        parts = self.cone(roots, k, MOST)
+        if parts is None:       # Such a large memory would fill the computer's own.
+            raise Limit("too much logic for one question")
+        b, o, table = Blaster(tight=True), SPARE+1, {}
         for job in self.jobs(parts):
             if job[0] == "free":
                 _, w, f, i = job
@@ -923,7 +926,9 @@ class Proof:
 
 def certify(p, k, given, goals, seconds, keys=None):
     """A proof that the given facts imply the goals."""
-    parts, rows = p.cone([(f[1] if f[0] == "at" else None, f[-1]) for f in given + goals], k), []
+    parts, rows = p.cone([(f[1] if f[0] == "at" else None, f[-1]) for f in given + goals], k, MOST), []
+    if parts is None:
+        raise Limit("too much logic for one proof")
     clauses, _ = emit(k, p.jobs(parts) + [("given", f) for f in given] + [("goal", f) for f in goals], rows)
     model, steps = solve(clauses, seconds, proof=True)
     if model is not None:
