@@ -1,0 +1,660 @@
+=== expr/carry_context
+about: Sums whose carry survives or is lost depending on the width of the surrounding context.
+clauses: 11.6.1 rules for expression bit lengths; 11.6.2 example of expression bit-length problem; 11.4.12 concatenation operators
+constructs: addition, concatenation, shift, context width
+--- sv
+module carry_context (
+  input  logic [7:0] a, b,
+  output logic [7:0] avg_lost, avg_kept,
+  output logic [8:0] sum9,
+  output logic [15:0] cat16, sum16
+);
+  assign avg_lost = (a + b) >> 1;
+  assign avg_kept = (a + b + 0) >> 1;
+  assign sum9     = a + b;
+  assign cat16    = {a + b};
+  assign sum16    = a + b;
+endmodule
+--- py
+DIRECTED = [dict(a=255, b=255), dict(a=128, b=128), dict(a=255, b=1), dict(a=127, b=128)]
+
+
+class Reference(Base):
+    def out(self, i):
+        s = i.a + i.b
+        return dict(avg_lost=(s % 256) // 2, avg_kept=s // 2, sum9=s, cat16=s % 256, sum16=s)
+=== expr/mixed_sign
+about: One unsigned operand turns the whole expression unsigned, so signed operands are zero extended.
+clauses: 11.8.1 rules for expression types; 11.8.2 steps for evaluating an expression; 11.4.4 relational operators
+constructs: signed, unsigned, $signed, comparison
+--- sv
+module mixed_sign (
+  input  logic signed [7:0] s,
+  input  logic        [7:0] u,
+  output logic [15:0] mixed, both,
+  output logic lt_mixed, lt_signed, lt_zero, lt_uzero
+);
+  assign mixed     = s + u;
+  assign both      = s + $signed(u);
+  assign lt_mixed  = s < u;
+  assign lt_signed = s < $signed(u);
+  assign lt_zero   = s < 0;
+  assign lt_uzero  = s < 8'd0;
+endmodule
+--- py
+DIRECTED = [dict(s=0xFF, u=1), dict(s=0x80, u=0x7F), dict(s=1, u=0xFF), dict(s=0, u=0)]
+
+
+class Reference(Base):
+    def out(self, i):
+        a, b = sx(i.s, 8), sx(i.u, 8)
+        return dict(mixed=i.s + i.u, both=a + b, lt_mixed=i.s < i.u, lt_signed=a < b,
+                    lt_zero=a < 0, lt_uzero=0)
+=== expr/ternary_sign
+about: The unselected branch of a conditional still decides the sign and width of the result.
+clauses: 11.4.11 conditional operator; 11.8.1 rules for expression types; 11.6.1 rules for expression bit lengths
+constructs: conditional operator, signed, extension
+--- sv
+module ternary_sign (
+  input  logic sel,
+  input  logic signed [3:0] s4,
+  input  logic signed [5:0] s6,
+  input  logic [5:0] u6,
+  output logic [11:0] y_mixed, y_signed, y_cat,
+  output logic [6:0] y_add
+);
+  assign y_mixed  = sel ? s4 : u6;
+  assign y_signed = sel ? s4 : s6;
+  assign y_cat    = {sel ? s4 : s6};
+  assign y_add    = (sel ? s4 : s6) + 7'sd1;
+endmodule
+--- py
+DIRECTED = [dict(sel=1, s4=8, s6=0, u6=0), dict(sel=0, s4=8, s6=32, u6=63), dict(sel=1, s4=15, s6=1, u6=1)]
+
+
+class Reference(Base):
+    def out(self, i):
+        p = sx(i.s4, 4) if i.sel else sx(i.s6, 6)
+        return dict(y_mixed=i.s4 if i.sel else i.u6, y_signed=p, y_cat=p & 63, y_add=p + 1)
+=== expr/shift_arith
+about: The operator >>> replicates the sign only if the whole expression is signed.
+clauses: 11.4.10 shift operators; 11.8.1 rules for expression types; 11.8.2 steps for evaluating an expression
+constructs: >>>, <<<, $signed, $unsigned
+--- sv
+module shift_arith (
+  input  logic signed [7:0] s,
+  input  logic [7:0] u,
+  input  logic [2:0] n,
+  output logic [7:0] s_asr, u_asr, cast_asr, tainted, self_asr,
+  output logic [15:0] wide_asr, wide_shl
+);
+  assign s_asr    = s >>> n;
+  assign u_asr    = u >>> n;
+  assign cast_asr = $signed(u) >>> n;
+  assign tainted  = (s >>> n) | 8'h00;
+  assign self_asr = {s >>> n} | 8'h00;
+  assign wide_asr = s >>> n;
+  assign wide_shl = s <<< n;
+endmodule
+--- py
+DIRECTED = [dict(s=0x80, u=0x80, n=7), dict(s=0xFF, u=0xFF, n=0), dict(s=0x81, u=0x81, n=1), dict(s=0x40, u=0x40, n=3)]
+
+
+class Reference(Base):
+    def out(self, i):
+        s = sx(i.s, 8)
+        return dict(s_asr=s >> i.n, u_asr=i.u >> i.n, cast_asr=sx(i.u, 8) >> i.n, tainted=i.s >> i.n,
+                    self_asr=s >> i.n, wide_asr=s >> i.n, wide_shl=s * 2 ** i.n)
+=== expr/shift_amount
+about: Shift amounts are self determined and unsigned, and amounts at or past the width empty the value.
+clauses: 11.4.10 shift operators; 11.6.1 rules for expression bit lengths
+constructs: shift, wide amount, signed amount, self-determined operand
+--- sv
+module shift_amount (
+  input  logic [7:0] a,
+  input  logic signed [7:0] sa,
+  input  logic [7:0] big,
+  input  logic signed [3:0] neg,
+  input  logic [1:0] n, m,
+  output logic [7:0] shr_big, shl_big, asr_big, shr_neg,
+  output logic [15:0] shl_sum, shl_sum_wide
+);
+  assign shr_big = a >> big;
+  assign shl_big = a << big;
+  assign asr_big = sa >>> big;
+  assign shr_neg = a >> neg;
+  assign shl_sum = a << (n + m);
+  assign shl_sum_wide = a << (n + m + 3'd0);
+endmodule
+--- py
+DIRECTED = [dict(big=8, sa=0x80), dict(big=7, sa=0x80, a=0x80), dict(big=255, sa=0x90), dict(big=9, sa=0x7F),
+            dict(n=3, m=3), dict(n=2, m=2), dict(n=3, m=1), dict(neg=15), dict(neg=8), dict(neg=1)]
+
+
+class Reference(Base):
+    def out(self, i):
+        k = min(i.big, 8)
+        return dict(shr_big=i.a >> k, shl_big=(i.a << k) & 255, asr_big=sx(i.sa, 8) >> k,
+                    shr_neg=i.a >> i.neg,
+                    shl_sum=i.a << ((i.n + i.m) % 4), shl_sum_wide=i.a << (i.n + i.m))
+=== expr/compare_width
+about: Comparison operands are sized to the wider side, so an overflow is seen or not.
+clauses: 11.6.1 rules for expression bit lengths; 11.4.5 equality operators; 11.4.4 relational operators
+constructs: ==, >, unary minus, inversion in a comparison
+--- sv
+module compare_width (
+  input  logic [3:0] a, b, c4,
+  input  logic [4:0] c5,
+  output logic eq4, eq5, gt_const, inv_eq, inv_eq_wide, minus_big
+);
+  assign eq4         = (a + b) == c4;
+  assign eq5         = (a + b) == c5;
+  assign gt_const    = (a + b) > 5'd15;
+  assign inv_eq      = ~a == b;
+  assign inv_eq_wide = ~a == {1'b0, b};
+  assign minus_big   = (a - b) > 8'd15;
+endmodule
+--- py
+DIRECTED = [dict(a=15, b=1, c4=0, c5=16), dict(a=15, b=1, c4=0, c5=0), dict(a=5, b=10, c4=15, c5=15),
+            dict(a=0, b=15, c4=1, c5=15), dict(a=3, b=3), dict(a=3, b=4)]
+
+
+class Reference(Base):
+    def out(self, i):
+        s = i.a + i.b
+        # 5-bit inversion of a zero extended 4-bit value always has bit 4 set
+        return dict(eq4=s % 16 == i.c4, eq5=s == i.c5, gt_const=s > 15, inv_eq=15 - i.a == i.b,
+                    inv_eq_wide=0, minus_big=i.a < i.b)
+=== expr/unary_widen
+about: Unary minus and inversion act after the operand is widened to the context.
+clauses: 11.6.1 rules for expression bit lengths; 11.4.3 arithmetic operators; 11.4.8 bitwise operators; 11.4.7 logical operators
+constructs: unary -, ~, !, concatenation
+--- sv
+module unary_widen (
+  input  logic [3:0] a,
+  input  logic signed [3:0] s,
+  output logic [7:0] neg_u, neg_s, inv_u, inv_s, neg_cat, not_sum, neg_not
+);
+  assign neg_u   = -a;
+  assign neg_s   = -s;
+  assign inv_u   = ~a;
+  assign inv_s   = ~s;
+  assign neg_cat = {-a};
+  assign not_sum = !a + a;
+  assign neg_not = -(!a);
+endmodule
+--- py
+DIRECTED = [dict(a=x, s=x) for x in range(16)]
+SAMPLES = 60
+
+
+class Reference(Base):
+    def out(self, i):
+        s = sx(i.s, 4)
+        return dict(neg_u=-i.a, neg_s=-s, inv_u=255 - i.a, inv_s=-s - 1, neg_cat=(16 - i.a) % 16,
+                    not_sum=1 if i.a == 0 else i.a, neg_not=255 if i.a == 0 else 0)
+=== expr/divmod_signed
+about: Signed division truncates toward zero and the remainder takes the sign of the dividend.
+clauses: 11.4.3 arithmetic operators; 11.4.3.1 arithmetic expressions with unsigned and signed types
+constructs: /, %, signed, unsigned mix
+--- sv
+module divmod_signed (
+  input  logic signed [7:0] n, d_in,
+  output logic signed [7:0] q, r,
+  output logic [7:0] uq, ur,
+  output logic signed [9:0] q10
+);
+  // the divisor is odd, so it is never zero
+  wire signed [7:0] d = d_in | 8'sd1;
+  assign q  = n / d;
+  assign r  = n % d;
+  assign uq = n / $unsigned(d);
+  assign ur = n % $unsigned(d);
+  assign q10 = n / d;
+endmodule
+--- py
+DIRECTED = [dict(n=0x80, d_in=0xFF), dict(n=0xF9, d_in=3), dict(n=7, d_in=0xFD), dict(n=0xF9, d_in=0xFD),
+            dict(n=0xFF, d_in=3), dict(n=0x80, d_in=1), dict(n=0x7F, d_in=0x81)]
+
+
+class Reference(Base):
+    def out(self, i):
+        n, d, ud = sx(i.n, 8), sx(i.d_in | 1, 8), i.d_in | 1
+        q = abs(n) // abs(d) * (1 if (n < 0) == (d < 0) else -1)
+        return dict(q=q, r=n - q * d, uq=i.n // ud, ur=i.n % ud, q10=q)
+=== expr/power_op
+about: Power operator with unsigned and signed bases, with wrap at the context width.
+clauses: 11.4.3 arithmetic operators, table 11-4; 11.6.1 rules for expression bit lengths
+constructs: **, signed base, constant base
+--- sv
+module power_op (
+  input  logic [3:0] n,
+  input  logic [3:0] a,
+  input  logic signed [3:0] s,
+  output logic [15:0] two_n, cube16,
+  output logic [7:0] sq8,
+  output logic [3:0] sq4,
+  output logic signed [15:0] scube, neg2_n
+);
+  assign two_n  = 2 ** n;
+  assign cube16 = a ** 3;
+  assign sq8    = a ** 2;
+  assign sq4    = a ** 2;
+  assign scube  = s ** 3;
+  assign neg2_n = (-2) ** n;
+endmodule
+--- py
+DIRECTED = [dict(n=0, a=0, s=0), dict(n=15, a=15, s=8), dict(n=14, a=15, s=15), dict(n=1, a=4, s=7)]
+
+
+class Reference(Base):
+    def out(self, i):
+        return dict(two_n=1 << i.n, cube16=i.a * i.a * i.a, sq8=i.a * i.a, sq4=i.a * i.a,
+                    scube=sx(i.s, 4) ** 3, neg2_n=(1 << i.n) * (-1 if i.n % 2 else 1))
+=== expr/reductions
+about: Reduction operators on whole expressions whose operand is self determined.
+clauses: 11.4.9 reduction operators; 11.6.1 rules for expression bit lengths
+constructs: reduction &, |, ^, ~&, ~|, ~^
+--- sv
+module reductions (
+  input  logic [4:0] a, b,
+  output logic r_and, r_or, r_xor, r_nand, r_nor, r_xnor, sum_or, sum_or_wide,
+  output logic [3:0] count, minus_red
+);
+  assign r_and  = &a;
+  assign r_or   = |a;
+  assign r_xor  = ^a;
+  assign r_nand = ~&a;
+  assign r_nor  = ~|a;
+  assign r_xnor = ~^a;
+  assign sum_or = |(a + b);
+  assign sum_or_wide = |(a + b + 6'd0);
+  assign count  = &a + |a + ^a;
+  assign minus_red = -(&a);
+endmodule
+--- py
+DIRECTED = [dict(a=31, b=1), dict(a=16, b=16), dict(a=0, b=0), dict(a=31, b=0), dict(a=30, b=2)]
+
+
+class Reference(Base):
+    def out(self, i):
+        al, an, od = i.a == 31, i.a != 0, bin(i.a).count("1") % 2
+        s = i.a + i.b
+        return dict(r_and=al, r_or=an, r_xor=od, r_nand=not al, r_nor=not an, r_xnor=1 - od,
+                    sum_or=s % 32 != 0, sum_or_wide=s != 0, count=al + an + od, minus_red=-int(al))
+=== expr/case_equality
+about: Case equality and wildcard equality against literals that contain x and z digits.
+clauses: 11.4.5 equality operators; 11.4.6 wildcard equality operators
+constructs: ===, !==, ==?, !=?
+note: Verilator 5.020 cannot simulate this file behind a test bench (the z digit makes it treat a as a tristate port); it parses it.
+--- sv
+module case_equality (
+  input  logic [3:0] a, b,
+  output logic same, differ, never, always_diff, wild, notwild
+);
+  assign same        = a === b;
+  assign differ      = a !== b;
+  assign never       = a === 4'b1x01;
+  assign always_diff = a !== 4'b00z0;
+  assign wild        = a ==? 4'b1??0;
+  assign notwild     = a !=? 4'b?x01;
+endmodule
+--- py
+DIRECTED = [dict(a=x, b=x) for x in range(16)]
+
+
+class Reference(Base):
+    def out(self, i):
+        return dict(same=i.a == i.b, differ=i.a != i.b, never=0, always_diff=1,
+                    wild=i.a in (8, 10, 12, 14), notwild=i.a % 4 != 1)
+=== expr/size_casts
+about: Size, sign and type casts on signed and unsigned values.
+clauses: 6.24.1 cast operator; 11.8.1 rules for expression types; 6.11 integer data types
+constructs: size cast, signed', unsigned', int', byte', typedef cast
+--- sv
+module size_casts (
+  input  logic signed [7:0] s,
+  input  logic [7:0] u,
+  output logic [15:0] ext_s, ext_u, trunc_ext, trunc_ext_u, to_byte, via_type, sgn_u, uns_s,
+  output logic lt
+);
+  typedef logic signed [4:0] s5_t;
+  assign ext_s       = 12'(s);
+  assign ext_u       = 12'(u);
+  assign trunc_ext   = 4'(s);
+  assign trunc_ext_u = 4'(u);
+  assign to_byte     = byte'(u);
+  assign via_type    = s5_t'(u);
+  assign sgn_u       = signed'(u);
+  assign uns_s       = unsigned'(s);
+  assign lt          = int'(s) < 0;
+endmodule
+--- py
+DIRECTED = [dict(s=0x80, u=0x80), dict(s=0x08, u=0x08), dict(s=0xF7, u=0x10), dict(s=0x7F, u=0xFF)]
+
+
+class Reference(Base):
+    def out(self, i):
+        # a size cast changes only the size: the result keeps the signedness of the operand
+        return dict(ext_s=sx(i.s, 8), ext_u=i.u, trunc_ext=sx(i.s, 4), trunc_ext_u=i.u % 16,
+                    to_byte=sx(i.u, 8), via_type=sx(i.u, 5), sgn_u=sx(i.u, 8), uns_s=i.s, lt=i.s >= 128)
+=== expr/size_cast_context
+about: A widening size cast acts like an assignment to that width, so the carry inside the cast is kept.
+clauses: 6.24.1 cast operator; 11.6.1 rules for expression bit lengths
+constructs: size cast, addition, product, truncating cast
+note: The operand is sized as in an assignment to an n-bit vector ("the value that a packed array type with a single [n-1:0] dimension would hold after being assigned the expression"). A first draft of the reference took the operand as self determined; the text and both simulators contradict that.
+--- sv
+module size_cast_context (
+  input  logic [7:0] a, b,
+  output logic [8:0] in_cast, in_cat,
+  output logic [15:0] prod_in, prod_cat,
+  output logic [5:0] half,
+  output logic gt
+);
+  assign in_cast  = 9'(a + b);
+  assign in_cat   = 9'({a + b});
+  assign prod_in  = 16'(a * b);
+  assign prod_cat = 16'({a * b});
+  assign half     = 5'((a + b) >> 1);
+  assign gt       = 9'(a + b) > 9'd255;
+endmodule
+--- py
+DIRECTED = [dict(a=255, b=255), dict(a=128, b=128), dict(a=16, b=16), dict(a=255, b=1)]
+
+
+class Reference(Base):
+    def out(self, i):
+        s, p = i.a + i.b, i.a * i.b
+        return dict(in_cast=s, in_cat=s % 256, prod_in=p, prod_cat=p % 256, half=s % 256 // 2 % 32, gt=s > 255)
+=== expr/concat_repl
+about: Concatenation, replication, nested replication and a concatenation as assignment target.
+clauses: 11.4.12 concatenation operators; 11.4.12.1 replication operator; 10.7 assignment extension and truncation
+constructs: concatenation, replication, concatenated left-hand side
+--- sv
+module concat_repl (
+  input  logic [3:0] a,
+  input  logic signed [3:0] s,
+  input  logic c,
+  output logic [11:0] r3, nest, sgn_cat,
+  output logic co,
+  output logic [3:0] sum,
+  output logic [7:0] manual_sx, hi_lo
+);
+  assign r3        = {3{a}};
+  assign nest      = {2{a[1:0], {2{c, a[3]}}}};
+  assign sgn_cat   = {s, s[1:0]};
+  assign {co, sum} = a + s + c;
+  assign manual_sx = {{4{s[3]}}, s};
+  assign {hi_lo[3:0], hi_lo[7:4]} = {a, s};
+endmodule
+--- py
+DIRECTED = [dict(a=15, s=15, c=1), dict(a=8, s=8, c=0), dict(a=1, s=8, c=1)]
+
+
+class Reference(Base):
+    def out(self, i):
+        g = (i.a % 4) << 4 | (i.c << 1 | i.a >> 3) * 5
+        t = i.a + i.s + i.c
+        return dict(r3=i.a * 0x111, nest=g << 6 | g, sgn_cat=i.s * 4 + i.s % 4, co=t >> 4, sum=t % 16,
+                    manual_sx=sx(i.s, 4), hi_lo=i.s << 4 | i.a)
+=== expr/select_is_unsigned
+about: A part select of a signed vector is unsigned even if it covers the whole vector.
+clauses: 11.8.1 rules for expression types; 11.5.1 vector bit-select and part-select addressing
+constructs: part select, signed, extension
+--- sv
+module select_is_unsigned (
+  input  logic signed [7:0] s,
+  output logic [11:0] whole, sliced, bitsel, concat1, resigned,
+  output logic lt_whole, lt_slice
+);
+  assign whole    = s;
+  assign sliced   = s[7:0];
+  assign bitsel   = s[7];
+  assign concat1  = {s};
+  assign resigned = $signed(s[7:4]);
+  assign lt_whole = s < 8'sd1;
+  assign lt_slice = s[7:0] < 8'sd1;
+endmodule
+--- py
+DIRECTED = [dict(s=0x80), dict(s=0xFF), dict(s=0), dict(s=1), dict(s=0x7F)]
+
+
+class Reference(Base):
+    def out(self, i):
+        v = sx(i.s, 8)
+        return dict(whole=v, sliced=i.s, bitsel=i.s >> 7, concat1=i.s, resigned=v >> 4,
+                    lt_whole=v < 1, lt_slice=i.s == 0)
+=== expr/literals
+about: Based, signed, truncated, underscored and negated literals.
+clauses: 5.7.1 integer literal constants; 11.8.1 rules for expression types; 11.3.3 using integer literals in expressions
+constructs: signed based literal, underscore, oversized literal, negative literal
+--- sv
+module literals (
+  input  logic signed [7:0] s,
+  output logic [15:0] k_sb, k_ub, k_neg_u, k_under, k_shf,
+  output logic [15:0] add_s, add_u,
+  output logic ge_m1, ge_um1
+);
+  assign k_sb    = 4'sb1110;
+  assign k_ub    = 4'b1110;
+  assign k_neg_u = -8'd1;
+  assign k_under = 16'b1010_0000_1111_0011;
+  assign k_shf   = 8'shF0 >>> 2;
+  assign add_s   = s + 4'shF;
+  assign add_u   = s + 4'hF;
+  assign ge_m1   = s >= -1;
+  assign ge_um1  = s >= -8'd1;
+endmodule
+--- py
+DIRECTED = [dict(s=0xFF), dict(s=0), dict(s=0x80), dict(s=0xFE)]
+SAMPLES = 60
+
+
+class Reference(Base):
+    def out(self, i):
+        v = sx(i.s, 8)
+        return dict(k_sb=-2, k_ub=14, k_neg_u=0xFFFF, k_under=0xA0F3, k_shf=-4,
+                    add_s=v - 1, add_u=i.s + 15, ge_m1=v >= -1, ge_um1=i.s == 255)
+=== expr/mul_width
+about: Products in narrow and wide contexts with mixed signedness.
+clauses: 11.6.1 rules for expression bit lengths; 11.8.1 rules for expression types; 11.4.3 arithmetic operators
+constructs: *, $signed, zero-guarded operand
+--- sv
+module mul_width (
+  input  logic [7:0] u,
+  input  logic signed [7:0] s, t,
+  output logic [15:0] uu, narrow, ss, su_bad, su_good,
+  output logic [7:0] hi
+);
+  assign uu      = u * u;
+  assign narrow  = {u * u};
+  assign ss      = s * t;
+  assign su_bad  = s * u;
+  assign su_good = s * $signed({1'b0, u});
+  assign hi      = (s * t) >>> 8;
+endmodule
+--- py
+DIRECTED = [dict(u=255, s=0xFF, t=0xFF), dict(u=255, s=0x80, t=0x80), dict(u=1, s=0x80, t=1)]
+
+
+class Reference(Base):
+    def out(self, i):
+        s, t = sx(i.s, 8), sx(i.t, 8)
+        # hi: the target is 8 bits wide, so the product has 8 bits before it is shifted by 8
+        return dict(uu=i.u * i.u, narrow=i.u * i.u % 256, ss=s * t, su_bad=i.s * i.u, su_good=s * i.u,
+                    hi=sx(s * t, 8) >> 8)
+=== expr/precedence
+about: Operator precedence and associativity without parentheses.
+clauses: 11.3.2 operator precedence; 11.4.11 conditional operator
+constructs: precedence, right-associative ?:, reduction after binary operator
+--- sv
+module precedence (
+  input  logic [3:0] a, b, c,
+  output logic [7:0] and_eq, add_shift, or_and, tern, sub3, red_mix, not_eq, xor_and
+);
+  assign and_eq    = a & b == c;
+  assign add_shift = a + b << c[1:0];
+  assign or_and    = a | b & c;
+  assign tern      = a > b ? 1 : b > c ? 2 : 3;
+  assign sub3      = a - b - c;
+  assign red_mix   = a & &b;
+  assign not_eq    = !a == b;
+  assign xor_and   = a ^ b & c | a && b;
+endmodule
+--- py
+DIRECTED = [dict(a=1, b=3, c=3), dict(a=2, b=3, c=3), dict(a=0, b=1, c=15), dict(a=0, b=0, c=0), dict(a=15, b=15, c=15)]
+
+
+class Reference(Base):
+    def out(self, i):
+        a, b, c = i.a, i.b, i.c
+        return dict(and_eq=a % 2 if b == c else 0, add_shift=(a + b) * 2 ** (c % 4), or_and=a | (b & c),
+                    tern=1 if a > b else (2 if b > c else 3), sub3=(a - b) - c,
+                    red_mix=a % 2 if b == 15 else 0, not_eq=int(a == 0) == b,
+                    # & then ^ then | then &&
+                    xor_and=((a ^ (b & c)) | a) != 0 and b != 0)
+=== expr/fill_literals
+about: Unbased unsized literals take the width of their context.
+clauses: 5.7.1 integer literal constants; 11.6.1 rules for expression bit lengths; 10.7 assignment extension and truncation
+constructs: '0, '1, comparison with '1
+--- sv
+module fill_literals (
+  input  logic [4:0] a,
+  input  logic s,
+  output logic [36:0] ones,
+  output logic [4:0] m, z, inc,
+  output logic all1, all0, plain1,
+  output logic [9:0] sel
+);
+  assign ones   = '1;
+  assign m      = a ^ '1;
+  assign z      = a & '0;
+  assign inc    = a + '1;
+  assign all1   = a == '1;
+  assign all0   = a == '0;
+  assign plain1 = a == 1'b1;
+  assign sel    = s ? '1 : a;
+endmodule
+--- py
+DIRECTED = [dict(a=31, s=1), dict(a=0, s=0), dict(a=1, s=0), dict(a=1, s=1)]
+SAMPLES = 60
+
+
+class Reference(Base):
+    def out(self, i):
+        # a + '1 adds the all-ones pattern, that is minus one
+        return dict(ones=mask(37), m=31 - i.a, z=0, inc=i.a - 1, all1=i.a == 31, all0=i.a == 0,
+                    plain1=i.a == 1, sel=1023 if i.s else i.a)
+=== expr/real_constants
+about: Real parameters converted to integers by rounding, with ties away from zero.
+clauses: 6.12.1 conversion; 20.5 conversion functions; 6.20.2 value parameters
+constructs: real parameter, implicit conversion, $rtoi, $clog2
+--- sv
+module real_constants #(
+  parameter real RATIO = 2.5,
+  parameter real NEGR  = -2.5
+) (
+  input  logic [7:0] a,
+  output logic [15:0] up, down, trunc, prod, bits
+);
+  localparam integer UP    = RATIO;
+  localparam integer DOWN  = NEGR;
+  localparam integer TRUNC = $rtoi(RATIO + 0.4);
+  localparam integer PROD  = 1.3 * 10;
+  localparam integer BITS  = $clog2(PROD * 5);
+  assign up    = a + UP;
+  assign down  = a + DOWN;
+  assign trunc = a + TRUNC;
+  assign prod  = a * PROD;
+  assign bits  = BITS;
+endmodule
+--- py
+SAMPLES = 60
+
+
+class Reference(Base):
+    def out(self, i):
+        return dict(up=i.a + 3, down=i.a - 3, trunc=i.a + 2, prod=i.a * 13, bits=7)
+=== expr/logic_ops_value
+about: Logical operators give one unsigned bit and test the whole operand, not bit 0.
+clauses: 11.4.7 logical operators; 11.6.1 rules for expression bit lengths
+constructs: &&, ||, !, implicit truth of a vector
+--- sv
+module logic_ops_value (
+  input  logic [3:0] a, b,
+  input  logic signed [3:0] s,
+  output logic y_and, y_or, y_bit, y_if, y_trunc,
+  output logic [3:0] add
+);
+  assign y_and   = a && b;
+  assign y_or    = s || a[0];
+  assign y_bit   = a & b;
+  assign y_trunc = a;
+  assign add     = (a && b) + (a || b) + !s;
+  always_comb if (a - b) y_if = 1; else y_if = 0;
+endmodule
+--- py
+DIRECTED = [dict(a=2, b=4, s=8), dict(a=2, b=2, s=0), dict(a=0, b=8, s=0), dict(a=8, b=8, s=2)]
+
+
+class Reference(Base):
+    def out(self, i):
+        x, y = i.a > 0, i.b > 0
+        return dict(y_and=x and y, y_or=i.s > 0 or i.a % 2 == 1, y_bit=i.a % 2 and i.b % 2, y_trunc=i.a % 2,
+                    y_if=i.a != i.b, add=int(x and y) + int(x or y) + int(i.s == 0))
+=== expr/compound_assign
+about: Compound assignment evaluates its right side at the width of the target and wraps.
+clauses: 11.4.1 assignment operators; 11.4.2 increment and decrement operators; 11.6.1 rules for expression bit lengths
+constructs: +=, -=, <<=, >>>=, ^=, ++
+--- sv
+module compound_assign (
+  input  logic [7:0] a, b,
+  input  logic signed [7:0] s,
+  output logic [7:0] y,
+  output logic signed [7:0] z,
+  output logic [7:0] w
+);
+  always_comb begin
+    y = a;
+    y += b;
+    y >>= 1;
+    y ^= b;
+    y++;
+    z = s;
+    z >>>= 2;
+    z -= 8'sd3;
+    w = a;
+    w *= b[3:0] + 4'd1;
+  end
+endmodule
+--- py
+DIRECTED = [dict(a=255, b=1, s=0x80), dict(a=200, b=100, s=0xFF), dict(a=3, b=15, s=1)]
+
+
+class Reference(Base):
+    def out(self, i):
+        t = ((i.a + i.b) % 256 // 2) ^ i.b
+        # w *= e means w = w * (e): e is context determined at 8 bits, so 15 + 1 is 16
+        return dict(y=t + 1, z=(sx(i.s, 8) >> 2) - 3, w=i.a * (i.b % 16 + 1))
+=== expr/literal_truncation
+about: Literals with more digits than their size allows are cut on the left, and shorter ones are padded with zeros.
+clauses: 5.7.1 integer literal constants
+constructs: oversized literal, padded literal
+note: Verilator 5.020 rejects the oversized literal as an error; the standard says that it is truncated and Icarus agrees.
+--- sv
+module literal_truncation (
+  input  logic [7:0] a,
+  output logic [7:0] y_hex, y_dec, y_bin, y_pad
+);
+  assign y_hex = a ^ 8'hABC;
+  assign y_dec = a + 4'd21;
+  assign y_bin = a | 3'b11_010;
+  assign y_pad = a ^ 8'hF;
+endmodule
+--- py
+SAMPLES = 60
+
+
+class Reference(Base):
+    def out(self, i):
+        return dict(y_hex=i.a ^ 0xBC, y_dec=i.a + 5, y_bin=i.a | 2, y_pad=i.a ^ 15)

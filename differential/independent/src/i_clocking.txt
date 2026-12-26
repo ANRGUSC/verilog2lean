@@ -1,0 +1,433 @@
+=== clocking/reset_variants
+about: Four registers with synchronous and asynchronous resets of both polarities.
+clauses: 9.2.2.4 sequential logic always_ff procedure; 9.4.2 event control
+constructs: sync reset, async reset, active low, active high, reset value
+clocks: clk=posedge
+async: arst=1 arst_n=0
+--- sv
+module reset_variants (
+  input  logic clk, srst, srst_n, arst, arst_n,
+  input  logic [3:0] d,
+  output logic [3:0] qs, qsn, qa, qan
+);
+  always_ff @(posedge clk) if (srst) qs <= 4'h1; else qs <= qs + d;
+  always_ff @(posedge clk) if (!srst_n) qsn <= 4'h2; else qsn <= qsn ^ d;
+  always_ff @(posedge clk or posedge arst) if (arst) qa <= 4'h3; else qa <= qa + d;
+  always_ff @(posedge clk or negedge arst_n) if (~arst_n) qan <= 4'h4; else qan <= qan - d;
+endmodule
+--- py
+RESET = dict(srst=1, srst_n=0, arst=1, arst_n=0)
+
+
+class Reference(Base):
+    def start(self):
+        self.s = self.sn = self.a = self.an = None
+
+    def settle(self, i):
+        if i.arst:
+            self.a = 3
+        if not i.arst_n:
+            self.an = 4
+
+    def out(self, i):
+        return dict(qs=self.s, qsn=self.sn, qa=self.a, qan=self.an)
+
+    def tick(self, i, edges):
+        self.s = 1 if i.srst else (self.s + i.d) % 16
+        self.sn = self.sn ^ i.d if i.srst_n else 2
+        if not i.arst:
+            self.a = (self.a + i.d) % 16
+        if i.arst_n:
+            self.an = (self.an - i.d) % 16
+=== clocking/enable_priority
+about: Reset, clear, load and enable with an explicit order, plus a register without reset next to one with it.
+clauses: 9.2.2.4 sequential logic always_ff procedure; 12.4.1 if-else-if construct
+constructs: async reset, sync clear, load, enable, register without reset in a reset block
+clocks: clk=posedge
+async: rst_n=0
+--- sv
+module enable_priority (
+  input  logic clk, rst_n, clr, load, en, up,
+  input  logic [3:0] d,
+  output logic [3:0] q,
+  output logic [3:0] last
+);
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) q <= '0;
+    else begin
+      if (en) q <= up ? q + 1'b1 : q - 1'b1;
+      if (load) q <= d;
+      if (clr) q <= '0;
+    end
+  // no reset: keeps its value while rst_n is low, because the clock is gated by it here
+  always_ff @(posedge clk) if (rst_n && load) last <= d;
+endmodule
+--- py
+RESET = dict(rst_n=0)
+DIRECTED = [dict(clr=1, load=1, en=1, d=9), dict(clr=0, load=1, en=1, d=9), dict(clr=0, load=0, en=1, up=1), dict(clr=1, load=0, en=1), dict(clr=0, load=0, en=1, up=0)]
+
+
+class Reference(Base):
+    def start(self):
+        self.q = self.l = None
+
+    def settle(self, i):
+        if not i.rst_n:
+            self.q = 0
+
+    def out(self, i):
+        return dict(q=self.q, last=self.l)
+
+    def tick(self, i, edges):
+        if not i.rst_n:
+            return
+        if i.load:
+            self.l = i.d
+        if i.clr:
+            self.q = 0
+        elif i.load:
+            self.q = i.d
+        elif i.en:
+            self.q = (self.q + (1 if i.up else 15)) % 16
+=== clocking/negedge_clock
+about: A design whose only clock is active on the falling edge, with an asynchronous reset.
+clauses: 9.4.2 event control
+constructs: negedge clock, async reset
+clocks: clk_n=negedge
+async: rst=1
+--- sv
+module negedge_clock (
+  input  wire clk_n, rst,
+  input  wire [2:0] d,
+  output reg  [2:0] a, b
+);
+  always @(negedge clk_n or posedge rst)
+    if (rst) begin
+      a <= 3'd0;
+      b <= 3'd7;
+    end else begin
+      a <= d;
+      b <= a;
+    end
+endmodule
+--- py
+RESET = dict(rst=1)
+
+
+class Reference(Base):
+    def start(self):
+        self.a = self.b = None
+
+    def settle(self, i):
+        if i.rst:
+            self.a, self.b = 0, 7
+
+    def out(self, i):
+        return dict(a=self.a, b=self.b)
+
+    def tick(self, i, edges):
+        if not i.rst:
+            self.a, self.b = i.d, self.a
+=== clocking/both_edges
+about: One register on the rising and one on the falling edge of the same clock, passing data in half cycles.
+clauses: 9.4.2 event control; 10.4.2 nonblocking procedural assignments
+constructs: posedge and negedge of one clock, half-cycle path
+clocks: clk=posedge
+--- sv
+module both_edges (
+  input  logic clk, rst,
+  input  logic [3:0] d,
+  output logic [3:0] rise, fall, back
+);
+  always_ff @(posedge clk) if (rst) rise <= '0; else rise <= d + fall;
+  always_ff @(negedge clk) if (rst) fall <= '0; else fall <= rise ^ 4'h3;
+  always_ff @(posedge clk) if (rst) back <= '0; else back <= fall;
+endmodule
+--- py
+RESET = dict(rst=1)
+
+
+class Reference(Base):
+    # one sample holds a rising and then a falling edge, with the inputs steady
+    def start(self):
+        self.r = self.f = self.b = None
+
+    def out(self, i):
+        return dict(rise=self.r, fall=self.f, back=self.b)
+
+    def tick(self, i, edges):
+        if i.rst:
+            self.r = self.f = self.b = 0
+        else:
+            self.b = self.f
+            self.r = (i.d + self.f) % 16
+            self.f = self.r ^ 3
+=== clocking/two_clocks
+about: Two unrelated clocks: a toggle request crosses through a two-stage synchroniser into a pulse counter.
+clauses: 9.4.2 event control; 4.4.2 active and NBA event regions
+constructs: two clocks, synchroniser, toggle handshake
+clocks: ca=posedge cb=posedge
+async: rst=1
+--- sv
+module two_clocks (
+  input  logic ca, cb, rst, req,
+  output logic tog,
+  output logic [2:0] sync,
+  output logic [3:0] na, nb,
+  output logic pulse
+);
+  always_ff @(posedge ca or posedge rst)
+    if (rst) begin tog <= 0; na <= 0; end
+    else begin
+      na <= na + 1;
+      if (req) tog <= ~tog;
+    end
+  always_ff @(posedge cb or posedge rst)
+    if (rst) begin sync <= 0; nb <= 0; end
+    else begin
+      sync <= {sync[1:0], tog};
+      if (pulse) nb <= nb + 1;
+    end
+  assign pulse = sync[2] ^ sync[1];
+endmodule
+--- py
+RESET = dict(rst=1)
+
+
+class Reference(Base):
+    # when both clocks tick together, cb still sees the toggle from before the edge
+    def start(self):
+        self.t = self.s = self.na = self.nb = None
+
+    def settle(self, i):
+        if i.rst:
+            self.t, self.s, self.na, self.nb = 0, (0, 0, 0), 0, 0
+
+    def out(self, i):
+        s0, s1, s2 = self.s
+        return dict(tog=self.t, sync=s2 * 4 + s1 * 2 + s0, na=self.na, nb=self.nb, pulse=s1 != s2)
+
+    def tick(self, i, edges):
+        if i.rst:
+            return
+        t = self.t
+        if "ca" in edges:
+            self.na = (self.na + 1) % 16
+            self.t = t ^ i.req
+        if "cb" in edges:
+            if self.s[1] != self.s[2]:
+                self.nb = (self.nb + 1) % 16
+            self.s = (t, self.s[0], self.s[1])
+=== clocking/two_edges_two_clocks
+about: Two clocks of opposite active edge, each with its own synchronous reset and an exchange of data.
+clauses: 9.4.2 event control
+constructs: posedge clock and negedge clock, data exchange
+clocks: cp=posedge cn=negedge
+--- sv
+module two_edges_two_clocks (
+  input  logic cp, cn, rp, rn,
+  input  logic [3:0] d,
+  output logic [3:0] p, n
+);
+  always_ff @(posedge cp) if (rp) p <= 4'd1; else p <= n + d;
+  always_ff @(negedge cn) if (rn) n <= 4'd2; else n <= p - d;
+endmodule
+--- py
+def STIMULUS(rng):
+    rows = mix(rng, PORTS["inputs"], [], 150, {}, dict(rp=0.05, rn=0.05))
+    for r in rows[:10]:
+        r["rp"] = r["rn"] = 1
+    return rows
+
+
+class Reference(Base):
+    def start(self):
+        self.p = self.n = None
+
+    def out(self, i):
+        return dict(p=self.p, n=self.n)
+
+    def tick(self, i, edges):
+        p, n = self.p, self.n
+        if "cp" in edges:
+            self.p = 1 if i.rp else None if n is None else (n + i.d) % 16
+        if "cn" in edges:
+            self.n = 2 if i.rn else None if p is None else (p - i.d) % 16
+=== clocking/gated_clock
+about: A latch-based clock gate: the enable is taken while the clock is low.
+clauses: 9.2.2.3 latched logic always_latch procedure; 9.4.2 event control; 4.5 SystemVerilog simulation reference algorithm
+constructs: clock gate, latch on clock low, gated always_ff
+clocks: clk=posedge
+async: rst=1
+--- sv
+module gated_clock (
+  input  logic clk, rst, en, test,
+  input  logic [3:0] d,
+  output logic [3:0] q, free,
+  output logic gclk
+);
+  logic en_l;
+  always_latch if (!clk) en_l = en | test;
+  assign gclk = clk & en_l;
+  always_ff @(posedge gclk or posedge rst)
+    if (rst) q <= 4'd0; else q <= q + d;
+  always_ff @(posedge clk or posedge rst)
+    if (rst) free <= 4'd0; else free <= free + 4'd1;
+endmodule
+--- py
+RESET = dict(rst=1)
+BIAS = dict(test=0.15)
+
+
+class Reference(Base):
+    def start(self):
+        self.q = self.f = None
+
+    def settle(self, i):
+        if i.rst:
+            self.q = self.f = 0
+
+    def out(self, i):
+        return dict(q=self.q, free=self.f, gclk=0)
+
+    def tick(self, i, edges):
+        if i.rst:
+            return
+        self.f = (self.f + 1) % 16
+        if i.en or i.test:
+            self.q = (self.q + i.d) % 16
+=== clocking/derived_clock
+about: A counter on a clock divided by two flip-flops, with data that comes straight from an input.
+clauses: 9.4.2 event control; 4.4.2 active and NBA event regions
+constructs: ripple divider, derived clock, async reset
+clocks: clk=posedge
+async: rst_n=0
+--- sv
+module derived_clock (
+  input  logic clk, rst_n,
+  input  logic [3:0] d,
+  output logic div2, div4,
+  output logic [3:0] sum, cap
+);
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) div2 <= 1'b0; else div2 <= ~div2;
+  always_ff @(posedge div2 or negedge rst_n)
+    if (!rst_n) div4 <= 1'b0; else div4 <= ~div4;
+  always_ff @(posedge div2 or negedge rst_n)
+    if (!rst_n) sum <= 4'd0; else sum <= sum + d;
+  always_ff @(negedge div4 or negedge rst_n)
+    if (!rst_n) cap <= 4'd0; else cap <= d;
+endmodule
+--- py
+RESET = dict(rst_n=0)
+
+
+class Reference(Base):
+    # n counts clocks since reset. div2 rises on odd clocks, div4 toggles there.
+    # An asynchronous reset may make div4 fall, but cap is itself in reset then.
+    def start(self):
+        self.n = self.s = self.c = None
+
+    def settle(self, i):
+        if not i.rst_n:
+            self.n = self.s = self.c = 0
+
+    def out(self, i):
+        return dict(div2=self.n % 2, div4=(self.n + 1) // 2 % 2, sum=self.s, cap=self.c)
+
+    def tick(self, i, edges):
+        if not i.rst_n:
+            return
+        self.n += 1
+        if self.n % 2:
+            self.s = (self.s + i.d) % 16
+        if self.n % 4 == 3:
+            self.c = i.d
+=== clocking/initial_values
+about: Registers that start from declaration initialisers and an initial block and have no reset at all.
+clauses: 6.8 variable declarations; 9.2.1 initial procedures
+constructs: variable initialiser, initial block, no reset
+clocks: clk=posedge
+--- sv
+module initial_values (
+  input  logic clk, en,
+  output logic [3:0] a, b,
+  output logic [7:0] ring,
+  output logic never
+);
+  logic [3:0] a_r = 4'd12;
+  logic nv = 1'b1;
+  reg [3:0] b_r;
+  integer i;
+  initial begin
+    b_r = 4'd3;
+    b_r = b_r << 1;
+    for (i = 0; i < 8; i = i + 1) ring[i] = (i % 3 == 0);
+  end
+  always @(posedge clk) begin
+    if (en) a_r <= a_r + 4'd1;
+    b_r <= b_r - {3'd0, en};
+    ring <= {ring[6:0], ring[7]};
+    if (a_r == 4'd12 && !en && b_r == 4'd0) nv <= 1'b0;
+  end
+  assign a = a_r;
+  assign b = b_r;
+  assign never = nv;
+endmodule
+--- py
+class Reference(Base):
+    def start(self):
+        self.n = self.t = 0
+
+    def out(self, i):
+        # a = 12 + n and b = 6 - n, so a = 12 and b = 0 never meet
+        r = 0b01001001 << self.t % 8
+        return dict(a=12 + self.n, b=6 - self.n, ring=r % 256 | r // 256, never=1)
+
+    def tick(self, i, edges):
+        self.n += i.en
+        self.t += 1
+=== clocking/async_load
+about: An asynchronous set and an asynchronous clear that are never active together, on two flags.
+clauses: 9.4.2 event control; 9.2.2.4 sequential logic always_ff procedure
+constructs: async set, async clear, reset value one
+clocks: clk=posedge
+--- sv
+module async_load (
+  input  logic clk, ctl, dir, d,
+  output logic q, qn
+);
+  // ctl starts an asynchronous action, dir picks which, so set and clr exclude each other
+  wire set = ctl & dir;
+  wire clr = ctl & ~dir;
+  always_ff @(posedge clk or posedge set or posedge clr)
+    if (clr) begin q <= 1'b0; qn <= 1'b1; end
+    else if (set) begin q <= 1'b1; qn <= 1'b0; end
+    else begin q <= d ^ q; qn <= ~(d ^ q); end
+endmodule
+--- py
+def STIMULUS(rng):
+    # dir moves only while ctl is low, so no two asynchronous events come at once
+    rows, dir_ = [], 0
+    for k in range(120):
+        ctl = 1 if k < 2 else int(rng.random() < 0.2)
+        if k == 0 or (not ctl and not rows[-1]["ctl"]):
+            dir_ = rng.getrandbits(1)
+        rows.append(dict(ctl=ctl, dir=dir_, d=rng.getrandbits(1)))
+    return rows
+
+
+class Reference(Base):
+    def start(self):
+        self.q = None
+
+    def settle(self, i):
+        if i.ctl:
+            self.q = i.dir
+
+    def out(self, i):
+        return dict(q=self.q, qn=1 - self.q)
+
+    def tick(self, i, edges):
+        if not i.ctl:
+            self.q ^= i.d

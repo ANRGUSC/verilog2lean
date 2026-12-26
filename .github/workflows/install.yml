@@ -128,7 +128,8 @@ jobs:
           cd ~/source/verilog2lean
           . .venv/bin/activate
           verilog2lean doctor | grep "Lean library: this repository"
-          # The Python tests with YoWASP Yosys 0.72 as the only Yosys.
+          # The Python tests with YoWASP Yosys 0.72 as the only Yosys. The comparison with Icarus needs Z3.
+          pip install z3-solver==4.15.4.0
           python3 -m unittest discover -s tests
 
   python:

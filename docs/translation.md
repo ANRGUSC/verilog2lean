@@ -7,6 +7,8 @@ register. It converts Yosys JSON into a width-indexed Lean circuit. Lean checks
 the generated model and a compiler theorem for all time. A second command
 generates proofs of specific properties of that model.
 
+[All assumptions, trusted parts and refused constructs](assumptions.md) are in one list.
+
 ## Strict and automatic settings
 
 By default the translator refuses anything that needs an interpretation: an
@@ -78,7 +80,7 @@ The [compiler reference](compiler.md) identifies its exact starting point.
 
 | Surface | Behavior |
 |---|---|
-| Verilog and SystemVerilog | Yosys synthesis subset with implicit nets disabled. Hierarchy, generates, combinational processes and synchronous blocks are elaborated externally. Includes and memory images are resolved, read and hashed. Use `--defer` to apply parameters before elaborating the default instance. `--slang` and `--sv2v` select other parsers. |
+| Verilog and SystemVerilog | Yosys synthesis subset with implicit nets disabled. Hierarchy, generates, combinational processes and synchronous blocks are elaborated externally. Includes and memory images are resolved, read and hashed, with [one exception](assumptions.md#how-the-source-is-read). Use `--defer` to apply parameters before elaborating the default instance. `--slang` and `--sv2v` select other parsers. |
 | Operators | Fixed-width arithmetic and logic, division and remainder, comparisons, signed and unsigned extension, shifts, bit selections, reductions, priority selection, concatenation. Operations are checked against a whitelist after synthesis. A divisor that can be zero needs `--nondet`, since the source leaves that result open. |
 | State | Single positive or negative edge by default. Initial state is arbitrary, including registers with init attributes. These attributes are recorded. To rely on a particular power-up state, supply and justify that premise in a separate property. A register of the global clock (`(* gclk *)`) changes in every sample. `$initstate` is a register that is 0 from the second sample on. |
 | Nondeterminism | By default residual X bits, ambiguous parallel multiplexers and dynamic out-of-range padding are rejected. With `--nondet` they use fresh choice ports, universally quantified by the trace theorem. This can introduce extra behaviors. An X that no execution can select needs no choice. Two processes that write one memory word at the same edge leave the result open. |
@@ -89,7 +91,7 @@ The [compiler reference](compiler.md) identifies its exact starting point.
 | Four values | The separate [four-state library](logic.md) proves correspondence under known-value and well-formedness premises. JSON lowering targets two-state synthesis. It does not preserve driver strengths or perform IEEE event simulation. |
 
 The frontend can reject inappropriate netlists. It cannot detect every source
-construct ignored or rewritten before JSON emission. Six measures limit that
+construct ignored or rewritten before JSON emission. Seven measures limit that
 risk.
 
 * Driver checks run before any optimization. Yosys otherwise resolves a net
@@ -102,7 +104,9 @@ risk.
 * A Yosys diagnostic must match a known harmless pattern. Any other message
   stops the translation.
 * A scan of the processes finds blocking assignments that race between edges
-  and incomplete sensitivity lists. The sidecar lists each name under `readings`.
+  and incomplete sensitivity lists, also where a called function hides the signal from
+  `always @*`. The sidecar lists each name under `readings`.
+* Sources that the Yosys parser is known to read wrongly go to slang, or are refused.
 * A lexical guard rejects `force`, `fork` and similar constructs, delays and
   translate pragmas. It judges only text that conditional compilation keeps.
 

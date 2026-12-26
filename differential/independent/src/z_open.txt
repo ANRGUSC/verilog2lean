@@ -1,0 +1,567 @@
+=== open/race_blocking
+about: Two clocked processes, one writing a variable with a blocking assignment that the other reads.
+clauses: 4.7 nondeterminism; 4.8 race conditions; 10.4.1 blocking procedural assignments
+constructs: race, blocking assignment across processes
+clocks: clk=posedge
+expect: refuse
+why: The order of the two processes at one edge is not defined, so y may get the old or the new t.
+--- sv
+module race_blocking (
+  input  logic clk, rst,
+  input  logic [3:0] d,
+  output logic [3:0] t, y
+);
+  always @(posedge clk) if (rst) t = 4'd0; else t = d;
+  always @(posedge clk) if (rst) y = 4'd0; else y = t;
+endmodule
+--- py
+RESET = dict(rst=1)
+
+
+class Reference(Base):
+    # y is fixed only where the old and the new value of t have equal bits
+    def start(self):
+        self.t = self.y = None
+
+    def out(self, i):
+        return dict(t=self.t, y=self.y)
+
+    def tick(self, i, edges):
+        if i.rst:
+            self.t, self.y = 0, 0
+        else:
+            self.y = (i.d, 15 ^ self.t ^ i.d)
+            self.t = i.d
+=== open/two_drivers
+about: Two continuous assignments drive one net and can disagree.
+clauses: 6.6.1 wire and tri nets; 6.5 nets and variables
+constructs: multiple drivers, contention
+expect: refuse
+why: Where the drivers differ the wire is x; there is no single two-valued function.
+--- sv
+module two_drivers (
+  input  wire [3:0] a, b,
+  output wire [3:0] y
+);
+  assign y = a;
+  assign y = b;
+endmodule
+--- py
+DIRECTED = [dict(a=5, b=5), dict(a=5, b=10), dict(a=0, b=0), dict(a=15, b=7)]
+
+
+class Reference(Base):
+    def out(self, i):
+        return dict(y=(i.a, 15 ^ i.a ^ i.b))
+=== open/two_processes_one_var
+about: One register written by two clocked processes with nonblocking assignments.
+clauses: 9.2.2.4 sequential logic always_ff procedure; 4.8 race conditions; 4.7 nondeterminism
+constructs: multiple procedural drivers, race of nonblocking assignments
+clocks: clk=posedge
+expect: refuse
+why: When both conditions hold the last update depends on the order of the processes.
+--- sv
+module two_processes_one_var (
+  input  logic clk, rst, sa, sb,
+  input  logic [3:0] a, b,
+  output reg [3:0] q
+);
+  always @(posedge clk) if (rst) q <= 4'd0; else if (sa) q <= a;
+  always @(posedge clk) if (!rst && sb) q <= b;
+endmodule
+--- py
+RESET = dict(rst=1)
+DIRECTED = [dict(sa=1, sb=0), dict(sa=0, sb=1), dict(sa=1, sb=1, a=3, b=12), dict(sa=0, sb=0), dict(sa=1, sb=1, a=9, b=9)]
+
+
+class Reference(Base):
+    def start(self):
+        self.q = None
+
+    def out(self, i):
+        return dict(q=self.q)
+
+    def tick(self, i, edges):
+        if i.rst:
+            self.q = 0
+        elif i.sa and i.sb:
+            self.q = (i.a, 15 ^ i.a ^ i.b)
+        elif i.sa or i.sb:
+            self.q = i.a if i.sa else i.b
+=== open/incomplete_sensitivity
+about: A combinational-looking block whose sensitivity list lacks one of its inputs.
+clauses: 9.4.2 event control; 9.4.2.2 implicit event_expression list; 9.2.2.1 general purpose always procedure
+constructs: always @(a or s), missing signal
+expect: refuse
+why: The simulated design holds an old y when only b changes, while synthesis builds a multiplexer; the two differ.
+--- sv
+module incomplete_sensitivity (
+  input  wire s,
+  input  wire [3:0] a, b,
+  output reg [3:0] y
+);
+  always @(a or s)
+    if (s) y = a; else y = b;
+endmodule
+--- py
+def STIMULUS(rng):
+    # the first sample is an event for every simulator, as a and s leave x (or a random start value)
+    rows = [dict(s=1, a=5, b=0), dict(s=0, a=10, b=3)]
+    for _ in range(98):
+        r = dict(rows[-1])
+        k = rng.choice("sabbb")
+        r[k] = 1 - r[k] if k == "s" else rng.getrandbits(4)
+        rows.append(r)
+    return rows
+
+
+class Reference(Base):
+    # the rule of the standard: evaluated only when a or s changes
+    def start(self):
+        self.seen = self.y = None
+
+    def settle(self, i):
+        if (i.a, i.s) != self.seen:
+            self.seen = (i.a, i.s)
+            self.y = i.a if i.s else i.b
+
+    def out(self, i):
+        return dict(y=self.y)
+=== open/star_function_hidden
+about: always @* does not see the module signals that only the called function reads.
+clauses: 9.4.2.2 implicit event_expression list; 9.2.2.2.2 always_comb compared to always @*
+constructs: always @*, function reading a module signal
+expect: refuse
+why: The implicit list holds only a, so y keeps an old value when only m changes; synthesis would build y = a & m.
+note: Verilator 5.020 inlines the function and so also reacts to m; Icarus follows the implicit list as the reference does.
+--- sv
+module star_function_hidden (
+  input  wire [3:0] a, m,
+  output reg [3:0] y
+);
+  function [3:0] masked;
+    input [3:0] x;
+    masked = x & m;
+  endfunction
+  always @* y = masked(a);
+endmodule
+--- py
+def STIMULUS(rng):
+    rows = [dict(a=15, m=5), dict(a=10, m=15)]
+    for _ in range(78):
+        r = dict(rows[-1])
+        r[rng.choice("am")] = rng.getrandbits(4)
+        rows.append(r)
+    return rows
+
+
+class Reference(Base):
+    def start(self):
+        self.a = self.y = None
+
+    def settle(self, i):
+        if i.a != self.a:
+            self.a, self.y = i.a, i.a & i.m
+
+    def out(self, i):
+        return dict(y=self.y)
+=== open/comb_loop
+about: Two gates in a ring form a set/reset latch without any latch statement.
+clauses: 10.3 continuous assignments; 4.5 SystemVerilog simulation reference algorithm
+constructs: combinational loop, cross-coupled NOR
+expect: refuse
+why: With both inputs low the value depends on history, and after both were high on the order of evaluation.
+--- sv
+module comb_loop (
+  input  wire s, r,
+  output wire q, qn
+);
+  assign q  = ~(r | qn);
+  assign qn = ~(s | q);
+endmodule
+--- py
+def STIMULUS(rng):
+    # never from s = r = 1 straight to 0, which would race
+    rows = [dict(s=0, r=0)]
+    for _ in range(99):
+        p = rows[-1]
+        while True:
+            n = dict(s=rng.getrandbits(1), r=rng.getrandbits(1))
+            if not (p["s"] and p["r"] and not n["s"] and not n["r"]):
+                break
+        rows.append(n)
+    return rows
+
+
+class Reference(Base):
+    def start(self):
+        self.q = None
+
+    def settle(self, i):
+        if i.s or i.r:
+            self.q = 0 if i.r else 1
+
+    def out(self, i):
+        return dict(q=self.q, qn=0 if i.s else None if self.q is None else 1 - self.q)
+=== open/inverter_loop
+about: A net that depends on its own inversion while an input is high.
+clauses: 10.3 continuous assignments; 9.2.2.2 combinational logic always_comb procedure
+constructs: combinational loop, no stable value
+expect: refuse
+why: For en = 1 there is no two-valued solution of y = ~y.
+note: Verilator 5.020 stops with 'did not converge', as it has no x to settle on.
+--- sv
+module inverter_loop (
+  input  wire en, d,
+  output wire y, ok
+);
+  assign y = en ? ~y : d;
+  assign ok = en ^ d;
+endmodule
+--- py
+def STIMULUS(rng):
+    # en starts high and d is never applied before, so a four-state simulator stays at x and terminates;
+    # afterwards en stays low, because re-entering the loop from a known value would oscillate for ever
+    return [dict(en=1, d=rng.getrandbits(1)) for _ in range(5)] + [dict(en=0, d=rng.getrandbits(1)) for _ in range(55)]
+
+
+class Reference(Base):
+    def out(self, i):
+        return dict(y=None if i.en else i.d, ok=i.en ^ i.d)
+=== open/x_assigned
+about: A decoder that gives x on purpose for the codes that should not occur.
+clauses: 5.7.1 integer literal constants; 12.5 case statement; 11.4.11 conditional operator
+constructs: 'x, x in default, partial x literal
+expect: open
+why: The designer left the value free for sel = 3 and for bit 1 of w; every two-valued choice is a refinement.
+--- sv
+module x_assigned (
+  input  logic [1:0] sel,
+  input  logic [3:0] a, b,
+  output logic [3:0] y, w,
+  output logic [3:0] kept
+);
+  always_comb
+    case (sel)
+      2'd0: y = a;
+      2'd1: y = b;
+      2'd2: y = a ^ b;
+      default: y = 'x;
+    endcase
+  assign w = (sel == 2'd3) ? 4'b10x1 : a;
+  assign kept = (sel == 2'd3) ? 4'd0 : y;
+endmodule
+--- py
+DIRECTED = [dict(sel=x) for x in range(4)]
+
+
+class Reference(Base):
+    def out(self, i):
+        y = {0: i.a, 1: i.b, 2: i.a ^ i.b}.get(i.sel)
+        return dict(y=y, w=(0b1001, 0b1101) if i.sel == 3 else i.a, kept=y or 0)
+=== open/conditional_x_merge
+about: A conditional with an unknown condition merges its branches bit by bit, and logic with x keeps controlled bits.
+clauses: 11.4.11 conditional operator; 11.4.8 bitwise operators; 11.4.7 logical operators
+constructs: x condition, bit merge, x & 0, x | 1, x ^ x
+expect: open
+why: The unknown comes from a literal x; the bits that both choices share are fixed, the others are open.
+--- sv
+module conditional_x_merge (
+  input  logic [3:0] a, b,
+  output logic [3:0] m, land, lor, lxor, sum,
+  output logic eq
+);
+  wire u = 1'bx;
+  assign m    = u ? a : b;
+  assign land = {4{u}} & a;
+  assign lor  = {4{u}} | a;
+  assign lxor = {4{u}} ^ {4{u}};
+  assign sum  = a + u;
+  assign eq   = ({u, a} == {u, b});
+endmodule
+--- py
+DIRECTED = [dict(a=5, b=5), dict(a=5, b=6), dict(a=0, b=15), dict(a=15, b=15)]
+
+
+class Reference(Base):
+    def out(self, i):
+        # one unknown bit makes a sum wholly unknown; an equality is 0 once a pair of known bits differs
+        return dict(m=(i.a, 15 ^ i.a ^ i.b), land=(0, 15 - i.a), lor=(15, i.a), lxor=None, sum=None,
+                    eq=None if i.a == i.b else 0)
+=== open/uninit_memory
+about: A memory without initial contents, read before all its words have been written.
+clauses: 6.8 variable declarations; 7.4.3 operations on arrays; table 6-7 default initial values
+constructs: memory without reset, uninitialised read
+clocks: clk=posedge
+expect: open
+why: A word that was never written is x; a two-state flow has to leave it free, not take it as 0.
+--- sv
+module uninit_memory (
+  input  logic clk, we,
+  input  logic [2:0] wa, ra,
+  input  logic [3:0] d,
+  output logic [3:0] q, qr
+);
+  logic [3:0] mem [0:7];
+  always_ff @(posedge clk) begin
+    if (we) mem[wa] <= d;
+    qr <= mem[ra];
+  end
+  assign q = mem[ra];
+endmodule
+--- py
+SAMPLES = 100
+BIAS = dict(we=0.25)
+
+
+class Reference(Base):
+    def start(self):
+        self.m, self.r = {}, None
+
+    def out(self, i):
+        return dict(q=self.m.get(i.ra), qr=self.r)
+
+    def tick(self, i, edges):
+        self.r = self.m.get(i.ra)
+        if i.we:
+            self.m[i.wa] = i.d
+=== open/no_reset_counter
+about: A counter with neither reset nor initial value, beside a register that becomes known by loading.
+clauses: 6.8 variable declarations; 11.4.3 arithmetic operators; 9.2.2.4 sequential logic always_ff procedure
+constructs: uninitialised state, x propagation through +
+clocks: clk=posedge
+expect: open
+why: The start value of n is free and no input ever fixes it, so every bit of n stays unknown.
+--- sv
+module no_reset_counter (
+  input  logic clk, load,
+  input  logic [3:0] d,
+  output logic [3:0] n, r
+);
+  always_ff @(posedge clk) n <= n + 4'd1;
+  always_ff @(posedge clk) if (load) r <= d; else r <= r + 4'd1;
+endmodule
+--- py
+DIRECTED = [dict(load=0), dict(load=0), dict(load=1, d=6), dict(load=0)]
+SAMPLES = 60
+BIAS = dict(load=0.2)
+
+
+class Reference(Base):
+    def start(self):
+        self.r = None
+
+    def out(self, i):
+        return dict(n=None, r=self.r)
+
+    def tick(self, i, edges):
+        self.r = i.d if i.load else None if self.r is None else (self.r + 1) % 16
+=== open/divide_by_zero
+about: Division and remainder by an input that can be zero.
+clauses: 11.4.3 arithmetic operators
+constructs: /, %, zero divisor
+expect: open
+why: The result for a zero divisor is x in every bit; hardware dividers and Lean's x / 0 = 0 are both mere choices.
+--- sv
+module divide_by_zero (
+  input  logic [3:0] n, d,
+  output logic [3:0] q, r, safe
+);
+  assign q = n / d;
+  assign r = n % d;
+  assign safe = (d == 0) ? 4'hF : n / d;
+endmodule
+--- py
+DIRECTED = [dict(n=x, d=0) for x in (0, 1, 15)] + [dict(n=15, d=15), dict(n=15, d=1)]
+
+
+class Reference(Base):
+    def out(self, i):
+        if i.d == 0:
+            return dict(q=None, r=None, safe=15)
+        return dict(q=i.n // i.d, r=i.n % i.d, safe=i.n // i.d)
+=== open/out_of_range_read
+about: Bit, part and word selects whose index can leave the declared range.
+clauses: 11.5.1 vector bit-select and part-select addressing; 11.5.2 array and memory addressing; 7.4.6 indexing and slicing of arrays
+constructs: out-of-range bit select, partly out-of-range part select, out-of-range array read
+expect: open
+why: Bits read from outside the range are x; those of a partly outside select that lie inside are fixed.
+--- sv
+module out_of_range_read (
+  input  logic [5:0] v,
+  input  logic [2:0] i,
+  output logic b,
+  output logic [3:0] p,
+  output logic [1:0] w
+);
+  logic [1:0] arr [0:2];
+  assign arr[0] = v[1:0];
+  assign arr[1] = v[3:2];
+  assign arr[2] = v[5:4];
+  assign b = v[i];
+  assign p = v[i +: 4];
+  assign w = arr[i[1:0]];
+endmodule
+--- py
+DIRECTED = [dict(v=63, i=x) for x in range(8)] + [dict(v=0, i=x) for x in range(8)]
+
+
+class Reference(Base):
+    def out(self, i):
+        return dict(b=(i.v >> i.i, 1 if i.i < 6 else 0),
+                    p=(i.v >> i.i, 63 >> i.i & 15),
+                    w=i.v >> 2 * (i.i % 4) & 3 if i.i % 4 < 3 else None)
+=== open/intra_delay
+about: Delays in an assign and inside a clocked block, which synthesis has to ignore or refuse.
+clauses: 9.4.1 delay control; 9.4.5 intra-assignment timing controls; 10.3.3 continuous assignment delays
+constructs: #delay, intra-assignment delay, assign delay
+clocks: clk=posedge
+expect: refuse
+why: Synthesis drops delays; the two versions agree only if every delay ends well inside the clock phase, which the source does not say.
+--- sv
+module intra_delay (
+  input  wire clk, rst,
+  input  wire [3:0] d,
+  output reg [3:0] q,
+  output wire [3:0] y,
+  output reg [3:0] late
+);
+  assign #2 y = q ^ d;
+  always @(posedge clk) if (rst) q <= #1 4'd0; else q <= #1 d;
+  // blocked for three units after each edge, then samples d
+  always @(posedge clk) begin
+    #3 late = rst ? 4'd0 : d;
+  end
+endmodule
+--- py
+RESET = dict(rst=1)
+
+
+class Reference(Base):
+    # all delays are shorter than a clock phase of this protocol, and the inputs hold over the pulse
+    def start(self):
+        self.q = None
+
+    def out(self, i):
+        return dict(q=self.q, y=None if self.q is None else self.q ^ i.d, late=self.q)
+
+    def tick(self, i, edges):
+        self.q = 0 if i.rst else i.d
+=== open/tristate_output
+about: A top-level output that floats when it is not enabled, and an internal bus with an idle state.
+clauses: 6.6.1 wire and tri nets; 11.4.11 conditional operator; 6.3.1 logic values
+constructs: 'z at an output, floating bus, z read as x
+expect: open
+why: The released output is z and gates that read a floating net give x; two-valued logic has no such value.
+--- sv
+module tristate_output (
+  input  wire oe, sel,
+  input  wire [3:0] d, e,
+  output wire [3:0] pad,
+  output wire [3:0] rd
+);
+  wire [3:0] bus;
+  assign pad = oe ? d : 4'bzzzz;
+  assign bus = (oe & sel) ? d : 'z;
+  assign bus = (oe & ~sel) ? e : 'z;
+  assign rd = bus & 4'b0111;
+endmodule
+--- py
+DIRECTED = [dict(oe=x & 1, sel=x >> 1) for x in range(4)]
+
+
+class Reference(Base):
+    def out(self, i):
+        return dict(pad=i.d if i.oe else None, rd=((i.d if i.sel else i.e) & 7) if i.oe else (0, 8))
+=== open/async_set_reset
+about: The classic flip-flop with asynchronous reset and set, where the reset is released under an active set.
+clauses: 9.4.2 event control; 9.2.2.4 sequential logic always_ff procedure
+constructs: two asynchronous controls, missing event, simulation and synthesis mismatch
+clocks: clk=posedge
+async: rst=1 set=1
+expect: open
+why: Releasing rst while set is high is no event in the list, so the simulated q stays 0 until the next edge; a real cell goes to 1 at once.
+--- sv
+module async_set_reset (
+  input  logic clk, rst, set, d,
+  output logic q
+);
+  always_ff @(posedge clk or posedge rst or posedge set)
+    if (rst) q <= 1'b0;
+    else if (set) q <= 1'b1;
+    else q <= d;
+endmodule
+--- py
+def STIMULUS(rng):
+    rows = mix(rng, PORTS["inputs"], [], 150, {}, dict(rst=0.35, set=0.35))
+    rows[0].update(rst=1, set=0)
+    rows[1].update(rst=1, set=1)
+    rows[2].update(rst=0, set=1)
+    return rows
+
+
+class Reference(Base):
+    # events: the inputs of one sample change together; a rise of rst or set runs the block once
+    def start(self):
+        self.q, self.old = None, (0, 0)
+
+    def decide(self, i):
+        self.q = 0 if i.rst else 1 if i.set else i.d
+
+    def settle(self, i):
+        if i.rst > self.old[0] or i.set > self.old[1]:
+            self.decide(i)
+        self.old = (i.rst, i.set)
+
+    def out(self, i):
+        return dict(q=self.q)
+
+    def tick(self, i, edges):
+        self.decide(i)
+=== open/if_on_x
+about: An if on an unknown register takes its else branch, although hardware may take either.
+clauses: 12.4 conditional if-else statement; 12.5 case statement; 11.4.5 equality operators
+constructs: x condition in if, x selector in case, ===
+note: Before mode is loaded the simulator shows known values (else branch, default item, known = 0). The reference marks those bits unknown on purpose, as they depend on the free start value.
+clocks: clk=posedge
+expect: open
+why: Simulation is optimistic: it picks else and default for an x condition. A sound two-state flow must allow both branches before mode is loaded.
+--- sv
+module if_on_x (
+  input  logic clk, load, m,
+  input  logic [3:0] a, b,
+  output logic [3:0] y_if, y_case,
+  output logic known
+);
+  logic mode;
+  always_ff @(posedge clk) if (load) mode <= m;
+  always_comb if (mode) y_if = a; else y_if = b;
+  always_comb
+    case (mode)
+      1'b0: y_case = a;
+      1'b1: y_case = b;
+      default: y_case = 4'd0;
+    endcase
+  assign known = (mode === 1'b1) || (mode === 1'b0);
+endmodule
+--- py
+def STIMULUS(rng):
+    rows = mix(rng, PORTS["inputs"], [], 80, {}, dict(load=0.2))
+    for r in rows[:10]:
+        r["load"] = 0
+    return rows
+
+
+class Reference(Base):
+    # the mask says what holds for either start value of mode: a stricter claim than the simulator's
+    def start(self):
+        self.m = None
+
+    def out(self, i):
+        if self.m is None:
+            return dict(y_if=(i.a, 15 ^ i.a ^ i.b), y_case=None, known=None)
+        return dict(y_if=i.a if self.m else i.b, y_case=i.b if self.m else i.a, known=1)
+
+    def tick(self, i, edges):
+        if i.load:
+            self.m = i.m

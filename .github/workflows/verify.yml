@@ -38,7 +38,7 @@ jobs:
       - name: Install prerequisites
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends git ca-certificates curl zstd elan python3 python3-venv build-essential yosys iverilog ghdl-mcode
+          apt-get install -y --no-install-recommends git ca-certificates curl zstd elan python3 python3-venv build-essential yosys iverilog verilator ccache ghdl-mcode
           python3 -m venv /opt/formal
           /opt/formal/bin/pip install yowasp-yosys==0.72.0.0.post1310 z3-solver==4.15.4.0
           echo /opt/formal/bin >> "$GITHUB_PATH"

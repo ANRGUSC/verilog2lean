@@ -20,5 +20,11 @@ bash examples/slot/check.sh
 bash examples/compose/check.sh
 python3 differential/run.py --report build/differential.json
 python3 differential/hardware.py
+python3 -m differential.independent
+if command -v verilator >/dev/null; then
+  python3 -m differential.fuzz --count 40 --batch 10 --workers 2 --report build/fuzz-short.json
+else
+  echo "Verilator is not installed: random programs are not compared"
+fi
 python3 -m verilog2lean examples/arbiter.sv --top arbiter --auto --check --out build/Arbiter.lean
 python3 -m verilog2lean.invariants build/Arbiter.lean --out build/ArbiterProof.lean

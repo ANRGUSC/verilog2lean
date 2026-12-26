@@ -1,0 +1,1011 @@
+=== system/updown_counter
+about: Up/down counter that saturates at both ends next to a modulo-10 counter with carry out.
+clauses: 11.4.3 arithmetic operators; 9.2.2.4 sequential logic always_ff procedure
+constructs: counter, saturation, terminal count
+clocks: clk=posedge
+--- sv
+module updown_counter (
+  input  logic clk, rst, en, up,
+  output logic [2:0] sat,
+  output logic [3:0] bcd,
+  output logic tc
+);
+  always_ff @(posedge clk)
+    if (rst) begin sat <= 3'd4; bcd <= '0; end
+    else if (en) begin
+      if (up && !(&sat)) sat <= sat + 1'b1;
+      else if (!up && |sat) sat <= sat - 1'b1;
+      if (up) bcd <= tc ? 4'd0 : bcd + 4'd1;
+      else    bcd <= tc ? 4'd9 : bcd - 4'd1;
+    end
+  assign tc = up ? bcd == 4'd9 : bcd == 4'd0;
+endmodule
+--- py
+RESET = dict(rst=1)
+DIRECTED = [dict(en=1, up=1)] * 12 + [dict(en=1, up=0)] * 13
+BIAS = dict(en=0.8)
+SAMPLES = 160
+
+
+class Reference(Base):
+    def start(self):
+        self.s = self.b = None
+
+    def out(self, i):
+        return dict(sat=self.s, bcd=self.b, tc=None if self.b is None else self.b == (9 if i.up else 0))
+
+    def tick(self, i, edges):
+        if i.rst:
+            self.s, self.b = 4, 0
+        elif i.en:
+            step = 1 if i.up else -1
+            self.s = min(7, max(0, self.s + step))
+            self.b = (self.b + step) % 10
+=== system/lfsr_crc
+about: A maximal-length Galois LFSR and a CRC-8 that takes one byte per clock through a loop.
+clauses: 12.7.1 the for-loop; 11.4.12 concatenation operators; 13.4 functions
+constructs: LFSR, CRC, feedback in a loop, function
+clocks: clk=posedge
+async: rst_n=0
+--- sv
+module lfsr_crc (
+  input  logic clk, rst_n, en,
+  input  logic [7:0] d,
+  output logic [7:0] lfsr, crc
+);
+  function automatic logic [7:0] step(input logic [7:0] c, input logic [7:0] b);
+    logic [7:0] r;
+    r = c ^ b;
+    for (int i = 0; i < 8; i++) r = {r[6:0], 1'b0} ^ (r[7] ? 8'h07 : 8'h00);
+    return r;
+  endfunction
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) begin lfsr <= 8'h01; crc <= 8'h00; end
+    else begin
+      lfsr <= (lfsr >> 1) ^ (8'hB8 & {8{lfsr[0]}});
+      if (en) crc <= step(crc, d);
+    end
+endmodule
+--- py
+RESET = dict(rst_n=0)
+DIRECTED = [dict(en=1, d=c) for c in b"123456789"] + [dict(en=0)]
+
+
+def gf_mod(v, poly, deg):
+    """Remainder of the polynomial v over GF(2)."""
+    while v.bit_length() > deg:
+        v ^= poly << (v.bit_length() - 1 - deg)
+    return v
+
+
+class Reference(Base):
+    # CRC-8 with polynomial x^8+x^2+x+1: "123456789" gives 0xF4
+    def start(self):
+        self.l = self.c = None
+
+    def settle(self, i):
+        if not i.rst_n:
+            self.l, self.c = 1, 0
+
+    def out(self, i):
+        return dict(lfsr=self.l, crc=self.c)
+
+    def tick(self, i, edges):
+        if i.rst_n:
+            # one shift right; a one that falls out comes back at taps 8, 6, 5, 4
+            self.l = self.l // 2 ^ (0b10111000 if self.l % 2 else 0)
+            if i.en:
+                self.c = gf_mod((self.c ^ i.d) << 8, 0x107, 8)
+=== system/gray_counter
+about: A Gray counter with its binary shadow and a converter back.
+clauses: 11.4.8 bitwise operators; 11.4.10 shift operators; 11.4.9 reduction operators
+constructs: Gray code, xor of a shift, reduction of a shift
+clocks: clk=posedge
+--- sv
+module gray_counter (
+  input  logic clk, rst, en,
+  output logic [3:0] gray, bin, back,
+  output logic wrap
+);
+  logic [3:0] nxt;
+  assign nxt = bin + en;
+  always_ff @(posedge clk)
+    if (rst) begin gray <= '0; bin <= '0; end
+    else begin bin <= nxt; gray <= nxt ^ (nxt >> 1); end
+  genvar i;
+  generate for (i = 0; i < 4; i = i + 1) begin : g
+    assign back[i] = ^(gray >> i);
+  end endgenerate
+  assign wrap = en & (gray == 4'b1000);
+endmodule
+--- py
+RESET = dict(rst=1)
+DIRECTED = [dict(en=1)] * 18
+BIAS = dict(en=0.7)
+GRAY = [0, 1, 3, 2, 6, 7, 5, 4, 12, 13, 15, 14, 10, 11, 9, 8]
+
+
+class Reference(Base):
+    def start(self):
+        self.n = None
+
+    def out(self, i):
+        n = self.n
+        if n is None:
+            # en & x is still 0 when en is 0
+            return dict(gray=None, bin=None, back=None, wrap=None if i.en else 0)
+        return dict(gray=GRAY[n], bin=n, back=n, wrap=i.en and n == 15)
+
+    def tick(self, i, edges):
+        self.n = 0 if i.rst else (self.n + i.en) % 16
+=== system/fsm_two_process
+about: Mealy and Moore outputs of a state machine with an enum state, a next-state block and defaults.
+clauses: 6.19 enumerations; 12.5 case statement; 9.2.2.2 combinational logic always_comb procedure
+constructs: FSM, enum state, next state, Mealy output, default assignments
+clocks: clk=posedge
+async: rst_n=0
+--- sv
+module fsm_two_process (
+  input  logic clk, rst_n, coin5, coin10, cancel,
+  output logic vend, change, refund,
+  output logic [1:0] credit
+);
+  typedef enum logic [1:0] {S0, S5, S10} st_t;
+  st_t st, nx;
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) st <= S0; else st <= nx;
+  always_comb begin
+    nx = st;
+    vend = 1'b0; change = 1'b0; refund = 1'b0;
+    unique case (st)
+      S0:
+        if (coin10) nx = S10;
+        else if (coin5) nx = S5;
+      S5:
+        if (cancel) begin nx = S0; refund = 1'b1; end
+        else if (coin10) begin nx = S0; vend = 1'b1; end
+        else if (coin5) nx = S10;
+      S10:
+        if (cancel) begin nx = S0; refund = 1'b1; end
+        else if (coin10 | coin5) begin nx = S0; vend = 1'b1; change = coin10; end
+      default: nx = S0;
+    endcase
+  end
+  assign credit = st;
+endmodule
+--- py
+RESET = dict(rst_n=0)
+DIRECTED = [dict(coin5=1, coin10=0, cancel=0)] * 3 + [dict(coin5=0, coin10=1, cancel=0)] * 2 + [dict(coin5=1, coin10=1, cancel=0), dict(coin5=0, coin10=0, cancel=1)]
+BIAS = dict(cancel=0.15)
+
+
+class Reference(Base):
+    # price 15: count the credit in units of 5
+    def start(self):
+        self.c = None
+
+    def settle(self, i):
+        if not i.rst_n:
+            self.c = 0
+
+    def act(self, i):
+        paid = 2 if i.coin10 else i.coin5
+        if i.cancel and self.c:
+            return 0, False, False, True
+        t = self.c + paid
+        return (0, True, t == 4, False) if t >= 3 else (t, False, False, False)
+
+    def out(self, i):
+        _, v, ch, r = self.act(i)
+        return dict(vend=v, change=ch, refund=r, credit=self.c)
+
+    def tick(self, i, edges):
+        if i.rst_n:
+            self.c = self.act(i)[0]
+=== system/fsm_onehot
+about: One-hot sequence detector for 1011 with overlap, written with reversed case and parameters as indices.
+clauses: 12.5.2 constant expression in case statement; 6.20.4 local parameters
+constructs: one-hot FSM, case (1'b1), localparam index
+clocks: clk=posedge
+--- sv
+module fsm_onehot (
+  input  logic clk, rst, x,
+  output logic hit,
+  output logic [4:0] state
+);
+  localparam I = 0, A = 1, B = 2, C = 3, D = 4;
+  logic [4:0] s, n;
+  always_ff @(posedge clk) if (rst) s <= 5'b1 << I; else s <= n;
+  always_comb begin
+    n = '0;
+    case (1'b1)
+      s[I]: if (x) n[A] = 1; else n[I] = 1;
+      s[A]: if (x) n[A] = 1; else n[B] = 1;
+      s[B]: if (x) n[C] = 1; else n[I] = 1;
+      s[C]: if (x) n[D] = 1; else n[B] = 1;
+      s[D]: if (x) n[A] = 1; else n[B] = 1;
+    endcase
+  end
+  assign hit = s[D];
+  assign state = s;
+endmodule
+--- py
+RESET = dict(rst=1)
+DIRECTED = [dict(x=int(c)) for c in "1011011101011001"]
+
+
+class Reference(Base):
+    def start(self):
+        self.h = None
+
+    def out(self, i):
+        if self.h is None:
+            return dict(hit=None, state=None)
+        k = max(n for n in range(5) if self.h.endswith("1011"[:n]))   # longest useful suffix
+        return dict(hit=k == 4, state=1 << k)
+
+    def tick(self, i, edges):
+        self.h = "" if i.rst else self.h + str(i.x)
+=== system/sync_fifo
+about: Five-word FIFO with wrapping pointers, a count and simultaneous push and pop.
+clauses: 7.4.3 operations on arrays; 10.4.2 nonblocking procedural assignments
+constructs: FIFO, pointer wrap at a depth that is not a power of two, full and empty, case on concatenation
+clocks: clk=posedge
+async: rst_n=0
+--- sv
+module sync_fifo #(parameter DEPTH = 5) (
+  input  logic clk, rst_n, push, pop,
+  input  logic [3:0] din,
+  output logic [3:0] dout,
+  output logic full, empty,
+  output logic [2:0] count
+);
+  localparam PW = $clog2(DEPTH);
+  logic [3:0] mem [0:DEPTH-1];
+  logic [PW-1:0] rp, wp;
+  wire do_push = push & (~full | pop);
+  wire do_pop  = pop & ~empty;
+  function automatic [PW-1:0] nxt(input [PW-1:0] p);
+    nxt = (p == DEPTH - 1) ? 0 : p + 1;
+  endfunction
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) begin rp <= 0; wp <= 0; count <= 0; end
+    else begin
+      if (do_push) wp <= nxt(wp);
+      if (do_pop) rp <= nxt(rp);
+      case ({do_push, do_pop})
+        2'b10: count <= count + 1;
+        2'b01: count <= count - 1;
+        default: ;
+      endcase
+    end
+  always_ff @(posedge clk) if (do_push) mem[wp] <= din;
+  assign full  = count == DEPTH;
+  assign empty = count == 0;
+  assign dout  = empty ? 4'h0 : mem[rp];
+endmodule
+--- py
+RESET = dict(rst_n=0)
+DIRECTED = [dict(push=1, pop=1, din=7)] + [dict(push=1, pop=0, din=x) for x in range(6)] + [dict(push=1, pop=1, din=9)] * 2 + [dict(push=0, pop=1)] * 7
+BIAS = dict(push=0.6)
+SAMPLES = 180
+
+
+class Reference(Base):
+    def start(self):
+        self.q = None
+
+    def settle(self, i):
+        if not i.rst_n:
+            self.q = []
+
+    def out(self, i):
+        return dict(dout=self.q[0] if self.q else 0, full=len(self.q) == 5, empty=not self.q, count=len(self.q))
+
+    def tick(self, i, edges):
+        if not i.rst_n:
+            return
+        room = len(self.q) < 5 or i.pop
+        if i.pop:
+            self.q = self.q[1:]
+        if i.push and room:
+            self.q.append(i.din)
+=== system/async_fifo
+about: Dual-clock FIFO with Gray pointers and two-stage synchronisers.
+clauses: 9.4.2 event control; 7.4.3 operations on arrays
+constructs: async FIFO, Gray pointer, two clock domains, async reset
+clocks: wclk=posedge rclk=posedge
+async: rst_n=0
+--- sv
+module async_fifo (
+  input  logic wclk, rclk, rst_n, push, pop,
+  input  logic [3:0] din,
+  output logic [3:0] dout,
+  output logic full, empty
+);
+  logic [3:0] mem [0:3];
+  logic [2:0] wb, wg, rb, rg, wg1, wg2, rg1, rg2;
+  wire [2:0] wb_n = wb + (push & ~full);
+  wire [2:0] rb_n = rb + (pop & ~empty);
+  always_ff @(posedge wclk or negedge rst_n)
+    if (!rst_n) {wb, wg, rg2, rg1} <= '0;
+    else begin
+      wb <= wb_n;
+      wg <= wb_n ^ (wb_n >> 1);
+      {rg2, rg1} <= {rg1, rg};
+    end
+  always_ff @(posedge wclk) if (push & ~full) mem[wb[1:0]] <= din;
+  always_ff @(posedge rclk or negedge rst_n)
+    if (!rst_n) {rb, rg, wg2, wg1} <= '0;
+    else begin
+      rb <= rb_n;
+      rg <= rb_n ^ (rb_n >> 1);
+      {wg2, wg1} <= {wg1, wg};
+    end
+  assign full  = wg == {~rg2[2:1], rg2[0]};
+  assign empty = rg == wg2;
+  assign dout  = empty ? '0 : mem[rb[1:0]];
+endmodule
+--- py
+RESET = dict(rst_n=0)
+BIAS = dict(push=0.6, pop=0.6)
+SAMPLES = 200
+
+
+class Reference(Base):
+    # each side counts its own words and sees the other side's count two of its own clocks late
+    def start(self):
+        self.w = None
+
+    def settle(self, i):
+        if not i.rst_n:
+            self.w = self.r = 0
+            self.w_seen, self.r_seen = [0, 0], [0, 0]
+            self.words = []
+
+    def out(self, i):
+        e = self.r == self.w_seen[1]
+        return dict(full=self.w - self.r_seen[1] == 4, empty=e, dout=0 if e else self.words[self.r])
+
+    def tick(self, i, edges):
+        if not i.rst_n:
+            return
+        o = self.out(i)
+        w, r = self.w, self.r
+        if "wclk" in edges:
+            self.r_seen = [r, self.r_seen[0]]
+            if i.push and not o["full"]:
+                self.words.append(i.din)
+                self.w += 1
+        if "rclk" in edges:
+            self.w_seen = [w, self.w_seen[0]]
+            if i.pop and not o["empty"]:
+                self.r += 1
+=== system/arbiters
+about: A fixed-priority arbiter by two's complement and a round-robin arbiter with a rotating mask.
+clauses: 11.4.8 bitwise operators; 11.4.3 arithmetic operators; 12.7.1 the for-loop
+constructs: arbiter, r & -r, mask, thermometer code
+clocks: clk=posedge
+--- sv
+module arbiters (
+  input  logic clk, rst, hold,
+  input  logic [3:0] req,
+  output logic [3:0] fix, rr
+);
+  logic [3:0] mask;
+  wire [3:0] mreq = req & mask;
+  assign fix = req & -req;
+  assign rr  = |mreq ? mreq & (~mreq + 4'd1) : req & (~req + 4'd1);
+  always_ff @(posedge clk)
+    if (rst) mask <= '1;
+    else if (|rr && !hold) mask <= ~((rr - 4'd1) | rr);
+endmodule
+--- py
+RESET = dict(rst=1)
+DIRECTED = [dict(req=15, hold=0)] * 6 + [dict(req=9, hold=0)] * 3 + [dict(req=0, hold=0), dict(req=4, hold=1), dict(req=5, hold=0)]
+
+
+class Reference(Base):
+    def start(self):
+        self.nxt = None                 # first index to look at
+
+    def pick(self, i):
+        return next(((self.nxt + k) % 4 for k in range(4) if i.req >> (self.nxt + k) % 4 & 1), None)
+
+    def out(self, i):
+        fix = next((1 << k for k in range(4) if i.req >> k & 1), 0)
+        if self.nxt is None:
+            return dict(fix=fix, rr=(0, 15 - i.req))       # only requesters can be granted
+        g = self.pick(i)
+        return dict(fix=fix, rr=0 if g is None else 1 << g)
+
+    def tick(self, i, edges):
+        if i.rst:
+            self.nxt = 0
+        elif not i.hold and i.req:
+            self.nxt = (self.pick(i) + 1) % 4
+=== system/skid_buffer
+about: Two-entry skid buffer with registered ready on a valid/ready stream.
+clauses: 9.2.2.4 sequential logic always_ff procedure; 10.4.2 nonblocking procedural assignments
+constructs: valid/ready, skid register, registered ready
+clocks: clk=posedge
+--- sv
+module skid_buffer (
+  input  logic clk, rst, iv, ordy,
+  input  logic [7:0] id,
+  output logic irdy, ov,
+  output logic [7:0] od
+);
+  logic [7:0] sd;
+  logic sv;
+  assign irdy = ~sv;
+  always_ff @(posedge clk)
+    if (rst) begin ov <= 0; sv <= 0; od <= '0; sd <= '0; end
+    else begin
+      if (!ov || ordy) begin
+        ov <= sv | iv;
+        od <= sv ? sd : iv ? id : 8'd0;
+        sv <= 1'b0;
+      end else if (iv && irdy) begin
+        sd <= id;
+        sv <= 1'b1;
+      end
+    end
+endmodule
+--- py
+RESET = dict(rst=1)
+DIRECTED = [dict(iv=1, ordy=0, id=1), dict(iv=1, ordy=0, id=2), dict(iv=1, ordy=0, id=3), dict(iv=1, ordy=1, id=3), dict(iv=1, ordy=1, id=3), dict(iv=0, ordy=1), dict(iv=0, ordy=1)]
+
+
+class Reference(Base):
+    # a queue of at most two words; the producer may write while the second place was free
+    def start(self):
+        self.q = None
+
+    def out(self, i):
+        if self.q is None:
+            return dict(irdy=None, ov=None, od=None)
+        return dict(irdy=len(self.q) < 2, ov=len(self.q) > 0, od=self.q[0] if self.q else 0)
+
+    def tick(self, i, edges):
+        if i.rst:
+            self.q = []
+            return
+        take = i.iv and len(self.q) < 2
+        if i.ordy:
+            self.q = self.q[1:]
+        if take:
+            self.q.append(i.id)
+=== system/shift_add_mul
+about: Sequential shift-and-add multiplier with start, busy and done.
+clauses: 11.4.12 concatenation operators; 11.6.1 rules for expression bit lengths
+constructs: iterative datapath, carry kept by concatenated target, handshake
+clocks: clk=posedge
+async: rst=1
+--- sv
+module shift_add_mul (
+  input  logic clk, rst, start,
+  input  logic [7:0] a, b,
+  output logic busy, done,
+  output logic [15:0] p
+);
+  logic [7:0] m, hi, lo;
+  logic [2:0] k;
+  logic [8:0] t;
+  assign t = hi + (lo[0] ? m : 8'd0);
+  assign p = {hi, lo};
+  always_ff @(posedge clk or posedge rst)
+    if (rst) begin
+      busy <= 0; done <= 0; k <= 0; m <= 0; hi <= 0; lo <= 0;
+    end else begin
+      done <= 0;
+      if (!busy) begin
+        if (start) begin busy <= 1; k <= 3'd7; m <= a; hi <= 0; lo <= b; end
+      end else begin
+        {hi, lo} <= {t, lo[7:1]};
+        k <= k - 1;
+        if (k == 0) begin busy <= 0; done <= 1; end
+      end
+    end
+endmodule
+--- py
+RESET = dict(rst=1)
+
+
+def STIMULUS(rng):
+    rows = mix(rng, PORTS["inputs"], [dict(start=1, a=255, b=255)] + [dict(start=0)] * 9, 200, {}, dict(start=0.4))
+    for k, r in enumerate(rows):
+        r["rst"] = 1 if k < 2 or rng.random() < 0.01 else 0
+    rows[2].update(start=1, a=255, b=255)
+    return rows
+
+
+class Reference(Base):
+    # after k steps the register pair holds (a * (b mod 2^k)) * 2^(8-k) with the unread bits of b below
+    def start(self):
+        self.job = None
+
+    def settle(self, i):
+        if i.rst:
+            self.job, self.done = (0, 0, 8), 0
+
+    def out(self, i):
+        a, b, k = self.job
+        return dict(busy=k < 8, done=self.done, p=(a * (b % 2 ** k) << 8 - k) + (b >> k))
+
+    def tick(self, i, edges):
+        if i.rst:
+            return
+        a, b, k = self.job
+        self.done = 0
+        if k < 8:
+            self.job = (a, b, k + 1)
+            self.done = int(k == 7)
+        elif i.start:
+            self.job = (i.a, i.b, 0)
+=== system/booth_mul
+about: Combinational radix-4 Booth multiplier for signed operands.
+clauses: 11.8.1 rules for expression types; 11.4.12 concatenation operators; 12.7.1 the for-loop
+constructs: Booth recoding, casez/case on a slice, signed accumulation, $signed of a concatenation
+--- sv
+module booth_mul (
+  input  logic signed [7:0] a, b,
+  output logic signed [15:0] p
+);
+  logic [8:0] y;
+  logic signed [15:0] acc, pp;
+  always_comb begin
+    y = {b, 1'b0};
+    acc = '0;
+    for (int i = 0; i < 4; i++) begin
+      case (y[2*i +: 3])
+        3'b001, 3'b010: pp = a;
+        3'b011:         pp = a <<< 1;
+        3'b100:         pp = -(a <<< 1);
+        3'b101, 3'b110: pp = -a;
+        default:        pp = '0;
+      endcase
+      acc = acc + (pp <<< (2*i));
+    end
+    p = acc;
+  end
+endmodule
+--- py
+DIRECTED = [dict(a=x, b=y) for x in (0x80, 0x7F, 0xFF, 1) for y in (0x80, 0x7F, 0xFF, 1)]
+
+
+class Reference(Base):
+    def out(self, i):
+        return dict(p=sx(i.a, 8) * sx(i.b, 8))
+=== system/restoring_divider
+about: Combinational restoring divider unrolled in a loop, with a defined answer for a zero divisor.
+clauses: 12.7.1 the for-loop; 11.6.1 rules for expression bit lengths; 11.4.4 relational operators
+constructs: unrolled loop, partial remainder with an extra bit
+--- sv
+module restoring_divider (
+  input  logic [7:0] n, d,
+  output logic [7:0] q, r,
+  output logic dz
+);
+  logic [8:0] rem;
+  always_comb begin
+    rem = '0;
+    q = '0;
+    for (int i = 7; i >= 0; i--) begin
+      rem = {rem[7:0], n[i]};
+      if (rem >= d) begin
+        rem = rem - d;
+        q[i] = 1'b1;
+      end
+    end
+    r = rem[7:0];
+    dz = ~|d;
+  end
+endmodule
+--- py
+DIRECTED = [dict(n=255, d=1), dict(n=255, d=255), dict(n=255, d=128), dict(n=0, d=5), dict(n=7, d=0), dict(n=254, d=255)]
+
+
+class Reference(Base):
+    def out(self, i):
+        # by zero every step succeeds: all ones, and the remainder collects the dividend
+        q, r = divmod(i.n, i.d) if i.d else (255, i.n)
+        return dict(q=q, r=r, dz=i.d == 0)
+=== system/pipeline_stall
+about: Three-stage pipeline with stall and flush, valid bits and data that travels with them.
+clauses: 10.4.2 nonblocking procedural assignments; 9.2.2.4 sequential logic always_ff procedure
+constructs: pipeline, stall, flush, bubble, several always_ff blocks
+clocks: clk=posedge
+--- sv
+module pipeline_stall (
+  input  logic clk, rst, iv, stall, flush,
+  input  logic [7:0] a, b,
+  output logic v1, v2, v3,
+  output logic [8:0] o
+);
+  logic [7:0] a1, b1;
+  logic [8:0] s2;
+  always_ff @(posedge clk)
+    if (rst | flush) v1 <= 1'b0;
+    else if (!stall) v1 <= iv;
+  always_ff @(posedge clk)
+    if (rst) begin a1 <= 0; b1 <= 0; end
+    else if (!stall) begin a1 <= a; b1 <= b; end
+  // a stall holds stage 1 and sends a bubble on
+  always_ff @(posedge clk)
+    if (rst) begin v2 <= 0; s2 <= 0; end
+    else begin
+      v2 <= v1 & ~stall & ~flush;
+      s2 <= a1 + b1;
+    end
+  always_ff @(posedge clk)
+    if (rst) begin v3 <= 0; o <= 0; end
+    else begin
+      v3 <= v2;
+      if (v2) o <= s2 ^ {9{s2[8]}};
+    end
+endmodule
+--- py
+RESET = dict(rst=1)
+DIRECTED = [dict(iv=1, stall=0, flush=0, a=255, b=255), dict(iv=1, stall=1, flush=0), dict(iv=1, stall=0, flush=0, a=1, b=2), dict(iv=0, stall=1, flush=1), dict(iv=0, stall=0, flush=0)]
+BIAS = dict(iv=0.7, stall=0.25, flush=0.1)
+
+
+class Reference(Base):
+    # an instruction is its sum; None is a bubble. s1val is the sum of the operands held in stage 1
+    def start(self):
+        self.s1 = self.s2 = None
+
+    def out(self, i):
+        if self.s1 is None:
+            return dict(v1=None, v2=None, v3=None, o=None)
+        return dict(v1=self.s1[0], v2=self.s2[0], v3=self.v3, o=self.o)
+
+    def tick(self, i, edges):
+        if i.rst:
+            self.s1 = self.s2 = (0, 0)
+            self.v3 = self.o = 0
+            return
+        self.v3 = self.s2[0]
+        if self.s2[0]:
+            t = self.s2[1]
+            self.o = 511 - t if t > 255 else t
+        self.s2 = (int(self.s1[0] and not i.stall and not i.flush), self.s1[1])
+        kept = self.s1 if i.stall else (i.iv, i.a + i.b)
+        self.s1 = (0 if i.flush else kept[0], kept[1])
+=== system/saturating_math
+about: Signed saturating add and subtract, unsigned saturating add and absolute value.
+clauses: 11.4.12 concatenation operators; 11.8.1 rules for expression types; 11.6.1 rules for expression bit lengths
+constructs: overflow detection, guard bit, signed literal bounds
+--- sv
+module saturating_math (
+  input  logic signed [7:0] a, b,
+  output logic signed [7:0] sadd, ssub, absv,
+  output logic [7:0] uadd,
+  output logic ovf
+);
+  logic signed [8:0] t, u;
+  logic [8:0] v;
+  assign t = a + b;
+  assign u = a - b;
+  assign v = {1'b0, a} + {1'b0, b};
+  assign ovf  = t[8] ^ t[7];
+  assign sadd = ovf ? {t[8], {7{~t[8]}}} : t[7:0];
+  always_comb
+    if (u > 127) ssub = 8'sh7F;
+    else if (u < -128) ssub = 8'sh80;
+    else ssub = u[7:0];
+  assign uadd = v[8] ? '1 : v[7:0];
+  assign absv = (a == -8'sd128) ? 8'sd127 : (a < 0) ? -a : a;
+endmodule
+--- py
+DIRECTED = [dict(a=x, b=y) for x in (0x80, 0x7F, 0xFF, 1, 0) for y in (0x80, 0x7F, 0xFF, 1)]
+
+
+class Reference(Base):
+    def out(self, i):
+        a, b = sx(i.a, 8), sx(i.b, 8)
+        def lim(v):
+            return max(-128, min(127, v))
+        return dict(sadd=lim(a + b), ssub=lim(a - b), absv=min(abs(a), 127), uadd=min(255, i.a + i.b),
+                    ovf=lim(a + b) != a + b)
+=== system/fixed_point
+about: Q4.4 signed multiply with rounding half up, truncation and a leaky integrator.
+clauses: 11.4.10 shift operators; 11.8.1 rules for expression types; 11.6.1 rules for expression bit lengths
+constructs: fixed point, rounding constant, arithmetic shift of a product
+clocks: clk=posedge
+--- sv
+module fixed_point (
+  input  logic clk, rst,
+  input  logic signed [7:0] x, k,
+  output logic signed [11:0] rnd, flr,
+  output logic signed [7:0] tz,
+  output logic signed [11:0] acc
+);
+  logic signed [15:0] p;
+  assign p   = x * k;
+  assign rnd = (p + 16'sd8) >>> 4;
+  assign flr = p >>> 4;
+  assign tz  = x / 16;
+  always_ff @(posedge clk)
+    if (rst) acc <= '0;
+    else acc <= acc - (acc >>> 2) + x;
+endmodule
+--- py
+RESET = dict(rst=1)
+DIRECTED = [dict(x=0x80, k=0x80), dict(x=0xFF, k=1), dict(x=0xFF, k=8), dict(x=0x7F, k=0x80), dict(x=0xF1, k=0x10), dict(x=1, k=8)]
+
+
+class Reference(Base):
+    def start(self):
+        self.a = None
+
+    def out(self, i):
+        x, k = sx(i.x, 8), sx(i.k, 8)
+        return dict(rnd=(2 * x * k + 16) // 32, flr=x * k // 16, tz=abs(x) // 16 * (-1 if x < 0 else 1), acc=self.a)
+
+    def tick(self, i, edges):
+        # |acc| stays below 4 * 128 + 4, so it never wraps
+        self.a = 0 if i.rst else self.a - self.a // 4 + sx(i.x, 8)
+=== system/uart_tx
+about: Serial transmitter with a divided bit rate, start, eight data bits LSB first, odd parity and stop.
+clauses: 9.2.2.4 sequential logic always_ff procedure; 11.4.12 concatenation operators
+constructs: serialiser, shift register with fill, two counters, parameter
+clocks: clk=posedge
+async: rst_n=0
+--- sv
+module uart_tx #(parameter DIV = 3) (
+  input  logic clk, rst_n, send,
+  input  logic [7:0] d,
+  output logic txd, busy
+);
+  logic [10:0] sh;
+  logic [3:0] left;
+  logic [$clog2(DIV)-1:0] tick;
+  assign txd = sh[0];
+  assign busy = left != 0;
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) begin sh <= '1; left <= '0; tick <= '0; end
+    else if (!busy) begin
+      if (send) begin
+        sh <= {1'b1, ~^d, d, 1'b0};
+        left <= 4'd11;
+        tick <= DIV - 1;
+      end
+    end else if (tick != 0) tick <= tick - 1'b1;
+    else begin
+      sh <= {1'b1, sh[10:1]};
+      left <= left - 1'b1;
+      tick <= DIV - 1;
+    end
+endmodule
+--- py
+def STIMULUS(rng):
+    rows = mix(rng, PORTS["inputs"], [], 200, {}, dict(send=0.5))
+    for k, r in enumerate(rows):
+        r["rst_n"] = 0 if k < 2 or k == 120 else 1
+    rows[2].update(send=1, d=0x01)
+    return rows
+
+
+class Reference(Base):
+    def start(self):
+        self.line = None
+
+    def settle(self, i):
+        if not i.rst_n:
+            self.line = []              # levels still to come, one per clock
+
+    def out(self, i):
+        return dict(txd=self.line[0] if self.line else 1, busy=len(self.line) > 0)
+
+    def tick(self, i, edges):
+        if not i.rst_n:
+            return
+        if self.line:
+            self.line = self.line[1:]
+        elif i.send:
+            bits = [i.d >> k & 1 for k in range(8)]
+            frame = [0] + bits + [1 - sum(bits) % 2] + [1]
+            self.line = [b for b in frame for _ in range(3)]
+=== system/deserialiser
+about: Serial to parallel converter, MSB first, with a frame marker, a bit counter and a held output word.
+clauses: 11.4.12 concatenation operators; 10.4.2 nonblocking procedural assignments
+constructs: deserialiser, counter wrap, edge detector
+clocks: clk=posedge
+--- sv
+module deserialiser (
+  input  logic clk, rst, frame, sd,
+  output logic [4:0] word,
+  output logic valid, rose
+);
+  logic [3:0] sh;
+  logic [2:0] n;
+  logic f_q;
+  assign rose = frame & ~f_q;
+  always_ff @(posedge clk) begin
+    f_q <= frame;
+    valid <= 1'b0;
+    if (rst) begin
+      {sh, n, word} <= '0;
+      f_q <= 1'b1;
+    end else if (frame) begin
+      sh <= {sh[2:0], sd};
+      n <= rose ? 3'd1 : (n == 3'd5) ? 3'd1 : n + 3'd1;
+      if (!rose && n == 3'd4) begin
+        word <= {sh, sd};
+        valid <= 1'b1;
+      end
+    end
+  end
+endmodule
+--- py
+RESET = dict(rst=1)
+DIRECTED = [dict(frame=0)] + [dict(frame=1, sd=int(c)) for c in "1011000101"] + [dict(frame=0), dict(frame=1, sd=1), dict(frame=0)] + [dict(frame=1, sd=int(c)) for c in "01110"]
+BIAS = dict(frame=0.92)
+SAMPLES = 160
+
+
+class Reference(Base):
+    # bits: those of the current group. After reset the line counts as already framed, with none taken.
+    def start(self):
+        self.prev = self.word = self.v = None
+        self.bits = []
+
+    def out(self, i):
+        if self.prev is None:
+            return dict(word=None, valid=None, rose=None if i.frame else 0)
+        return dict(word=self.word, valid=self.v, rose=i.frame and not self.prev)
+
+    def tick(self, i, edges):
+        if i.rst:
+            self.prev, self.word, self.v, self.bits = 1, 0, 0, []
+            return
+        self.v = 0
+        if i.frame:
+            if not self.prev or len(self.bits) == 5:
+                self.bits = []
+            self.bits = self.bits + [i.sd]
+            if len(self.bits) == 5:
+                self.word, self.v = int("".join(map(str, self.bits)), 2), 1
+        self.prev = i.frame
+=== system/alu_flags
+about: ALU with carry, overflow, zero and sign flags, and a signed and an unsigned less-than.
+clauses: 11.4.12 concatenation operators; 11.4.4 relational operators; 11.4.10 shift operators
+constructs: ALU, concatenated target, borrow, $signed comparison
+--- sv
+module alu_flags (
+  input  logic [2:0] op,
+  input  logic [7:0] a, b,
+  output logic [7:0] y,
+  output logic c, v, z, n
+);
+  localparam ADD = 3'd0, SUB = 3'd1, SLT = 3'd2, SLTU = 3'd3, SRA = 3'd4, SRL = 3'd5, NORR = 3'd6;
+  always_comb begin
+    {c, v} = '0;
+    case (op)
+      ADD: begin
+        {c, y} = a + b;
+        v = (a[7] == b[7]) && (y[7] != a[7]);
+      end
+      SUB: begin
+        {c, y} = {1'b0, a} - {1'b0, b};
+        v = (a[7] != b[7]) && (y[7] != a[7]);
+      end
+      SLT:  y = $signed(a) < $signed(b);
+      SLTU: y = a < b;
+      SRA:  y = $signed(a) >>> b[2:0];
+      SRL:  y = a >> b[2:0];
+      NORR: y = ~(a | b);
+      default: y = b;
+    endcase
+    z = y == '0;
+    n = y[7];
+  end
+endmodule
+--- py
+DIRECTED = [dict(op=o, a=x, b=y) for o in range(8) for x, y in ((0x80, 0x80), (0x80, 1), (0x7F, 0xFF), (3, 3))]
+
+
+class Reference(Base):
+    def out(self, i):
+        a, b, sa, sb = i.a, i.b, sx(i.a, 8), sx(i.b, 8)
+        c = v = 0
+        if i.op == 0:
+            y, c, v = a + b, a + b > 255, not -128 <= sa + sb <= 127
+        elif i.op == 1:
+            y, c, v = a - b, a < b, not -128 <= sa - sb <= 127
+        else:
+            y = {2: int(sa < sb), 3: int(a < b), 4: sa // 2 ** (b % 8), 5: a // 2 ** (b % 8),
+                 6: 255 - (a | b), 7: b}[i.op]
+        y %= 256
+        return dict(y=y, c=c, v=v, z=y == 0, n=y > 127)
+=== system/barrel_lzc
+about: Rotator built in logarithmic stages, a rotate by a doubled vector and a leading-zero counter.
+clauses: 11.4.10 shift operators; 11.4.12 concatenation operators; 11.5.1 vector bit-select and part-select addressing
+constructs: barrel shifter, generate stages, loop with last match winning
+--- sv
+module barrel_lzc (
+  input  logic [15:0] d,
+  input  logic [3:0] n,
+  output logic [15:0] rol, ror,
+  output logic [4:0] lz
+);
+  logic [15:0] st [0:4];
+  assign st[0] = d;
+  for (genvar k = 0; k < 4; k++) begin : g
+    localparam int S = 1 << k;
+    assign st[k+1] = n[k] ? {st[k][15-S:0], st[k][15 -: S]} : st[k];
+  end
+  assign rol = st[4];
+  assign ror = {d, d} >> n;
+  always_comb begin
+    lz = 5'd16;
+    for (int i = 0; i < 16; i++) if (d[i]) lz = 5'(15 - i);
+  end
+endmodule
+--- py
+DIRECTED = [dict(d=0x8001, n=x) for x in range(16)] + [dict(d=0, n=3), dict(d=1, n=0)]
+
+
+class Reference(Base):
+    def out(self, i):
+        t = format(i.d, "016b")
+        return dict(rol=int(t[i.n:] + t[:i.n], 2), ror=int(t[16 - i.n:] + t[:16 - i.n], 2), lz=16 - i.d.bit_length())
+=== system/pwm_debounce
+about: PWM whose compare value loads only at the wrap, and a debouncer that needs three equal samples.
+clauses: 9.2.2.4 sequential logic always_ff procedure; 11.4.4 relational operators
+constructs: shadow register, free-running counter, debounce counter
+clocks: clk=posedge
+--- sv
+module pwm_debounce (
+  input  logic clk, rst, btn,
+  input  logic [2:0] duty,
+  output logic pwm, clean,
+  output logic [2:0] cnt
+);
+  logic [2:0] cmp;
+  logic [1:0] same;
+  assign pwm = cnt < cmp;
+  always_ff @(posedge clk) begin
+    if (rst) begin cnt <= '0; cmp <= '0; same <= '0; clean <= 1'b0; end
+    else begin
+      cnt <= cnt + 1'b1;
+      if (&cnt) cmp <= duty;
+      if (btn == clean) same <= '0;
+      else if (same == 2'd2) begin clean <= btn; same <= '0; end
+      else same <= same + 1'b1;
+    end
+  end
+endmodule
+--- py
+def STIMULUS(rng):
+    rows, b = mix(rng, PORTS["inputs"], [], 180, {"rst": 1}, {}), 0
+    for r in rows:
+        b ^= rng.random() < 0.3
+        r["btn"] = b
+        if rng.random() < 0.7:
+            r["rst"] = 0 if r is not rows[0] else 1
+    return rows
+
+
+class Reference(Base):
+    def start(self):
+        self.t = None
+
+    def out(self, i):
+        if self.t is None:
+            return dict(pwm=None, clean=None, cnt=None)
+        return dict(pwm=self.t % 8 < self.d, clean=self.c, cnt=self.t % 8)
+
+    def tick(self, i, edges):
+        if i.rst:
+            self.t = self.d = self.c = 0
+            self.run = []
+            return
+        if self.t % 8 == 7:
+            self.d = i.duty
+        self.t += 1
+        self.run = [] if i.btn == self.c else self.run + [i.btn]
+        if len(self.run) == 3:
+            self.c, self.run = i.btn, []
