@@ -7,7 +7,8 @@ Someone who did not write the translator wrote each fixture: a source, a stimulu
 reference model in Python that follows the standard. For every output bit at every sample
 this compares four-state Icarus, the reference, the Python circuit simulator and the Lean
 evaluator of the generated model. A bit that is x or z in the source must stay open in the
-model, or the design must be refused. Differences that are understood stand with their cause
+model, or the design must be refused. What Icarus 12 does not parse goes through sv2v first,
+or is judged by the reference alone. Differences that are understood stand with their cause
 in causes.json. Any other difference fails, and so does a listed one that no longer occurs."""
 import argparse
 from collections import Counter
@@ -16,6 +17,7 @@ import json
 import os
 from pathlib import Path
 from random import Random
+import shutil
 import sys
 from tempfile import TemporaryDirectory
 
@@ -84,6 +86,38 @@ def against_reference(case, trace, expected):
     return {k: dict(bits=n, first=first[k]) for k, n in out.items()}
 
 
+def without(case, trace, expected, places):
+    """Trace and reference with the listed bits (observation, output, bit) made unknown."""
+    trace, expected, at = [list(x) for x in trace], [list(x) for x in expected], {n: k for k, n in enumerate(case.outputs)}
+    for t, name, b in places:
+        k = at[name]
+        word = trace[t][k]
+        trace[t][k] = word[:len(word)-1-b] + "x" + word[len(word)-b:]
+        if t % 3 == 0:
+            value, mask = expected[t//3][k]
+            expected[t//3][k] = value, mask & ~(1 << b)
+    return trace, expected
+
+
+def four_states(source, case, folder):
+    """The trace of the source in Icarus, how Icarus read it, and why not if it did not.
+    Icarus 12 lacks parts of SystemVerilog. sv2v rewrites them into plain Verilog."""
+    try:
+        return lockstep.icarus([source.resolve()], [case], folder)[0], "as written", None
+    except RuntimeError as e:
+        detail = str(e)
+    tool = shutil.which(os.environ.get("SV2V", "sv2v"))
+    if tool:
+        try:
+            plain = folder/"plain.v"
+            plain.write_text(lockstep.call([tool, source]))
+            return lockstep.icarus([plain.resolve()], [case], folder)[0], "after sv2v", None
+        except RuntimeError as e:
+            detail = str(e)
+        return None, "rejected", detail[-300:]
+    return None, "rejected, and sv2v is not installed", detail[-300:]
+
+
 def grade(path, work, slang=False):
     """The result of one fixture, and the run to replay in Lean."""
     fixture, name = load(path), path.stem
@@ -93,15 +127,14 @@ def grade(path, work, slang=False):
     row.update(samples=len(case.rows), observations=3*len(case.rows))
     folder = work/name
     folder.mkdir(parents=True)
-    trace = None
-    try:
-        trace = lockstep.icarus([source.resolve()], [case], folder)[0]
-    except RuntimeError as e:
-        row["differences"]["Icarus rejects the source"] = dict(detail=str(e)[-300:])
     expected = reference(fixture, case)
+    trace, row["icarus"], detail = four_states(source, case, folder)
     if trace:
         row["differences"].update(against_reference(case, trace, expected))
-    else:       # The reference alone decides, at the samples before each edge.
+    elif row["icarus"] == "rejected":
+        row["differences"]["Icarus rejects the source"] = dict(detail=detail)
+    alone = not trace or "source and reference differ" in row["differences"]
+    if alone:   # The reference decides, at the samples before each edge.
         words = [["".join(str(v >> b & 1) if m >> b & 1 else "x" for b in reversed(range(w))) for (v, m), w in zip(want, case.outputs.values())]
                  for want in expected]
         trace = [x for want in words for x in (want, ["x"*w for w in case.outputs.values()], ["x"*w for w in case.outputs.values()])]
@@ -113,16 +146,31 @@ def grade(path, work, slang=False):
             row["differences"]["refused"] = dict(detail=str(e)[-300:])
         return row, None
     lockstep.check_ports(c, case)
-    row.update(front_end=meta["front_end"], relaxations=[r["option"] for r in meta["relaxations"]], choices=len(c.info["choices"]))
+    row.update(front_end=meta["front_end"], relaxations=[r["option"] for r in meta["relaxations"]], choices=len(c.info["choices"]),
+               readings=sorted({r["reading"] for r in meta["readings"]}))
     if fixture.EXPECT == "refuse":
         row["differences"]["accepted"] = dict(detail=fixture.WHY)
     v = lockstep.judge(c, case, trace)
     row.update(result=v.status, known=v.known, unknown=v.unknown, looser=v.looser)
     if v.status.startswith("denied") or v.status == "undecided":
         where = v.denied[0] if v.denied else None
-        row["differences"]["model " + v.status] = dict(bits=len(v.denied), first=str(where))
-        return row, None
-    if v.fixed:
+        row["differences"]["model " + row["result"]] = dict(bits=len(v.denied), first=str(where))
+        # Everything but these bits must still hold, in Lean too.
+        bits = 0
+        while v.denied or v.clash:
+            bits += len(v.denied or v.clash)
+            trace, expected = without(case, trace, expected, v.denied or v.clash)
+            v = lockstep.judge(c, case, trace)
+        row["denied"] = bits
+        if not v.run:
+            row["differences"]["model also " + v.status] = {}
+            return row, None
+    if alone:
+        v.fixed = [x for x in v.fixed if x[0] % 3 == 0]
+        row["unknown"] -= 2*len(case.rows)*sum(case.outputs.values())
+        if row["result"].startswith("unknown") and not v.fixed:
+            row["result"] = "agree"
+    if v.fixed and row["result"] != "denied":
         row["differences"]["unknown in the source, fixed in the model"] = dict(bits=len(v.fixed), first=str(v.fixed[0]))
     if lockstep.differs(trace, lockstep.python_run(c, case, v.run)):
         row["differences"]["Python simulator differs"] = {}
@@ -144,7 +192,8 @@ def undocumented(rows, causes):
     for row in rows:
         known = causes.get(row["fixture"], {})
         bad += [f"{row['fixture']}: {kind} {detail}" for kind, detail in row["differences"].items() if kind not in known]
-        bad += [f"{row['fixture']}: the listed difference {kind!r} no longer occurs" for kind in known if kind not in row["differences"]]
+        bad += [f"{row['fixture']}: the listed difference {kind!r} no longer occurs" for kind in known
+                if kind not in row["differences"] and "not installed" not in row["icarus"]]
     return bad
 
 
@@ -156,7 +205,7 @@ def main():
     args = parser.parse_args()
     os.chdir(ROOT)
     (ROOT/"build").mkdir(exist_ok=True)
-    paths = [p for p in sorted(HERE.glob("*/*.py")) if args.only in f"{p.parent.name}/{p.stem}"]
+    paths = [p for p in sorted(HERE.glob("*/*.py")) if p.with_suffix(".sv").exists() and args.only in f"{p.parent.name}/{p.stem}"]
     if not paths:
         parser.error("no fixture")
     rows, jobs = [], []
@@ -176,15 +225,15 @@ def main():
                 where = with_reference(case, seen, expected)
                 if where:
                     row["differences"]["Lean differs from the reference"] = dict(first=where)
-    causes = json.loads(CAUSES.read_text()) if CAUSES.exists() else {}
+    causes = json.loads(CAUSES.read_text())
     if args.only or args.slang:
         causes = {r["fixture"]: causes.get(r["fixture"], {}) for r in rows}
     bad = undocumented(rows, causes)
     for row in rows:
         row["causes"] = causes.get(row["fixture"], {})
         print(f"{row['fixture']}: {row['result']}" + "".join(f"; {k}" for k in row["differences"]), flush=True)
-    totals = dict(fixtures=len(rows), results=dict(Counter(r["result"] for r in rows)), agree=sum(not r["differences"] for r in rows),
-                  documented=sum(bool(r["differences"]) for r in rows) - len({b.split(":")[0] for b in bad}), undocumented=len(bad),
+    totals = dict(fixtures=len(rows), results=dict(Counter(r["result"] for r in rows)), icarus=dict(Counter(r["icarus"] for r in rows)), agree=sum(not r["differences"] for r in rows),
+                  lean=sum("lean_observations" in r for r in rows), documented=sum(bool(r["differences"]) for r in rows) - len({b.split(":")[0] for b in bad}), undocumented=len(bad),
                   known_bits=sum(r.get("known", 0) for r in rows), unknown_bits=sum(r.get("unknown", 0) for r in rows))
     args.report.write_text(json.dumps(dict(totals=totals, fixtures=rows), indent=1) + "\n")
     print(json.dumps(totals))

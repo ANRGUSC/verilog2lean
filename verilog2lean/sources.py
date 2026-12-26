@@ -132,10 +132,11 @@ def dependencies(files, incdirs, digest):
                 pending.append(target)
                 found.append(dict(path=simple(target), kind="include",
                                   sha256=digest(target.read_bytes())))
-        # Covers parameters that carry the name of a memory image.
+        # The operand of $readmem has any name. The endings also cover a parameter that carries the name of an image.
+        images = set(literals(source, rb"\$readmem[bh]\s*\("))
         for hit in STRINGS.finditer(source):
             name = hit[1][1:-1].decode(errors="replace") if hit[1] else ""
-            if not re.fullmatch(r"[\w./+-]+\.(?:hex|mem|bin|dat|data|txt|vmem|vh|init)", name):
+            if name not in images and not re.fullmatch(r"[\w./+-]+\.(?:hex|mem|bin|dat|data|txt|vmem|vh|init)", name):
                 continue
             target = locate(name, [".", here])
             if target is not None and str(target) not in seen:

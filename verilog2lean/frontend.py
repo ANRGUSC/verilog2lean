@@ -206,9 +206,72 @@ def real_numbers(texts, top):
     return None
 
 
+TYPED = r"(?:byte|shortint|int|integer|longint)"
+
+
+def misparsed(texts, top):
+    """A construct in the modules in use whose value the Yosys parser changes, or None.
+    A cast to a type gets the sign of that type (IEEE 1800-2017, 6.24.1). Yosys only changes the width.
+    An inout argument is copied in and out (13.5). Yosys only copies it out.
+    The first bit of a memory word [0:15] is its highest. Yosys writes to a part of it from the wrong end."""
+    outside = reached(texts, top, lambda x: x)
+    names = {m[1] for _, body in outside for m in re.finditer(r"\btypedef\b[^;{]*(?:\{[^}]*\})?\s*(\w+)\s*;", body)}
+    cast = re.compile(rf"\b(?:{'|'.join([TYPED, *map(re.escape, sorted(names))])})\s*'\s*\(")
+    for path, body in outside:
+        if m := cast.search(body):
+            return f"casts to a type without its sign ({path}: {m[0]}...)"
+        for m in re.finditer(r"\b(task|function)\b.*?\bend\1\b", body, re.S):
+            if re.search(r"\binout\b", m[0]):
+                return f"does not copy an inout argument in ({path}: {' '.join(m[0].split()[:4])})"
+    up = {name for _, body in outside for text, name in re.findall(r"\btypedef\b[^;{]*\[([^][]*)\]\s*(\w+)\s*;", body) if rising(text)}
+    word = re.compile(rf"\b(?:(?:reg|logic|bit)\b(?:\s+(?:un)?signed\b)?\s*\[([^][]*)\]|{'|'.join(sorted(up)) or '(?!)'})\s*(\w+(?:\s*\[[^][]*\])+[^;=()]*)")
+    for path, body in outside:
+        for m in word.finditer(body):
+            if m[1] is not None and not rising(m[1]):
+                continue
+            for name, sizes in re.findall(r"(\w+)((?:\s*\[[^][]*\])+)", m[2]):
+                for use in re.finditer(rf"(?<![\w.]){name}\s*(?=\[)", body):
+                    if use.start() not in range(*m.span()) and groups(body, use.end()) > sizes.count("["):
+                        return f"writes to a part of a memory word [0:n] from the wrong end ({path}: {name})"
+    return None
+
+
+def rising(text):
+    """Whether the range of a vector may count upwards."""
+    left, _, right = (x.strip() for x in text.partition(":"))
+    if left.isdigit() and right.isdigit():
+        return int(left) < int(right)
+    return right != "0"
+
+
+def groups(text, at):
+    """The number of selects such as [i][7:0] that begin at a place."""
+    count = depth = 0
+    for x in text[at:]:
+        depth += (x == "[") - (x == "]")
+        count += x == "[" and depth == 1
+        if not depth and x not in "] \t\n":
+            break
+    return count
+
+
+def low_selects(rtlil):
+    """Writes such as `o[i -: 4] = v` that may begin below the vector, as places in the text.
+    The bits inside the range are written (IEEE 1800-2017, 11.5.1). Yosys computes the low end in
+    32 unsigned bits and loses the whole write. Its own cells for such a write carry line 0."""
+    cells = re.findall(r"^  cell (\$\w+) (\S+:0\$\d+)\n(.*?)^  end$", rtlil, re.M | re.S)
+    low = {name for kind, name, _ in cells if kind == "$sub"}
+    found = []
+    for _, name, body in cells:
+        hit = re.search(r"^    connect \\A \{ 1'0 (\S+)_Y \}$", body, re.M)
+        if hit and hit[1] in low:
+            found.append(name.split("$")[2].rsplit(":", 1)[0])
+    return found
+
+
 def judge_processes(source, path, top, options):
     """Name each process whose simulation can differ from the netlist."""
-    races, missing, unread = scan(source.decode(errors="replace"), top)
+    races, missing, unread, pairs = scan(source.decode(errors="replace"), top)
     show = lambda rows: ", ".join(f"{m}.{v}" for m, v in rows[:6])
     if races and not options.edge_order:
         raise Unsupported(f"blocking assignment on an edge is read elsewhere, so simulators may disagree: {show(races)} in {path}",
@@ -217,6 +280,7 @@ def judge_processes(source, path, top, options):
         raise Unsupported(f"read but not in the sensitivity list: {show(missing)} in {path}", need="full_sensitivity")
     rows = [dict(path=path, reading="edge_order", module=m, name=v) for m, v in races]
     rows += [dict(path=path, reading="full_sensitivity", module=m, name=v) for m, v in missing]
+    rows += [dict(path=path, reading="level_controls", module=m, name=v) for m, v in pairs]
     return rows + [dict(path=path, reading="not scanned", module=m) for m in unread]
 
 
@@ -321,6 +385,9 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
     ones = None if options.slang or options.sv2v else constant_ones(texts, top)
     if ones and drops_ones():
         raise Unsupported(f"this Yosys reads '1 as 1 in a constant ({ones}); use the slang front end or a newer Yosys")
+    wrong = None if options.slang or options.sv2v else misparsed(texts, top)
+    if wrong:
+        raise Unsupported(f"Yosys {wrong}; use the slang front end")
     # Concurrent assertions become immediate ones in a copy of the file.
     rewritten, reworded = {}, []
     for path in args:
@@ -339,6 +406,9 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
             copies = place_copies(rewritten, td)
             places = incdirs + [str(Path(path).parent) for path in rewritten]
             converted, converter = convert_sv([copies.get(path, path) for path in originals], defines, places, timeout)
+        wrong = misparsed({"converted.v": converted}, top)
+        if wrong:
+            raise Unsupported(f"Yosys {wrong}; use the slang front end")
         args, flags = ["converted.v"], ""
     check = f"hierarchy -check -top {top}"
     if options.slang:
@@ -417,10 +487,15 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
         else:
             log = yosys(f"{script}; write_json {place(dst.name)}")
         triage(log, options)
-        if not options.slang and WIDENED.search(log):
+        falling = any(b"-:" in t for t in texts.values())
+        if not options.slang and (falling or WIDENED.search(log)):
             if not staged:
                 yosys(f"{begin}; write_rtlil {place('raw.il')}")
-            narrow = narrow_ports(log, (Path(td)/"raw.il").read_text(errors="replace"))
+            text = (Path(td)/"raw.il").read_text(errors="replace")
+            low = low_selects(text)
+            if low:
+                raise Unsupported(f"Yosys drops a write to a part select that may begin below the vector ({low[0]}); use the slang front end")
+            narrow = narrow_ports(log, text)
             if narrow:
                 raise Unsupported(f"Yosys drops the carry of an expression at a wider port ({', '.join(narrow[:4])}); use the slang front end")
         data = dst.read_bytes()

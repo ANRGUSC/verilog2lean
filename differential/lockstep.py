@@ -272,6 +272,7 @@ class Verdict:
     looser: int = 0         # Known bits that the model leaves open.
     fixed: list = field(default_factory=list)       # Source bits x or z that the model fixes: (observation, output, bit).
     denied: list = field(default_factory=list)      # Known bits that no run of the model has.
+    clash: list = field(default_factory=list)       # Known bits to drop so that one run has all others.
     run: tuple | None = None                        # Initial state and all input values of the run that agrees.
 
 
@@ -356,6 +357,13 @@ def judge(c, case, trace, seconds=20):
             if alone.check(rule) == z3.unsat:
                 out.denied.append(place)
         out.status = "denied" if out.denied else "denied as a whole"
+        some = z3.Solver()
+        some.set("timeout", 2000)
+        for place, rule in rules if not out.denied else ():
+            if time.monotonic() > end or some.check(rule) != z3.sat:
+                out.clash.append(place)
+            else:
+                some.add(rule)
         return out
     model = solver.model()
     number = lambda v: v if type(v) is int else model.eval(v, model_completion=True).as_long()
