@@ -72,7 +72,9 @@ standard for each of the 20 designs with a remark. The run fails if a new differ
 **The first run found three wrong models**, all from the Yosys parser: a cast to a signed type, a write
 `o[i -: 4]` that begins below the vector, and an inout argument of a task. Two more differences from simulation were not
 declared: a function that hides a signal from `always @*`, and a set beside a reset. Small variants of these sources
-showed two more wrong models: an index that leaves an inner dimension, and memory bits fixed to 0 before their first write. All are fixed, declared or refused now, with
+showed two more wrong models: an index that leaves an inner dimension, and memory bits fixed to 0 before their first write. The review then showed three more: a write that begins below
+a memory word, a part of an upward memory word in a list of declarations, and a chosen place inside a concatenated target.
+A systematic probe of these writes showed a fourth, `o[i -: 4]` on a vector `[0:7]`. All are fixed, declared or refused now, with
 [a test for each](../tests/test_fidelity.py). So the numbers above are not a blind score. They show that nothing is left unexplained.
 
 ## Random programs

@@ -209,8 +209,8 @@ totals, 228 of 294 and these four. One was a wrong model:
 
 | Design | Cause | Who was right | Now |
 |---|---|---|---|
-| `Verilog_ASIC_Design:RegisterFile` | A memory with words `[0:63]` and byte writes `mem[a][8*i +: 8]`. Yosys counts the bits of such a write from the other end, and swaps the bytes. | Icarus and Verilator. By 11.5.1 of IEEE 1800-2017, bit 0 is the leftmost. **The model was wrong.** | Such sources go to slang. |
-| `apple2efpga:jt6805_ctrl` | The microcode is read from `6805.uc`. The model had it. The tool only listed images with usual endings such as `.hex`, so the harness did not give this file to the simulators, and their memory stayed empty. | The model | Every operand of `$readmem` is listed and hashed. |
+| `Verilog_ASIC_Design:RegisterFile` | A memory with words `[0:63]` and byte writes `mem[a][8*i +: 8]`. Yosys counts the bits of such a write from the other end, and swaps the bytes. | Icarus and Verilator. By 11.5.1 of IEEE 1800-2017, bit 0 is the leftmost. **The model was wrong.** | Such sources go to slang, since the review of December 26 also from a list of declarations. |
+| `apple2efpga:jt6805_ctrl` | The microcode is read from `6805.uc`. The model had it. The tool only listed images with usual endings such as `.hex`, so the harness did not give this file to the simulators, and their memory stayed empty. | The model | Each image whose name is a string in the source, or that Yosys reports as read, is listed and hashed. [One case is left out.](../docs/assumptions.md#how-the-source-is-read) |
 | `apple2efpga:jt6805` | The same, as it contains `jt6805_ctrl` | The model | The same |
 | `apple2efpga:jtframe_6805mcu` | The same, as it contains `jt6805` | The model | The same |
 

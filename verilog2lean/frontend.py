@@ -12,7 +12,8 @@ from tempfile import TemporaryDirectory
 from .expr import Unsupported
 from .processes import scan
 from .sva import convert
-from .sources import active, audit_source, dependencies, simple
+from .sources import active, audit_source, dependencies, opened, simple
+from .syntax import misplaced
 from .tools import paths, yosys
 
 
@@ -223,44 +224,14 @@ TYPED = r"(?:byte|shortint|int|integer|longint)"
 
 def misparsed(texts, top):
     """A construct in the modules in use whose value the Yosys parser changes, or None.
-    A cast to a type gets the sign of that type (IEEE 1800-2017, 6.24.1). Yosys only changes the width.
-    The first bit of a memory word [0:15] is its highest. Yosys writes to a part of it from the wrong end."""
+    A cast to a type gets the sign of that type (IEEE 1800-2017, 6.24.1). Yosys only changes the width."""
     outside = reached(texts, top, lambda x: x)
     names = {m[1] for _, body in outside for m in re.finditer(r"\btypedef\b[^;{]*(?:\{[^}]*\})?\s*(\w+)\s*;", body)}
     cast = re.compile(rf"\b(?:{'|'.join([TYPED, *map(re.escape, sorted(names))])})\s*'\s*\(")
     for path, body in outside:
         if m := cast.search(body):
             return f"casts to a type without its sign ({path}: {m[0]}...)"
-    up = {name for _, body in outside for text, name in re.findall(r"\btypedef\b[^;{]*\[([^][]*)\]\s*(\w+)\s*;", body) if rising(text)}
-    word = re.compile(rf"\b(?:(?:reg|logic|bit)\b(?:\s+(?:un)?signed\b)?\s*\[([^][]*)\]|{'|'.join(sorted(up)) or '(?!)'})\s*(\w+(?:\s*\[[^][]*\])+[^;=()]*)")
-    for path, body in outside:
-        for m in word.finditer(body):
-            if m[1] is not None and not rising(m[1]):
-                continue
-            for name, sizes in re.findall(r"(\w+)((?:\s*\[[^][]*\])+)", m[2]):
-                for use in re.finditer(rf"(?<![\w.]){name}\s*(?=\[)", body):
-                    if use.start() not in range(*m.span()) and groups(body, use.end()) > sizes.count("["):
-                        return f"writes to a part of a memory word [0:n] from the wrong end ({path}: {name})"
     return None
-
-
-def rising(text):
-    """Whether the range of a vector may count upwards."""
-    left, _, right = (x.strip() for x in text.partition(":"))
-    if left.isdigit() and right.isdigit():
-        return int(left) < int(right)
-    return right != "0"
-
-
-def groups(text, at):
-    """The number of selects such as [i][7:0] that begin at a place."""
-    count = depth = 0
-    for x in text[at:]:
-        depth += (x == "[") - (x == "]")
-        count += x == "[" and depth == 1
-        if not depth and x not in "] \t\n":
-            break
-    return count
 
 
 def low_selects(rtlil):
@@ -500,8 +471,18 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
                     image.parent.mkdir(parents=True, exist_ok=True)
                     image.write_bytes(Path(row["path"]).read_bytes())
         place = lambda name: name if options.sv2v else str(Path(td)/name)
+        home, known = Path(td).resolve(), {str(Path(row["path"]).resolve()) for row in [*sources, *deps]} | {str(Path(__file__).with_name("shifts.v").resolve())}
+        def record_opened(makefile):
+            """Add what Yosys read under a name that the source computes, such as a parameter with the name of a memory image."""
+            for name in opened(makefile):
+                path = (home if options.sv2v else Path(".")).joinpath(name).resolve()
+                if path.is_relative_to(home) or str(path) in known:
+                    continue
+                known.add(str(path))
+                deps.append(dict(path=simple(os.path.relpath(path)), kind="data", sha256=digest(path.read_bytes())))
+                deps.sort(key=lambda row: row["path"])
         def yosys(commands):
-            command = [tool, "-q", "-p", paths(tool, settled(commands))]
+            command = [tool, "-q", "-E", paths(tool, place("files.d")), "-p", paths(tool, settled(commands))]
             mib = options.yosys_memory_mib
             if mib is not None:
                 if mib <= 0:
@@ -523,6 +504,7 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
                     need = "late_declarations"
                 left = "; ".join(f"{r['path']}:{r['line']}: concurrent assertion with {r['refused']}" for r in reworded if "refused" in r)
                 raise Unsupported("Yosys failed: "+p.stderr[-1800:]+(f"\nNot supported: {left}"[:600] if left else ""), need=need)
+            record_opened(paths(tool, (Path(td)/"files.d").read_text(errors="surrogateescape"), True))
             return p.stderr
         if staged:
             log = yosys(f"{begin}; write_rtlil {place('raw.il')}")
@@ -532,7 +514,7 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
         else:
             log = yosys(f"{script}; write_json {place(dst.name)}")
         triage(log, options)
-        falling = any(re.search(rb"-:|\]\s*\[", t) for t in texts.values())
+        falling = any(re.search(rb"-:|\]\s*\[|\x60define", t) for t in texts.values())      # A macro can hold half a select.
         if not options.slang and (falling or WIDENED.search(log)):
             if not staged:
                 yosys(f"{begin}; write_rtlil {place('raw.il')}")
@@ -546,6 +528,12 @@ def elaborate(files, top, params, defines, timeout=120, *, options=None, **legac
             narrow = narrow_ports(log, text)
             if narrow:
                 raise Unsupported(f"Yosys drops the carry of an expression at a wider port ({', '.join(narrow[:4])}); use the slang front end")
+        if not options.slang:
+            yosys(f"tee -q -o {place('tree.txt')} {read.replace('read_verilog', 'read_verilog -dump_ast1', 1)}")
+            with open(Path(td)/"tree.txt", errors="replace") as dump:
+                wrong = misplaced(dump, top)
+            if wrong:
+                raise Unsupported(f"Yosys {settled(paths(tool, wrong, True), True)}; use the slang front end")
         data = dst.read_bytes()
         data = settled(paths(tool, data.decode(errors="surrogateescape"), True), True).encode(errors="surrogateescape")
         design = json.loads(data)

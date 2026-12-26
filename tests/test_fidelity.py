@@ -66,6 +66,60 @@ class Fidelity(unittest.TestCase):
         _, meta = settle([str(path)], "dut", {}, [], Options(), 60)
         self.assertEqual([(r["literal"], r["kind"]) for r in meta["dependencies"]], [("table.uc", "data")])
 
+    def test_part_select_that_begins_below_a_memory_word(self):
+        """For i < 3 the write was lost. Every chosen part of a memory word goes to slang, loops over constant parts stay."""
+        source = """module dut(input clk, rst, a, r, input [2:0] i, input [3:0] v, output [7:0] o);
+          reg [8:1] mem [0:1]; integer k;
+          always @(posedge clk) if (rst) begin mem[0] <= 0; mem[1] <= 0; end else mem[a][i -: 4] <= v;
+          assign o = mem[r];
+        endmodule"""
+        ports = dict(rst=1, a=1, r=1, i=3, v=4), dict(o=8), True
+        for text in (source, source.replace("i -: 4", "i +: 4")):
+            path, _, _ = self.agrees(text, *ports)
+            self.refused(path, "chosen part of a memory word")
+        _, _, meta = self.agrees(source.replace("mem[a][i", "for (k = 0; k < 2; k = k+1) if (v[k]) mem[a][4*k+4"), *ports)
+        self.assertEqual(meta["front_end"], "yosys")
+
+    def test_part_of_an_upward_memory_word_in_a_list(self):
+        """The first name of the list has no dimension. The search in the text missed the second one."""
+        for names in ("reg [0:15] x, mem [0:1];", "`define WORD [0:15]\n reg `WORD mem [0:1];", "typedef logic [0:15] word; word x, mem [0:1];"):
+            path, _, _ = self.agrees(f"""module dut(input clk, rst, a, r, input [0:7] d, output [0:15] o);
+              {names}
+              always @(posedge clk) if (rst) begin mem[0] <= 0; mem[1] <= 0; end else mem[a][0:7] <= d;
+              assign o = mem[r];
+            endmodule""", dict(rst=1, a=1, r=1, d=8), dict(o=16), True)
+            self.refused(path, "from the wrong end")
+
+    def test_chosen_place_inside_a_concatenated_target(self):
+        """Yosys lost the write to o."""
+        for target in ("{c, o[4*i[0] +: 4]}", "{c, o[i]}", "{o[i], c}"):
+            path, _, _ = self.agrees(f"""`define TARGET {target}
+            module dut(input clk, rst, input [2:0] i, input [4:0] v, output reg c, output reg [7:0] o);
+              always @(posedge clk) if (rst) begin c <= 0; o <= 0; end else `TARGET <= v + c;
+            endmodule""", dict(rst=1, i=3, v=5), dict(c=1, o=8), True)
+            self.refused(path, "inside a concatenation")
+
+    def test_part_select_that_begins_below_an_upward_vector(self):
+        """The same loss in a plain vector that begins at 0, which the check on the netlist did not see."""
+        path, _, _ = self.agrees("""module dut(input [7:0] b, input [2:0] i, input [3:0] v, output reg [0:7] o);
+          always @* begin o = b; o[i -: 4] = v; end endmodule""", dict(b=8, i=3, v=4), dict(o=8))
+        self.refused(path, r"part of a vector \[0:n\]")
+
+    def test_memory_images_named_by_a_parameter_are_recorded(self):
+        """The image was read, but the list of dependencies was empty."""
+        self.write("a\n5\n3\nc\n", "table.uc")
+        source = """module dut #(parameter F = "table.uc") (input [1:0] i, output [3:0] y);
+          reg [3:0] rom [0:3]; initial $readmemh(F, rom); assign y = rom[i];
+        endmodule"""
+        path = self.write(source)
+        for slang in (False, True):
+            _, meta = settle([str(path)], "dut", {}, [], Options(slang=slang), 60)
+            self.assertEqual([(Path(r["path"]).name, r["kind"]) for r in meta["dependencies"]], [("table.uc", "data")])
+        # Only Yosys itself tells which file a computed name means.
+        path = self.write(source.replace('"table.uc"', '"table"').replace("(F,", '({F, ".uc"},'))
+        _, meta = settle([str(path)], "dut", {}, [], Options(), 60)
+        self.assertEqual([Path(r["path"]).name for r in meta["dependencies"]], ["table.uc"])
+
     def test_cast_to_a_signed_type(self):
         source = """module dut(input [7:0] u, input signed [7:0] s, output [15:0] a, b, c, output d);
           typedef logic signed [4:0] low; typedef logic [4:0] plain;

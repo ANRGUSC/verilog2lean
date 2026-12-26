@@ -15,6 +15,7 @@ refusal, option or ignored diagnostic cannot be added without a line here.
 | Source to netlist: Yosys, slang, sv2v | **Trusted.** Tested below, and compared by [crosscheck](../verilog2lean/crosscheck.py), if you run it |
 | Netlist to Lean circuit: [lower.py](../verilog2lean/lower.py), [expr.py](../verilog2lean/expr.py) | **Trusted.** Tested below |
 | Checks on the text: [sources.py](../verilog2lean/sources.py), [processes.py](../verilog2lean/processes.py), parts of [frontend.py](../verilog2lean/frontend.py) | **Trusted** to find what they look for. They read text with regular expressions, not a full parser. They miss code that macros build. |
+| Checks on the syntax tree and the netlist of Yosys: [syntax.py](../verilog2lean/syntax.py), other parts of [frontend.py](../verilog2lean/frontend.py) | **Trusted** to find what they look for. They run after macros and includes are settled. |
 | Assertions to registers: [sva.py](../verilog2lean/sva.py) | **Trusted.** Tested against a second implementation in `tests/test_sva.py` |
 | Lean's kernel, Python, the operating system | **Trusted** |
 | Icarus Verilog, Verilator, the Z3 solver | Used in tests only. No theorem depends on them. |
@@ -41,7 +42,7 @@ differences and their causes in [causes.json](../differential/causes.json).
 | Asynchronous resets act on levels. When one of a set and reset pair ends, the other acts at once. A simulator waits for the next event. The sidecar notes such registers as `level_controls`. | fixture `open/async_set_reset`, `test_set_beside_reset_is_noted` |
 | `unique`, `priority`, `full_case` and `parallel_case` have no effect. The first match wins. | `test_first_match_wins_under_case_hints` |
 | `SYNTHESIS` and `YOSYS` are defined. Branches for simulation are not part of the design. | `test_only_compiled_text_is_judged` |
-| A memory image is read when the model is made, and its hash is recorded. | `test_memory_images_of_any_name_are_recorded` |
+| A memory image is read when the model is made. The sidecar lists and hashes each file whose whole name is a string in the source, also if a parameter carries it, and each file that Yosys reports as read. **Left out:** with `--slang`, an image whose name the source puts together, such as `{F, ".hex"}`. It is read and not listed. | `test_memory_images_of_any_name_are_recorded`, `test_memory_images_named_by_a_parameter_are_recorded` |
 | Drive strengths, `cover property` and display statements have no meaning in the model. | `test_print_mode` |
 
 ### Options that choose a reading
@@ -116,10 +117,16 @@ These go to slang. `--auto` does that by itself. Each has a test in [test_fideli
 | `'1` as the value of a constant | `this Yosys reads '1 as 1 in a constant (dut.sv: '1); use the slang front end or a newer Yosys` |
 | a carry at a wider port | `Yosys drops the carry of an expression at a wider port (dut.u.a); use the slang front end` |
 | a cast to a type, such as `byte'(x)` | `Yosys casts to a type without its sign (dut.sv: byte'(...); use the slang front end` |
-| a write to a part of a memory word declared `[0:15]` | `Yosys writes to a part of a memory word [0:n] from the wrong end (dut.sv: mem); use the slang front end` |
+| a write to a part of a memory word, unless the word surely has one downward range such as `[15:0]` | `Yosys writes to a part of a memory word [0:n] from the wrong end (dut.sv: mem); use the slang front end` |
+| a write to a part of a memory word whose place depends on a signal, such as `mem[a][i -: 4]` | `Yosys may drop a write to a chosen part of a memory word (dut.sv: mem); use the slang front end` |
+| a concatenated target with a select that depends on a signal, such as `{c, o[i]} <= v` | `Yosys drops a write to a chosen place inside a concatenation (dut.sv: o); use the slang front end` |
+| a write `o[i -: 4]` or `o[i +: 4]` to a vector, unless its range is surely downward | `Yosys may misplace a write to a chosen part of a vector [0:n] (dut.sv: o); use the slang front end` |
+| a write `s.f[i]` to a place in a member that depends on a signal | `Yosys may misplace a write to a chosen place in a member (dut.sv: s.f); use the slang front end` |
 | a write `o[i -: 4]` that may begin below the vector | `Yosys drops a write to a part select that may begin below the vector (dut.sv); use the slang front end` |
 | `p[i][j]` where j may leave its dimension | `Yosys lets an index leave its dimension and takes the next element (dut.sv); use the slang front end` |
 
+Some of these rules are wider than the errors, so they also send sources to slang that Yosys reads correctly. A place
+counts as constant if only constants and variables of `for` loops give it, since Yosys unrolls loops first.
 There may be more constructs of this kind. The tests above are the only evidence that there are not.
 
 ### Wrong calls and checks inside the tool
@@ -145,6 +152,7 @@ Any warning of a front end stops the translation, except these.
 | `Replacing memory \m with list of registers` | Another form of the same memory. |
 | `Resizing cell port u.a from 4 bits to 8 bits` | The standard extends or cuts a connection. A lost carry is found separately. |
 | `reg '\q' is assigned in a continuous assignment`, `wire '\w' is assigned in a block` | Only the kind of the declaration is unusual. |
+| `Latch inferred for signal` | A latch is refused later or modeled with `--latches`. |
 | `found logic loop in module` | Yosys looks at whole words. Lowering looks at bits and refuses each real cycle. |
 | `Async reset value \d is not constant`, `Complex async reset for dff` | The model has the load data and the set and reset pair. |
 | `asynchronous load value missing for variable` | The register keeps its value during the reset. |

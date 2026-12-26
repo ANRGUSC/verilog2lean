@@ -113,11 +113,15 @@ def active(files, incdirs, defines, shared):
 
 
 def dependencies(files, incdirs, digest):
-    """Transitive includes, literal memory images and other named data files.
+    """Transitive includes and data files whose whole name is a string in the text.
+
+    The operand of $readmem can be a parameter, so every string that names a file counts.
+    A name that the source puts together is only known after elaboration, see `opened`.
 
     A missing include can sit in an inactive branch. It is reported here and
     the elaborator decides, since an active missing include is always fatal."""
     pending = [Path(f) for f in files]
+    homes = list(dict.fromkeys(str(p.parent) for p in pending))
     seen, found, missing = {str(f) for f in pending}, [], []
     while pending:
         path = pending.pop()
@@ -132,15 +136,19 @@ def dependencies(files, incdirs, digest):
                 pending.append(target)
                 found.append(dict(path=simple(target), kind="include",
                                   sha256=digest(target.read_bytes())))
-        # The operand of $readmem has any name. The endings also cover a parameter that carries the name of an image.
         images = set(literals(source, rb"\$readmem[bh]\s*\("))
         for hit in STRINGS.finditer(source):
             name = hit[1][1:-1].decode(errors="replace") if hit[1] else ""
-            if name not in images and not re.fullmatch(r"[\w./+-]+\.(?:hex|mem|bin|dat|data|txt|vmem|vh|init)", name):
+            if name not in images and not NAME.fullmatch(name):
                 continue
-            target = locate(name, [".", here])
+            target = locate(name, [".", here, *homes])
             if target is not None and str(target) not in seen:
                 seen.add(str(target))
                 found.append(dict(path=simple(target), kind="data", literal=name,
                                   sha256=digest(target.read_bytes())))
     return sorted(found, key=lambda r: r["path"]), missing
+
+
+def opened(makefile):
+    """The files that Yosys read, from the list that its option -E writes. It has memory images of any name."""
+    return makefile.replace("\\\n", " ").partition(":")[2].split()
