@@ -84,6 +84,7 @@ Run `bash scripts/regress.sh quick` for a check in a few minutes, and `bash scri
 | [Composition](examples/compose/) | Contracts of eight stream blocks, five systems built from them, and blocks that break their contract |
 | [Clock domains](examples/domains.sv) | Explicit edge inputs and simultaneous register updates |
 | [Differential tests](differential/) | Reproducible Icarus and Lean output comparisons on finite traces |
+| [Independent fixtures](differential/README.md#independent-fixtures) | 140 designs by an author who had not seen the translator, compared bit by bit in Lean, Icarus and Python |
 | [Hardware tests](differential/hardware/) | Latches, gated clocks, pads, division and memories against four-state Icarus runs |
 
 ## Direct SystemVerilog proof
@@ -102,7 +103,7 @@ The [VHDL frontend](vhdl/) supports kernel checking of exact canonical source te
 
 On the synthesis route the [compiler theorem](docs/compiler.md) starts at a typed circuit representation. Source parsing, Yosys elaboration and the Python import of the synthesized netlist remain trusted. A checked property applies to the generated model under the hypotheses in its theorem. Simulation comparisons provide additional test evidence. They cannot establish equivalence for all executions.
 
-Read the [translation limits](docs/translation.md), [four-state semantics](docs/logic.md), [kernel certificates](docs/known.md) and [temporal proof library](docs/temporal.md) before applying the tool to new designs.
+Read [all assumptions, trusted parts and refused constructs](docs/assumptions.md), the [translation guide](docs/translation.md), [four-state semantics](docs/logic.md), [kernel certificates](docs/known.md) and [temporal proof library](docs/temporal.md) before applying the tool to new designs.
 
 Verilog2Lean is distributed under the [BSD 3-Clause License](LICENSE). [Third-party tools and examples](THIRD_PARTY.md) retain their own licenses. To cite it, use [CITATION.cff](CITATION.cff).
 

@@ -1,0 +1,48 @@
+name: Random programs
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: Programs in each of the parts
+        type: string
+        default: '1500'
+permissions:
+  contents: read
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    steps:
+      - name: Install prerequisites
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl zstd elan python3 python3-venv build-essential ccache yosys verilator iverilog
+          python3 -m venv /opt/formal
+          /opt/formal/bin/pip install yowasp-yosys==0.72.0.0.post1310 z3-solver==4.15.4.0
+          echo /opt/formal/bin >> "$GITHUB_PATH"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: elan toolchain install "$(cat lean-toolchain)"
+      - run: lake build
+      - name: Compare fresh random programs
+        env:
+          RUN: ${{ github.run_number }}
+          PART: ${{ matrix.part }}
+          COUNT: ${{ inputs.count }}
+        run: python3 -m differential.fuzz --seed $((RUN*100000 + PART*10000)) --count "$COUNT" --workers 4 --lean 2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: programs-${{ matrix.part }}
+          path: |
+            build/fuzz.json
+            build/fuzz

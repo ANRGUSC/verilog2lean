@@ -1,0 +1,68 @@
+{
+ "control/case_sizing": {
+  "refused": "Unsupported: a case item with a z digit (4'b000z) under plain `case`. The two-state model has no z. The refusal names the bit."
+ },
+ "control/named_disable": {
+  "refused": "Unsupported by every front end: `disable` of a named block. Write the loop with a flag, or with break and continue."
+ },
+ "control/while_repeat": {
+  "refused": "Unsupported: `while`, `repeat` and `do` loops whose number of turns depends on an input. slang exhausts its stack on them, the others refuse them."
+ },
+ "expr/case_equality": {
+  "refused": "Unsupported: === with a z digit in a literal (4'b00z0). The two-state model has no z."
+ },
+ "expr/power_op": {
+  "refused": "Unsupported: ** with an operand that is not constant (cell $pow)."
+ },
+ "hierarchy/interface_function": {
+  "source unknown, reference known": "The next cause, before the first event.",
+  "source and reference differ": "Icarus runs the output of sv2v here, since it does not parse the source. sv2v writes always_comb as always @*, which misses what a called function reads. always_comb includes it (IEEE 1800-2017, 9.2.2.2.1). The reference and the model agree."
+ },
+ "hierarchy/port_resize": {
+  "source and reference differ": "Icarus 12 is wrong on part_into_s and sum_in. A part select is unsigned (IEEE 1800-2017, 11.8.1), and a connection to an input port is an assignment, so that its width is that of the port (10.8, 23.3.3). Verilator, the reference and the model agree."
+ },
+ "hierarchy/tristate_bus": {
+  "refused": "Unsupported: a net with several tri-state drivers of which one comes from an array of bufif gates. The driver check refuses it. No front end reads all three drivers."
+ },
+ "open/async_set_reset": {
+  "model denied": "Declared reading level_controls. When rst ends while set is high, the always block sees no event and q stays 0 in a simulator until the next one. The model sets q at once, as a cell with set and reset does."
+ },
+ "open/conditional_x_merge": {
+  "unknown in the source, fixed in the model": "An unknown net has one value at a time in the model, whoever reads it. So u ^ u is 0 and {u, a} == {u, b} is a == b, where a four-state simulator forgets the relation and shows x (IEEE 1800-2017, 11.4.5)."
+ },
+ "open/if_on_x": {
+  "source known, reference unknown": "IEEE 1800-2017, 12.4 and 12.5: an x condition takes the else branch and the default item. The reference marks these bits as open on purpose, since they depend on the start value of mode.",
+  "model denied": "IEEE 1800-2017, 12.4 and 12.5: an x condition takes the else branch and the default item. The start value of mode is 0 or 1 in the model and never x. So `mode === 1'b1 || mode === 1'b0` is always 1, where a simulator shows 0 until mode is loaded."
+ },
+ "open/incomplete_sensitivity": {
+  "accepted": "Accepted only under the declared reading full_sensitivity. Without --full-sensitivity the design is refused.",
+  "model denied": "That reading: the model follows b at once, the simulator waits for a or s (IEEE 1800-2017, 9.4.2)."
+ },
+ "open/intra_delay": {
+  "accepted": "Accepted only under the option --zero-delay, which drops delays. Without it the design is refused."
+ },
+ "open/race_blocking": {
+  "source known, reference unknown": "The order of the two processes is open (IEEE 1800-2017, 4.7). Icarus chooses one, the reference none.",
+  "accepted": "Accepted only under the declared reading edge_order. Without --edge-order the design is refused.",
+  "model denied": "That reading: y gets the value of t from before the edge. Icarus runs the other process first."
+ },
+ "open/star_function_hidden": {
+  "accepted": "Accepted only under the declared reading full_sensitivity. Without --full-sensitivity the design is refused.",
+  "model denied": "That reading: the model follows m at once. `always @*` does not see m, which only the called function reads (IEEE 1800-2017, 9.2.2.2.2)."
+ },
+ "open/two_processes_one_var": {
+  "source known, reference unknown": "The last update depends on the order of the processes (IEEE 1800-2017, 4.7). Icarus chooses one, the reference none. The translator refuses the design, as expected."
+ },
+ "select/array_patterns": {
+  "Icarus rejects the source": "Icarus 12 parses neither the assignment pattern nor what sv2v makes of it. The reference alone judges the model, at the sample before each edge."
+ },
+ "subprogram/task_arguments": {
+  "refused": "Unsupported: an inout argument of a task. Yosys does not copy it in (IEEE 1800-2017, 13.5) slang does not support it, and sv2v turns it into an output."
+ },
+ "system/arbiters": {
+  "unknown in the source, fixed in the model": "One bit before the first reset. mask is unknown but has one value, and rr does not depend on it for this request. A four-state simulator forgets the relation and shows x."
+ },
+ "types/struct_array_mem": {
+  "source known, reference unknown": "IEEE 1800-2017, 12.4 and 12.5: an x condition takes the else branch and the default item. Three bits before the first reset. The model leaves them open."
+ }
+}

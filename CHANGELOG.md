@@ -43,4 +43,5 @@ These errors were in earlier commits of this repository. Regenerate every model 
 * An `assume` in an `initial` block counted in every cycle. **A table of proved assertions of December 23 is withdrawn for this reason.**
 * A diagnostic of Yosys behind a file name was not judged.
 * YoWASP Yosys does not see `/tmp`. Work there failed, or went to another front end without a word.
-* PENDING(V2): corrections from the work on fidelity.
+* Wrong models of sources that a Yosys parser misreads, such as writes to a part of a memory word or inside a concatenated target. [The list](docs/regression.md#past-wrong-readings) names each with its test.
+* With `--sv2v`, shift counts beyond 32 bits were cut.

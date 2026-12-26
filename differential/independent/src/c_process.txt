@@ -1,0 +1,381 @@
+=== process/nba_swap
+about: Nonblocking assignments swap two registers and rotate a third without a temporary.
+clauses: 10.4.2 nonblocking procedural assignments; 4.9.4 nonblocking assignment
+constructs: always_ff, nonblocking, separate processes
+clocks: clk=posedge
+--- sv
+module nba_swap (
+  input  logic clk, rst, go,
+  input  logic [3:0] d,
+  output logic [3:0] a, b, c
+);
+  always_ff @(posedge clk) if (rst) a <= 4'd1; else if (go) a <= b;
+  always_ff @(posedge clk) if (rst) b <= 4'd2; else if (go) b <= c; else b <= b + a;
+  always_ff @(posedge clk) if (rst) c <= 4'd3; else if (go) c <= a; else c <= d;
+endmodule
+--- py
+RESET = dict(rst=1)
+DIRECTED = [dict(go=1), dict(go=1), dict(go=0, d=9), dict(go=1)]
+
+
+class Reference(Base):
+    def start(self):
+        self.s = (None, None, None)
+
+    def out(self, i):
+        return dict(zip("abc", self.s))
+
+    def tick(self, i, edges):
+        a, b, c = self.s
+        if i.rst:
+            self.s = (1, 2, 3)
+        elif i.go:
+            self.s = (b, c, a)
+        else:
+            self.s = (a, (a + b) % 16, i.d)
+=== process/blocking_order
+about: Blocking temporaries in a clocked block, read after the write in one place and before it in another.
+clauses: 10.4.1 blocking procedural assignments; 10.4.2 nonblocking procedural assignments; 4.6 determinism
+constructs: blocking in clocked block, temporary, implied register
+clocks: clk=posedge
+--- sv
+module blocking_order (
+  input  logic clk, rst,
+  input  logic [7:0] d,
+  output logic [7:0] after_write, before_write, mixed
+);
+  logic [7:0] t, u;
+  always @(posedge clk) begin
+    if (rst) begin
+      t = 8'd0; u = 8'd0;
+      after_write <= 8'd0; before_write <= 8'd0; mixed <= 8'd0;
+    end else begin
+      t = d + 8'd1;
+      after_write <= t;
+      t = t + after_write;
+      mixed <= t;
+      before_write <= u;
+      u = d ^ t;
+    end
+  end
+endmodule
+--- py
+RESET = dict(rst=1)
+
+
+class Reference(Base):
+    def start(self):
+        self.last = self.u = self.o = self.x = None
+
+    def out(self, i):
+        return dict(after_write=self.last, before_write=self.o, mixed=self.x)
+
+    def tick(self, i, edges):
+        if i.rst:
+            self.last = self.u = self.o = self.x = 0
+            return
+        inc = (i.d + 1) % 256
+        total = (inc + self.last) % 256       # after_write still has its old value
+        self.o, self.u = self.u, i.d ^ total
+        self.last, self.x = inc, total
+=== process/last_nba_wins
+about: Several nonblocking assignments to one register in one block: the last one executed wins for each bit.
+clauses: 10.4.2 nonblocking procedural assignments; 4.6 determinism
+constructs: multiple nonblocking, partial overlap, default then override
+clocks: clk=posedge
+--- sv
+module last_nba_wins (
+  input  logic clk, rst, x, y,
+  input  logic [7:0] d,
+  output logic [7:0] q
+);
+  always_ff @(posedge clk) begin
+    q <= q + 8'd1;
+    if (x) q[3:0] <= d[3:0];
+    if (y) q[5:2] <= d[7:4];
+    if (x & y) q[7] <= ~q[7];
+    if (rst) q <= 8'h0F;
+  end
+endmodule
+--- py
+RESET = dict(rst=1)
+DIRECTED = [dict(x=1, y=0, d=0xA5), dict(x=0, y=1, d=0xA5), dict(x=1, y=1, d=0x3C), dict(x=0, y=0)]
+
+
+class Reference(Base):
+    def start(self):
+        self.q = None
+
+    def out(self, i):
+        return dict(q=self.q)
+
+    def tick(self, i, edges):
+        if i.rst:
+            self.q = 15
+            return
+        n = (self.q + 1) % 256
+        if i.x:
+            n = n & 0xF0 | i.d & 15
+        if i.y:
+            n = n & 0b11000011 | (i.d >> 4) << 2
+        if i.x and i.y:
+            n = n & 127 | (128 if self.q < 128 else 0)
+        self.q = n
+=== process/nba_index_time
+about: The index and right side of a nonblocking write are evaluated when the statement runs, not when the update lands.
+clauses: 10.4.2 nonblocking procedural assignments; 4.9.4 nonblocking assignment
+constructs: nonblocking array write, blocking index
+clocks: clk=posedge
+--- sv
+module nba_index_time (
+  input  logic clk, rst,
+  input  logic [1:0] step,
+  input  logic [3:0] d,
+  output logic [3:0] r0, r1, r2, r3,
+  output logic [1:0] ptr
+);
+  logic [3:0] r [0:3];
+  always @(posedge clk) begin
+    if (rst) begin
+      ptr = 0;
+      r[0] <= 0; r[1] <= 1; r[2] <= 2; r[3] <= 3;
+    end else begin
+      r[ptr] <= d;
+      ptr = ptr + step;
+      r[ptr] <= r[ptr] + d;
+      ptr = ptr + 2'd1;
+    end
+  end
+  assign r0 = r[0]; assign r1 = r[1]; assign r2 = r[2]; assign r3 = r[3];
+endmodule
+--- py
+RESET = dict(rst=1)
+DIRECTED = [dict(step=0, d=5), dict(step=1, d=3), dict(step=3, d=1), dict(step=0, d=8)]
+
+
+class Reference(Base):
+    def start(self):
+        self.r, self.p = [None] * 4, None
+
+    def out(self, i):
+        return dict(r0=self.r[0], r1=self.r[1], r2=self.r[2], r3=self.r[3], ptr=self.p)
+
+    def tick(self, i, edges):
+        if i.rst:
+            self.r, self.p = [0, 1, 2, 3], 0
+            return
+        old = list(self.r)
+        second = (self.p + i.step) % 4
+        self.r[self.p] = i.d
+        self.r[second] = (old[second] + i.d) % 16
+        self.p = (second + 1) % 4
+=== process/comb_chain
+about: Combinational blocks and assigns written in reverse order of their data flow.
+clauses: 9.2.2.2 combinational logic always_comb procedure; 10.3 continuous assignments; 4.5 SystemVerilog simulation reference algorithm
+constructs: always_comb, always @*, assign, order independence
+--- sv
+module comb_chain (
+  input  logic [7:0] a, b,
+  input  logic s,
+  output logic [7:0] y,
+  output logic z
+);
+  logic [7:0] p, q, r;
+  assign z = ^y;
+  always_comb y = q + r;
+  always @* begin
+    r = p;
+    if (s) r = p ^ q;
+  end
+  always_comb begin
+    q = p << 1;
+    q[0] = s;
+  end
+  assign p = a & b;
+endmodule
+--- py
+class Reference(Base):
+    def out(self, i):
+        both = i.a & i.b
+        q = both * 2 % 256 + i.s
+        y = (q + ((both ^ q) if i.s else both)) % 256
+        return dict(y=y, z=bin(y).count("1") % 2)
+=== process/comb_reassign
+about: One combinational block that reads and rewrites its own variables several times.
+clauses: 10.4.1 blocking procedural assignments; 9.2.2.2 combinational logic always_comb procedure
+constructs: blocking sequence, self update, default then override, partial write
+--- sv
+module comb_reassign (
+  input  logic [3:0] a, b, c,
+  output logic [3:0] y, mx, md,
+  output logic changed
+);
+  logic [3:0] t;
+  always_comb begin
+    y = a;
+    y = y + b;
+    if (y > c) y = y - c;
+    y[0] = y[3];
+    changed = (y != a);
+    // sort three values
+    mx = a; md = b;
+    if (mx < md) begin t = mx; mx = md; md = t; end
+    if (mx < c)  begin t = mx; mx = c; md = t; end
+    else if (md < c) md = c;
+    t = '0;
+  end
+endmodule
+--- py
+DIRECTED = [dict(a=1, b=2, c=3), dict(a=3, b=2, c=1), dict(a=2, b=3, c=1), dict(a=9, b=9, c=9), dict(a=15, b=1, c=0)]
+
+
+class Reference(Base):
+    def out(self, i):
+        y = (i.a + i.b) % 16
+        y = y - i.c if y > i.c else y
+        y = y // 2 * 2 + (y >= 8)
+        o = sorted([i.a, i.b, i.c])
+        return dict(y=y, mx=o[2], md=o[1], changed=y != i.a)
+=== process/latch_enable
+about: Transparent latches, one with an enable and one with a clear, feeding a flip-flop.
+clauses: 9.2.2.3 latched logic always_latch procedure; 9.2.2.4 sequential logic always_ff procedure
+constructs: always_latch, inferred latch, flip-flop after latch
+clocks: clk=posedge
+--- sv
+module latch_enable (
+  input  logic clk, en, clr,
+  input  logic [3:0] d,
+  output logic [3:0] lq, cq, fq
+);
+  always_latch if (en) lq = d;
+  always @* begin
+    if (clr) cq = 4'd0;
+    else if (en) cq = ~d;
+  end
+  always_ff @(posedge clk) fq <= lq ^ cq;
+endmodule
+--- py
+DIRECTED = [dict(en=0, clr=0), dict(en=0, clr=1), dict(en=1, clr=0, d=5), dict(en=0, clr=0, d=9), dict(en=0, clr=1, d=9), dict(en=0, clr=0, d=2)]
+
+
+class Reference(Base):
+    def start(self):
+        self.l = self.c = self.f = None
+
+    def settle(self, i):
+        if i.en:
+            self.l = i.d
+        if i.clr:
+            self.c = 0
+        elif i.en:
+            self.c = 15 - i.d
+
+    def out(self, i):
+        return dict(lq=self.l, cq=self.c, fq=self.f)
+
+    def tick(self, i, edges):
+        self.f = None if self.l is None or self.c is None else self.l ^ self.c
+=== process/latch_missing_case
+about: A combinational block that leaves an output unassigned in some cases, so that output is a latch.
+clauses: 9.2.2.1 general purpose always procedure; 12.5 case statement
+constructs: always @*, incomplete case, latch inference, one complete output
+--- sv
+module latch_missing_case (
+  input  logic rst,
+  input  logic [1:0] op,
+  input  logic [3:0] a, b,
+  output logic [3:0] y,
+  output logic v
+);
+  always @* begin
+    v = 1'b1;
+    if (rst) y = 4'd0;
+    else case (op)
+      2'd0: y = a;
+      2'd1: y = b;
+      2'd2: y = a + b;
+      default: v = 1'b0;
+    endcase
+  end
+endmodule
+--- py
+RESET = dict(rst=1)
+DIRECTED = [dict(op=0, a=3, b=0), dict(op=3, a=9, b=9), dict(op=3, a=1, b=2), dict(op=2, a=9, b=9), dict(op=3, a=0, b=0)]
+
+
+class Reference(Base):
+    def start(self):
+        self.y = None
+
+    def settle(self, i):
+        if i.rst:
+            self.y = 0
+        elif i.op < 3:
+            self.y = (i.a, i.b, (i.a + i.b) % 16)[i.op]
+
+    def out(self, i):
+        return dict(y=self.y, v=i.rst == 1 or i.op != 3)
+=== process/comb_function_read
+about: always_comb is sensitive to the module signals that a called function reads.
+clauses: 9.2.2.2.1 implicit always_comb sensitivities; 9.2.2.2.2 always_comb compared to always @*
+constructs: always_comb, function reading module signals
+--- sv
+module comb_function_read (
+  input  logic [3:0] a, b, m,
+  output logic [3:0] y
+);
+  function automatic logic [3:0] blend(input logic [3:0] x);
+    blend = (x & m) | (b & ~m);
+  endfunction
+  always_comb y = blend(a);
+endmodule
+--- py
+DIRECTED = [dict(a=5, b=10, m=0), dict(a=5, b=10, m=15), dict(a=5, b=3, m=15), dict(a=5, b=3, m=0), dict(a=5, b=12, m=0)]
+
+
+class Reference(Base):
+    def out(self, i):
+        return dict(y=sum((i.a if i.m >> k & 1 else i.b) & 1 << k for k in range(4)))
+=== process/loop_index_shared
+about: A loop writes registers through blocking and nonblocking assignments, so one is a wire chain and one a shift.
+clauses: 10.4.1 blocking procedural assignments; 10.4.2 nonblocking procedural assignments; 12.7.1 the for-loop
+constructs: for loop, blocking chain, nonblocking shift
+clocks: clk=posedge
+--- sv
+module loop_index_shared (
+  input  logic clk, rst, d,
+  output logic [4:0] shift_nb, flood_b, shift_b
+);
+  integer i;
+  always @(posedge clk)
+    if (rst) begin
+      shift_nb <= 0; flood_b = 0; shift_b = 0;
+    end else begin
+      shift_nb[0] <= d;
+      flood_b[0] = d;
+      for (i = 1; i < 5; i = i + 1) begin
+        shift_nb[i] <= shift_nb[i-1];
+        flood_b[i] = flood_b[i-1];
+      end
+      for (i = 4; i > 0; i = i - 1)
+        shift_b[i] = shift_b[i-1];
+      shift_b[0] = d;
+    end
+endmodule
+--- py
+RESET = dict(rst=1)
+
+
+class Reference(Base):
+    def start(self):
+        self.h = self.f = None
+
+    def out(self, i):
+        return dict(shift_nb=self.h, flood_b=self.f, shift_b=self.h)
+
+    def tick(self, i, edges):
+        if i.rst:
+            self.h = self.f = 0
+        else:
+            self.h = (self.h * 2 + i.d) % 32
+            self.f = 31 * i.d
