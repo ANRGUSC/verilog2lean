@@ -304,6 +304,16 @@ class Miner:
                 seen |= {key}
                 items.append((t, text, about, key, first))
         items = items[:parts]
+        seen = {x[3] for x in items}
+        # Two flags together count too, as in "the last word of an answer waits".
+        flags = [a for a in atoms if self.width[a.about[0]] == 1 and a.about[0] in self.kind][:12]
+        for k, a in enumerate(flags):
+            for b in flags[k+1:]:
+                m = a.mask & b.mask
+                key = (spread(m) - (m & 1)*ones) % prime
+                if m and key not in seen and -key % prime not in seen:
+                    seen |= {key}
+                    items.append((("bin", 1, "and", a.term, b.term), f"{a.text} and {b.text}", a.about[0], key, m & 1))
         table = {}
         for k, x in enumerate(items):
             for s in (1, -1):
@@ -312,18 +322,16 @@ class Miner:
         for k, x in enumerate(items):
             for m, y in enumerate(items[k+1:], k+1):
                 for s, r in ((1, 1), (1, -1), (-1, 1)):
-                    pairs.setdefault((s*x[3] + r*y[3]) % prime, ((s, k), (r, m)))
+                    pairs.setdefault((s*x[3] + r*y[3]) % prime, []).append(((s, k), (r, m)))
         # A counter moves by small steps, except in a reset. Two bits of data often look the same, so they come last.
         steady = [i for i in moving if all(abs(self.columns[i][k+1] - self.columns[i][k]) < 3 or self.columns[i][k+1] == 0 for k in self.pairs)]
         for i in sorted(steady, key=lambda i: (self.width[i] == 2, self.width[i]))[:counters]:
             goal, w, found = pack(self.columns[i]), self.width[i], []
             goal -= self.columns[i][0]*ones
             fits = lambda way: len({k for _, k in way}) == len(way) and all(items[k][2] != i for _, k in way)
-            for one in [()] + [x for x in table.values()] + [x for x in pairs.values()]:
+            for one in [()] + [x for x in table.values()] + [x[0] for x in pairs.values()]:
                 rest = (goal - sum(s*items[k][3] for s, k in one)) % prime
-                for more in (table.get(rest), pairs.get(rest)):
-                    if not more:
-                        continue
+                for more in [*filter(None, [table.get(rest)]), *pairs.get(rest, ())[:4]]:
                     way = tuple(sorted(one + more, key=lambda x: x[1]))
                     if fits(way) and way not in found:
                         found.append(way)
@@ -332,11 +340,11 @@ class Miner:
             if not found:       # Counters on both sides of a design differ by what the design holds.
                 for m, (_, _, about, key, _) in enumerate(items):
                     if about in steady and about != i and self.width[about] == w:
-                        for one in pairs.values():
+                        for one, *_ in pairs.values():
                             more = pairs.get((goal - key - sum(s*items[k][3] for s, k in one)) % prime)
                             if not more:
                                 continue
-                            way = tuple(sorted(((1, m), *one, *more), key=lambda x: x[1]))
+                            way = tuple(sorted(((1, m), *one, *more[0]), key=lambda x: x[1]))
                             if fits(way) and way not in found:
                                 found.append(way)
                                 if len(found) > 5:

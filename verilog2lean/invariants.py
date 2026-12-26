@@ -440,7 +440,8 @@ class Findings:
         if self.open:
             prover = self.behaviour.prover if self.behaviour else Prover(circuit)
             try:
-                self.searcher, self.failures, self.depth = falsify(circuit, prover, self.explorer.starts, set(self.open), seconds*.5)
+                self.searcher, self.failures, self.depth = falsify(circuit, prover, self.explorer.starts, set(self.open),
+                                                                   seconds*min(1.2, .5 + len(self.open)/40))
             except (Limit, Unsupported, RecursionError, MemoryError) as e:
                 self.trouble = self.trouble or f"counterexample search: {type(e).__name__}: {e}"[:300]
             failed = {r.name for r, _ in self.failures}
