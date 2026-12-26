@@ -343,7 +343,7 @@ This is the one scored run of `heldout-4`, on all 888 modules. The tool was froz
 Runs, old and new: translation [51955942925](https://github.com/ANRGUSC/verilog2lean/actions/runs/51955942925), [51955088975](https://github.com/ANRGUSC/verilog2lean/actions/runs/51955088975); proofs [51955925147](https://github.com/ANRGUSC/verilog2lean/actions/runs/51955925147), [51955906965](https://github.com/ANRGUSC/verilog2lean/actions/runs/51955906965);
 rules [51955937079](https://github.com/ANRGUSC/verilog2lean/actions/runs/51955937079), [51955919342](https://github.com/ANRGUSC/verilog2lean/actions/runs/51955919342); assertions [51955931220](https://github.com/ANRGUSC/verilog2lean/actions/runs/51955931220), [51955913288](https://github.com/ANRGUSC/verilog2lean/actions/runs/51955913288).
 
-**Theorems.** Lean checked everything that counts as proved here, and every run that breaks a rule or an assertion.
+**Theorems.** Lean checked everything that counts as proved here, and every run that counts in the rates as breaking a rule or an assertion.
 
 * *Invariants.* The mark is met by one design, and runs of the same tool differ by about two in a hundred designs. So read it as about 70%, not as above 70%. The gain of
   42 designs over the old tool is far larger than that.
@@ -351,7 +351,7 @@ rules [51955937079](https://github.com/ANRGUSC/verilog2lean/actions/runs/5195593
   rates have different denominators. One design with 10 more rules ended with an error of Lean. With them,
   85.9% of 341 are decided. The rules of the 2 designs that ran out of memory are in neither number.
 * *Failures in the run for rules.* Together with the authors' assertions in the same modules, the new tool found 84, of which Lean checked 82. Icarus could replay 80 on the source and
-  **confirmed 46**. The other 34 were not seen there, and the cause was not studied. 22 of the 84 depend on inputs that belong to no recognized interface. The totals do not say how many of these
+  **confirmed 46**. The other 34 were not confirmed, and the cause was not studied. 22 of the failures depend on inputs that belong to no recognized interface. The totals do not say how many of these
   are rules. A broken rule is no proof of a bug.
 * *Assertions of the authors.* 1,321 proved and 213 false on some run, against 1,334 and 186, of which 6 were not checked. **There is no gain in the rate.** The old tool lost 5 suites to its memory
   limit and the new one none, but the new tool does not translate 3 more, 37 against 34. In 55 of the 83 suites every assertion is proved, against 58 of 86.
