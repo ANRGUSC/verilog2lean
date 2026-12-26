@@ -96,6 +96,8 @@ jobs:
           apt-get install -y --no-install-recommends git ca-certificates curl unzip zstd elan python3 python3-venv build-essential ccache yosys verilator iverilog
           python3 -m venv /opt/formal
           /opt/formal/bin/pip install yowasp-yosys==0.72.0.0.post1310
+          # Its first call compiles for a minute. That must not count against the time limit of the first designs.
+          /opt/formal/bin/yowasp-yosys -V
           curl -fsSLo /tmp/sv2v.zip https://github.com/zachjs/sv2v/releases/download/v0.0.13/sv2v-Linux.zip
           echo "552799a1d76cd177b9b4cc63a3e77823a3d2a6eb4ec006569288abeff28e1ff8  /tmp/sv2v.zip" | sha256sum -c
           unzip -j /tmp/sv2v.zip '*/sv2v' -d /opt/formal/bin
