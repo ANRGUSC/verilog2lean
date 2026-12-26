@@ -100,11 +100,11 @@ class Blaster:
     def look(self, o, w, a, count, need, step=1, n=0):
         """The first `need` bits of a word after a shift to the right. The largest step goes first,
         so that each step halves what is left. Stage n has the variables from o + n*w on."""
+        while n < len(count) and count[n] == FALSE:     # An address is much shorter than its memory.
+            step, n = 2*step, n+1
         if n == len(count):
             return (a + [FALSE]*need)[:need]
         s = count[n]
-        if s == FALSE:
-            return self.look(o, w, a, count, need, 2*step, n+1)
         r = self.look(o, w, a, count, min(w, need+step), 2*step, n+1)
         o += n*w
         return [self.gmux(s, o+k, r[k+step] if k+step < len(r) else FALSE, r[k]) for k in range(need)]

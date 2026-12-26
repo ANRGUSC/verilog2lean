@@ -779,7 +779,8 @@ def explore(prover, engine, option, deadline, seed):
 
 WORK = 90000        # Longest proof about samples that the kernel should replay in one theorem.
 PART = 240000       # The same for a part of the induction step that cannot be split.
-ALL = 4000000       # For all parts of the step together.
+ALL = 700000        # For all proofs together, about two minutes and 3 GB in Lean.
+SUITE = 1600000     # The same for a design with assertions.
 GROUP = 48          # Facts about one or two samples in one theorem.
 
 
@@ -855,7 +856,7 @@ class Finisher:
                 again.append([f for f in group if id(f) not in gone])
         return again
 
-    def run(self, total=ALL):
+    def run(self, total):
         todo = deque(self.groups)
         while True:
             while todo:
@@ -898,6 +899,7 @@ def finish(result, seconds=60):
     would be too long for the kernel are dropped from the result."""
     p, deadline, done, before = result.prover, clock() + seconds, {}, len(result.invariant)
     engine = result.engine = result.engine or Engine(p, random.Random(1))
+    total = SUITE if any(f.rank == ASSERTED for f in result.invariant) else ALL
     if result.invariant:
         asserted, best = lambda facts: sum(f.rank == ASSERTED for f in facts), None
         for facts, depth in [(result.invariant, result.depth), *reversed(result.shallow)]:
@@ -905,7 +907,7 @@ def finish(result, seconds=60):
             if best and asserted(facts) <= asserted(best[0]):
                 continue
             result.invariant, result.depth = facts, depth
-            done = Finisher(result, clock() + seconds*.6).run()
+            done = Finisher(result, clock() + seconds*.6).run(total*3//4)
             if best is None or asserted(result.invariant) > asserted(best[0]):
                 best = result.invariant, result.depth, result.parts, done
         result.invariant, result.depth, result.parts, done = best
@@ -940,12 +942,16 @@ def finish(result, seconds=60):
     queues, result.queues = result.queues, []
     for q, rows in queues:
         proved = proofs([rows], WORK, True)
-        if proved and sum(proof.work for _, proof in proved) <= ALL:
+        if proved and sum(proof.work for _, proof in proved) <= total//2:
             q["groups"] = [group for group, _ in proved]
             for k, (_, proof) in enumerate(proved):
                 done[f"queue_{len(result.queues)}_{k}"] = proof
             result.queues.append((q, rows))
-    found = proofs([group for group, _ in engine.together(result.relations, GROUP)], WORK)
+    found, left = [], total - sum(proof.work for proof in done.values())
+    for group, proof in proofs([group for group, _ in engine.together(result.relations, GROUP)], WORK):
+        if proof.work <= left:
+            found.append((group, proof))
+            left -= proof.work
     result.groups = [group for group, _ in found]
     done.update((f"links_{n}", proof) for n, (_, proof) in enumerate(found))
     result.relations = [f for g in result.groups for f in g]
