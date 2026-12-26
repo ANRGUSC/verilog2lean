@@ -89,6 +89,8 @@ jobs:
       CONFIRM: ${{ inputs.confirm }}
       SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
       HALF: ${{ inputs.half }}
+      # Logs and files of a run are public. They name no design and hold totals only, on every split.
+      V2L_PUBLIC: '1'
     steps:
       - name: Install prerequisites
         run: |
@@ -142,19 +144,6 @@ jobs:
             build/bench/*.json
             !build/bench/corpus.json
           if-no-files-found: error
-      - name: The rows without their claims as annotations, which the API serves in pieces of 4096 letters
-        if: inputs.split != 'heldout-4' && inputs.half != 'check'
-        run: |
-          for f in build/bench/*.jsonl; do
-            python3 -c 'import json, sys; [print(json.dumps({k: v for k, v in json.loads(l).items() if k not in ("claims", "file", "proof_hints")})) for l in sys.stdin]' < "$f" |
-              zstd -19 -c | base64 -w 4000 | head -10 | awk -v n="$(basename "$f")" '{print "::notice title=" n " " NR "::" $0}'
-          done
-      - name: Detailed rows of open splits
-        if: inputs.split != 'heldout-4'
-        uses: actions/upload-artifact@v4
-        with:
-          name: part-rows-${{ matrix.shard }}
-          path: build/bench/*.jsonl
   merge:
     needs: grade
     runs-on: ubuntu-latest
@@ -175,8 +164,3 @@ jobs:
           name: totals
           path: build/bench/*.json
           if-no-files-found: error
-      - if: inputs.split != 'heldout-4'
-        uses: actions/upload-artifact@v4
-        with:
-          name: rows
-          path: build/bench/*.jsonl
