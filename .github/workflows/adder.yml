@@ -2,11 +2,15 @@ name: Adder tutorial
 on:
   workflow_dispatch:
   push:
+    branches: [main, multi-agent]
     paths: ['examples/adder2/**', '.github/workflows/adder.yml']
   pull_request:
     paths: ['examples/adder2/**', '.github/workflows/adder.yml']
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/multi-agent' && github.ref != 'refs/heads/main' }}
 jobs:
   proof:
     runs-on: ubuntu-24.04
@@ -16,6 +20,10 @@ jobs:
           persist-credentials: false
       - run: |
           sudo apt-get update
-          sudo apt-get install -y elan yosys
+          sudo apt-get install -y elan
+          # The Yosys of this Ubuntu is 0.33 and is refused.
+          python3 -m venv ~/formal
+          ~/formal/bin/pip install yowasp-yosys==0.72.0.0.post1310
+          export PATH="$HOME/formal/bin:$PATH"
           elan toolchain install "$(cat lean-toolchain)"
           bash examples/adder2/check.sh

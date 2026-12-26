@@ -241,7 +241,8 @@ class Checker:
                 self.rule(f"{label}_stb_in_cyc", f"!{stb} || {cyc}", f"{stb} is 1 only while {cyc} is 1", True, master)
                 self.rule(f"{label}_stays", f"!{wait} || !{cyc} || {stb}", f"{stb} stays 1 while {stall} is 1", True, master)
                 open_ = f"{label}_open"
-                self.lines.append(f"  reg [{COUNT-1}:0] {open_} = 0; always @({self.held if self.reset else self.at}) {f"if ({self.reset}) {open_} <= 0; else " if self.reset else ""}if (!{cyc}) {open_} <= 0; else "
+                reset = f"if ({self.reset}) {open_} <= 0; else " if self.reset else ""
+                self.lines.append(f"  reg [{COUNT-1}:0] {open_} = 0; always @({self.held if self.reset else self.at}) {reset}if (!{cyc}) {open_} <= 0; else "
                                   f"{open_} <= {open_} + (({stb} && !{stall}) ? {COUNT}'d1 : {COUNT}'d0) - (({ends}) ? {COUNT}'d1 : {COUNT}'d0);")
                 self.lines.append(f"  always @({self.at}) assume ({open_} < {(1 << COUNT)-2});")
                 self.rule(f"{label}_answers", f"!{cyc} || !({ends}) || {open_} != 0 || {stb} && !{stall}", f"{ack} only answers an accepted request", True, not master)

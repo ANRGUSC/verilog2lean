@@ -1,0 +1,16 @@
+Verilog2Lean 0.1.0
+
+The first version. It translates synthesizable Verilog and SystemVerilog into
+Lean 4 models, finds and proves what a design does in every cycle, checks the
+rules of standard interfaces, and shows a checked run for a false assertion.
+
+Lean's kernel checks every proof about the model. The step from the source to
+the model is tested and not proved. docs/release-notes/0.1.0.md lists what is
+proved, what is tested and what is assumed.
+
+Regenerate every model and proof that an earlier commit made.
+
+Systems of stream blocks are proved from the contracts of their blocks.
+
+PENDING(V2): one line for the result on fidelity.
+PENDING(V3): one line for the result on proof coverage.

@@ -1,6 +1,9 @@
 # Reproducible evidence and open obligations
 
-The [reference CI run](https://github.com/ANRGUSC/verilog2lean/actions/runs/50036188901) checks [this revision](https://github.com/ANRGUSC/verilog2lean/commit/8bd4d4b75e5fdffe0b08dc9b295c81e0804716de). The [workflow](../.github/workflows/verify.yml) fixes the commands and Lean version and writes JSON artifacts. All examples are self-contained.
+This page describes the state of December 17, 2026, before the automatic proofs. For later results see the
+[release notes](release-notes/0.1.0.md) and the [benchmark](../bench/README.md).
+
+The [reference CI run](https://github.com/ANRGUSC/verilog2lean/actions/runs/50036188901) checks [this revision](https://github.com/ANRGUSC/verilog2lean/commit/8bd4d4b75e5fdffe0b08dc9b295c81e0804716de). The [workflow](../.github/workflows/verify.yml) fixes the commands and Lean version and writes JSON artifacts. All examples on this page are self-contained.
 
 ## Which part is proved?
 
@@ -40,7 +43,7 @@ The table gives median ± median absolute deviation over six fresh-process trial
 ## Next research tests
 
 1. Prove translation for independent concurrent processes and shared scheduling regions. Require an explicit semantics or rejection for ambiguous order.
-2. Extend guard and invariant discovery to interacting registers. Check a proposed invariant for initiation and consecution before using it in a proof.
+2. Extend guard and invariant discovery to interacting registers. Check a proposed invariant for initiation and consecution before using it in a proof. *Done since, see [automatic proofs](invariants.md).*
 3. Compose timing and fairness across handshakes with explicit reset and cancellation rules.
 4. Expand the canonical VHDL grammar and verify elaboration for generics and hierarchy.
-5. Freeze independent design families and specifications before a blinded study. Count frontend refusals, unresolved proofs, timeouts and disproved specifications separately. Keep simulation and external decision procedures separate from Lean kernel results.
+5. Freeze independent design families and specifications before a blinded study. *Design families are frozen in the [benchmark](../bench/README.md), and specifications are not.* Count frontend refusals, unresolved proofs, timeouts and disproved specifications separately. Keep simulation and external decision procedures separate from Lean kernel results.

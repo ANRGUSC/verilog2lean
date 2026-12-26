@@ -16,6 +16,7 @@ from .expr import Unsupported
 from .frontend import Options, executable, ident, shifts
 from .replay import rebuild
 from .sources import simple
+from .tools import paths
 
 
 def script(files, top, params, defines, incdirs):
@@ -41,7 +42,7 @@ def crosscheck(files, top, params=None, defines=(), incdirs=(), timeout=120):
     if not tool:
         raise Unsupported("the cross-check needs a Yosys build with slang")
     text = script(files, top, params or {}, defines, incdirs)
-    p = subprocess.run([tool, "-p", text], capture_output=True, text=True, timeout=timeout, errors="replace")
+    p = subprocess.run([tool, "-p", paths(tool, text)], capture_output=True, text=True, timeout=timeout, errors="replace")
     if p.returncode:
         stage = "slang" if "read_slang" in p.stdout[-6000:] and "EQUIV_MAKE" not in p.stdout else "yosys"
         return dict(status="not comparable", stage=stage, detail=(p.stderr or p.stdout)[-600:])

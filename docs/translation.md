@@ -23,7 +23,7 @@ python3 -m verilog2lean design.sv --top design --auto --out build/Design.lean
 prints the reason for each. The sidecar records them under `relaxations`. The
 same model results from passing those options by hand. If the Yosys parser
 fails, it tries the slang front end of YoWASP Yosys and then sv2v, when
-installed, and records each failure.
+installed, and records each failure. A Yosys before 0.52 is not tested and is refused.
 
 | Option | Reading it applies |
 |---|---|

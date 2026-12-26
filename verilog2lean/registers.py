@@ -1,9 +1,9 @@
 """Certify the register bank against independently structured cell records."""
 import argparse
 from pathlib import Path
-import os
 import subprocess
 from .expr import Unsupported, lit
+from .library import environment
 from .lower import DFF, param
 from .replay import rebuild
 
@@ -79,7 +79,7 @@ def main():
     model = c.emit()
     args.out.parent.mkdir(parents=True,exist_ok=True)
     args.out.write_text("import Verilog2Lean.Register\n"+model+"\n"+extra)
-    env = dict(os.environ, LEAN_PATH=str(Path(".lake/build/lib/lean").absolute()))
+    env = environment()
     subprocess.run(["lean","-DwarningAsError=true",str(args.out)],env=env,check=True)
     print("Checked",len(c.info["registers"]),"register bindings")
 
