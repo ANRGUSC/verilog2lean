@@ -12,3 +12,5 @@ import Verilog2Lean.Sweep
 import Verilog2Lean.Induct
 import Verilog2Lean.Queue
 import Verilog2Lean.Witness
+import Verilog2Lean.Attach
+import Verilog2Lean.Breach
