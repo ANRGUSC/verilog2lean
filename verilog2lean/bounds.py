@@ -9,7 +9,7 @@ from .mine import Fact, WIDE, const, eq, number, ule
 from .refute import Limit
 
 LIST = 24           # Most values in a list.
-STORED = 2500000    # Most clauses to keep for later questions, about a gigabyte.
+STORED = 1500000    # Most clauses to keep for later questions, about 600 megabytes.
 GATES = 6000        # About the most logic behind one group of registers.
 
 

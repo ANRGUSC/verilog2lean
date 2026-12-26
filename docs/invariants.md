@@ -113,7 +113,8 @@ interfaces, and checks them in the same way.
    that share logic, so one hard group does not take the others down.
 4. [bounds.py](../verilog2lean/bounds.py) looks for ranges and lists of values of single registers without samples:
    it starts with the first value and adds each value that one more cycle can reach.
-   This finds the limit of a counter that no random run fills.
+   This finds the limit of a counter that no random run fills. For a register that an enable loads from a table, the
+   premise is that the enable is on in the first sample.
 5. The same loop checks which sample facts and transitions follow.
 6. Facts that follow from others are dropped. Assertions always stay.
 
@@ -151,6 +152,17 @@ a solver proof costs about a tenth of a millisecond. Proofs are split so that
 each theorem stays within memory, and [slim.py](../verilog2lean/slim.py) first leaves out all logic that
 the solver's proof does not use. If all proofs together would take too long, the last facts are dropped.
 
+### When Lean's time ends
+
+`--timeout SECONDS` bounds Lean's work, 900 seconds without it. The file is ordered so that an early end
+still leaves something: first the invariant, then queues, resets, assertions and failing runs, and last the facts about one cycle.
+A large invariant is split into stages, the cheap ones first. Each stage with those before it is an
+invariant on its own, and `Claim.Kept.more` in Lean carries it over to the next.
+
+If the time or the memory ends, the tool keeps the theorems that Lean has finished, cuts the file after the last of them, and reports
+only these. It prints how many facts it left out, and the report has their number as `claims_left_out`. An
+assertion among them is listed as open. If Lean rejects anything, nothing counts.
+
 [Tests](../tests/test_induct.py) compare both encoders clause by clause, and
 require that Lean rejects a correct proof when one constant of the circuit changes.
 
@@ -176,6 +188,10 @@ a checked certificate into a theorem about every cycle.
 * An assertion listed as `open` is not proved. It can still be false.
 * A design whose registers can take every combination of values has no invariant. Many memories,
   synchronizers and pipelines are of this kind. The tool then reports only sample facts and transitions.
+  [The benchmark](../bench/README.md#proof-coverage-december-26-2026) counts them.
+* The searches have time limits, in processor time. For small designs like those in the tutorials none of them is
+  reached, and the facts and their order do not depend on the machine. For large designs a slower machine can find fewer facts. Another
+  version of Yosys can also change them.
 * Memories above about 2,000 bits get no facts about reads and writes, because each such fact needs all
   words twice. A fault in their write enable goes unnoticed.
 * The search proposes fixed forms of facts. It finds no loop invariant of an

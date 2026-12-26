@@ -14,7 +14,7 @@ from .refute import Limit
 
 GATES = 9000        # About the most logic behind one group.
 SIZE = 64           # Most facts of one group.
-STORED = 2500000    # Most clauses to keep for later questions, about a gigabyte.
+STORED = 1500000    # Most clauses to keep for later questions, about 600 megabytes.
 
 
 class Group:
@@ -144,6 +144,7 @@ class Engine:
                     waiting.add(h)
                     dirty.append(h)
                 g.facts = []
+        self.stored = []        # Lean needs the memory later.
         return [f for f in facts if id(f) in live]
 
     def settle(self, g, live, known, drop, seconds):
