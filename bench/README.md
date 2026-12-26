@@ -309,3 +309,90 @@ or finds a run that breaks it.
 **This round did not improve general proofs on unseen designs**, and the queue theorem again
 found nothing in the held-out sample. It recognizes 15 of 16 handwritten styles. Whether the sample has queues that it should
 recognize is not known.
+
+## Proof coverage, December 26, 2026
+
+This round looks for more facts about designs that nobody tuned the tool for. **All sets here are open.** The retired
+held-out sets are split by project into two halves. Rows of the *tune* half were read during the work. Of the *check* half
+only totals were printed. Both halves were held-out sets of earlier rounds, so neither is a new held-out result. `heldout-4` was not run.
+
+Old is commit `4956507`, new is `8449634`. Both ran on the same modules with the same limits. For
+proofs with faults these are 200 seconds for Lean and 600 seconds for the whole design.
+
+### Theorems
+
+Each number counts only what Lean checked. A rate has all sequential designs below it, also those that ran out of time.
+
+| Open set | Measure | Old | New | Runs, old and new |
+|---|---|---:|---:|---|
+| Check half, every 3rd module | Sequential designs with an invariant | 41 of 78 (52.6%) | **50 of 78 (64.1%)** | [51905788090](https://github.com/ANRGUSC/verilog2lean/actions/runs/51905788090), [51944093842](https://github.com/ANRGUSC/verilog2lean/actions/runs/51944093842) |
+| | Visible faults caught | 479 of 641 (74.7%) | **601 of 654 (91.9%)** | the same |
+| Tune half, every 3rd module | Sequential designs with an invariant | 82 of 135 (60.7%) | 94 of 136 (69.1%) | [51895587236](https://github.com/ANRGUSC/verilog2lean/actions/runs/51895587236), [51944097886](https://github.com/ANRGUSC/verilog2lean/actions/runs/51944097886) |
+| | Visible faults caught | 735 of 1,149 (64.0%) | 993 of 1,174 (84.6%) | the same |
+| Check half, every 2nd module | Rules of interfaces decided | 25 of 26 | 26 of 26, at `de0b213` | [51905790021](https://github.com/ANRGUSC/verilog2lean/actions/runs/51905790021), [51908857726](https://github.com/ANRGUSC/verilog2lean/actions/runs/51908857726) |
+| Tune half, all modules | Rules of interfaces decided | 69 of 159 (43.4%) | 157 of 212 (74.1%) | [51895584736](https://github.com/ANRGUSC/verilog2lean/actions/runs/51895584736), [51944099776](https://github.com/ANRGUSC/verilog2lean/actions/runs/51944099776) |
+| Development suites | Assertions of the authors decided | 1,512 of 1,903 (79.5%) | 2,547 of 3,408 (74.7%) | [51895592281](https://github.com/ANRGUSC/verilog2lean/actions/runs/51895592281), [51944095854](https://github.com/ANRGUSC/verilog2lean/actions/runs/51944095854) |
+
+**The two rates in the last row do not compare.** Nine of the 47 suites exceeded the memory limit with the old tool, and such suites leave
+the denominator. The new tool finishes all 47. It proves 2,508 assertions and breaks 39, against 1,506 and 6.
+
+The number of sequential designs and of visible faults differs a little between runs. A few modules near a time limit of a front end
+translate in one run and not in the next, and only designs with a checked proof get faults. A run at the earlier commit `2619b12` gave 49 of 79 on
+the check half and 96 of 137 on the tune half. So a difference of two designs says nothing.
+
+*Invariant* means at least one nontrivial invariant or assertion. The rules and the assertions of authors count as decided if they are proved,
+or broken by a run that Lean checked. Acceptance by the translator and agreement with simulation were not measured here.
+This round changed neither.
+
+### If Lean runs out of time
+
+The old tool lost every fact of a design whose file Lean did not finish. The new one puts the invariants first and keeps what is finished,
+see [the description](../docs/invariants.md#when-leans-time-ends). `cut_short` in the totals counts such designs. They count as
+proved only with theorems that Lean finished, and an assertion that it did not reach counts as open.
+
+In the runs above this kept two designs of the check half, two of the tune half and one with rules. An earlier commit, `de0b213`, lost four, two and none of
+these to a Lean timeout, and the suite `axilsingle`, whose 466 proved assertions are now in the table. Most of its time went into giving each
+of 2,000 facts a theorem of its own. That step is now much faster.
+
+### Designs that have no invariant
+
+At `de0b213`, 45 of the 136 sequential designs in the tune sample had only facts about single cycles, or nothing.
+For each we asked whether every combination of register values can occur. If so, no condition on the registers alone holds in every cycle.
+
+| Result | Designs |
+|---|---:|
+| Every combination occurs | 24 |
+| Random combinations that were tried all occur, no proof for the rest | 5 |
+| The tool now finds an invariant, for two of them after an enable has loaded a table | 4 |
+| Not decided | 12 |
+
+Of the 24, z3 proved for 15 that the inputs take any state to any other in the same number of cycles. For 6 memories it
+proved this word by word, and for 3 designs with at most 10 bits of state a solver reached every value from the start.
+These are checks by a solver, not theorems in Lean. **This number stands beside the measure and does not change it.** The frozen mark
+for `heldout-4` has all sequential designs in its denominator, and a design without any invariant counts as a miss.
+
+### Time
+
+Minutes of grading, summed over all machines, with four designs at a time on each:
+
+| Set | Modules | Old | New |
+|---|---:|---:|---:|
+| Check half, proofs | 198 | 55 | 40 |
+| Tune half, proofs | 273 | 61 | 73 |
+| Tune half, rules | 818 | 166 | 130 |
+| Development suites | 76 | 128 | 82 |
+
+This is about 50 to 65 seconds for each module of the first two sets, with both tools. With the new tool a sequential design of the tune half takes 27 seconds in the
+median, 71 on average and 574 at most, with its 12 faults. Machines differ, so small differences mean little.
+
+### What got worse, and what stays open
+
+* `scr1_pipe_csr` had an invariant in two runs of the tune half and none in the last one. The search depends on the time that it gets.
+* Three suites have fewer proved assertions than at `2619b12`: `axildouble` 255 instead of 287, `dblfetch` 67 instead of 87, `axisbroadcast` 6 instead of 13. The
+  large suites change in this way from run to run.
+* Of the 55 open rules, two were broken by a run that Lean did not check.
+* Facts about memories above about 2,000 bits are not tried, so a fault in their write enable goes unnoticed.
+* 35 of the others belong to one Wishbone crossbar, `conbus5x6`.
+* In the rules track three modules of the tune half still exceed the memory limit and one the time limit, so their results are lost. For
+  `rr_arbiter` and `io_interconnect` Yosys itself needs more than 6 GB. For `tmu2` it is the search and Lean together, and `AXI_Interconnect` runs
+  out of time. One design of the check half exceeds the memory limit with both tools.
