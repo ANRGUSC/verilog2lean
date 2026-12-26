@@ -1408,13 +1408,20 @@ def lean(result, done, name="behaviour"):
             proof = f"Claim.{whole}.append (Claim.{whole}.more ({mine}) {before}_{kind}) {new}" if stage else new
             theorem(f"{claim}_{kind}", f"theorem {claim}_{kind} : {claim}.{whole} design {result.depth} {claim}.invariant := {proof}")
         mine = context.replace(f"{name}.", f"{claim}.") + late.replace(f"{name}.", f"{claim}.")
-        for k in range(said, count):
-            f = result.invariant[k]
-            theorem(f"{name}_{k}", comment(f.text), f"theorem {name}_{k} {mine} :",
-                    f"    ({term(f.term)} : Expr 1).eval (trace design s u t) = 1 :=",
-                    f"  Claim.fact {k} rfl {claim}_base {claim}_step s u h t late")
-            rows.append(dict(claim=names[-1], fact=f.text, premise=premise, kind="invariant"))
-        said = count
+        for j, n in enumerate(numbers):     # A fact is found much faster in its part than in a long invariant.
+            member = "m" if not j else "(List.mem_append_right _ m)"
+            for _ in range(size-1-j):
+                member = f"(List.mem_append_left _ {member})"
+            member = f"(List.mem_append_right _ {member})" if stage else member
+            whole = f"{name}_part_{n}_holds"
+            theorem(whole, f"theorem {whole} {mine} : ∀ e ∈ {name}_part_{n}, e.eval (trace design s u t) = 1 :=",
+                    f"  fun e m => Claim.holds {claim}_base {claim}_step s u h t late e {member}")
+            for k, f in enumerate(result.parts[n]):
+                theorem(f"{name}_{said+k}", comment(f.text), f"theorem {name}_{said+k} {mine} :",
+                        f"    ({term(f.term)} : Expr 1).eval (trace design s u t) = 1 :=",
+                        f"  {whole} s u h t late _ (List.mem_of_getElem? (i := {k}) rfl)")
+                rows.append(dict(claim=names[-1], fact=f.text, premise=premise, kind="invariant"))
+            said += len(result.parts[n])
     held = []
     for n, (q, _) in enumerate(result.queues):
         out += [f"def {name}_{part}_proof : Proof := {proof.text()}" for part, proof in done.items() if part.startswith(f"queue_{n}_")]
