@@ -81,7 +81,7 @@ class Sealed(unittest.TestCase):
             except SystemExit:
                 return False
         self.assertTrue(allowed("heldout-4", *yes, "--shard", "2/3"))
-        for rest in ([], ["--confirm", "yes"], [*yes, "--only", "x"], [*yes, "--every", "2"], [*yes, "--offset", "1"], [*yes, "--simulate", "4"]):
+        for rest in ([], ["--confirm", "yes"], [*yes, "--only", "x"], [*yes, "--every", "2"], [*yes, "--offset", "1"], [*yes, "--simulate", "4"], [*yes, "--shard", "1/888"]):
             self.assertFalse(allowed("heldout-4", *rest), rest)
         for split in ("heldout", "heldout-2", "heldout-3", "development"):
             self.assertTrue(allowed(split, "--only", "x", "--every", "2"))
