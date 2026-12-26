@@ -28,10 +28,11 @@ import sys
 from tempfile import TemporaryDirectory, gettempdir
 import time
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+from bench.corpus import SEALED, SPLITS, TOOL
+from bench.shards import arguments, discretion, guard, rates, stamp, suffix
+
+sys.path.insert(0, str(TOOL))
 sys.setrecursionlimit(20000)
-from bench.corpus import SPLITS  # noqa: E402
 from bench.run import TIMEOUT  # noqa: E402
 from verilog2lean.automatic import automatic  # noqa: E402
 from verilog2lean.expr import Unsupported  # noqa: E402
@@ -167,7 +168,7 @@ def measure(job):
         if track == "rules":
             with TemporaryDirectory() as directory:
                 c, meta, checker = build(d["files"], d["top"], {}, [], Path(directory)/"rules.sv", options, TIMEOUT)
-            row.update(interfaces=sorted({kind for kind, _, _ in checker.found}))
+            row.update(interfaces=sorted({kind for kind, _, _ in checker.found}), rules_written=sum(r.design for r in checker.rules))
             if c is None:
                 return dict(row, grade="no rule")
         else:
@@ -197,7 +198,7 @@ def measure(job):
     with TemporaryDirectory() as directory:
         path = Path(directory)/"Proof.lean"
         path.write_text(text)
-        env = dict(os.environ, LEAN_PATH=str(ROOT/".lake/build/lib/lean"), LEAN_NUM_THREADS="1")
+        env = dict(os.environ, LEAN_PATH=str(TOOL/".lake/build/lib/lean"), LEAN_NUM_THREADS="1")
         try:
             # Long proofs need much memory, so those of the suites run one at a time.
             with open(Path(gettempdir())/"verilog2lean-bench.lock", "w") as lock:
@@ -219,8 +220,10 @@ def measure(job):
         row.update(inject(d["id"], c, found))
     if checker:
         proved, failed = set(found.assertions()), {r.name for r, _ in found.failures}
+        checked = {r.name for r, proof in found.failures if proof is not None}
         rules = [(f"assert:{r.name}", r.standard) for r in checker.rules if r.design]
         row.update(rules=len(rules), rules_proved=sum(n in proved for n, _ in rules), rules_failed=sum(n in failed for n, _ in rules),
+                   rules_checked=sum(n in checked for n, _ in rules),
                    standard=sum(s for _, s in rules), standard_proved=sum(s and n in proved for n, s in rules),
                    standard_failed=sum(s and n in failed for n, s in rules), failed=sorted(failed),
                    **confirmations(d, c, found, checker), **violate(d["id"], c, proved))
@@ -308,37 +311,12 @@ def violate(seed, c, proved):
     return dict(faults=counts["faults"], caught=counts["caught"], visible=counts["visible"], visible_caught=counts["visible_caught"])
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--split", choices=SPLITS, required=True)
-    parser.add_argument("--corpus", type=Path, default=Path("build/bench/corpus.json"))
-    parser.add_argument("--formal", action="store_true",
-                        help="only modules with a FORMAL section: prove the authors' assertions, without faults")
-    parser.add_argument("--rules", action="store_true",
-                        help="check the rules of recognized interfaces, with faults that break them")
-    parser.add_argument("--every", type=int, default=1)
-    parser.add_argument("--offset", type=int, default=0, help="first module to take with --every")
-    parser.add_argument("--workers", type=int, default=2)
-    args = parser.parse_args()
-    designs = [d for d in json.loads(args.corpus.read_text()) if d["split"] == args.split][args.offset::args.every]
-    out = args.corpus.parent.resolve()
-    os.chdir(args.root)
-    if args.formal:
-        designs = [d for d in designs if suite(d)]
-    track = "formal" if args.formal else "rules" if args.rules else "faults"
-    name = {"faults": "proofs"}.get(track, track)
-    rows = []
-    for row in supervise([(d, track) for d in designs], args.workers):
-        rows.append(row)
-        if args.split.startswith("development"):
-            with (out/f"{name}.jsonl").open("w" if len(rows) == 1 else "a") as f:
-                f.write(json.dumps(row) + "\n")
+def totals(rows, track):
     sequential = [r for r in rows if r["grade"] not in ("not translated", "combinational", "no assertion", "no rule")]
     for r in sequential:
         for k in ("invariants", "transitions", "samples", "queues", "assertions", "open_assertions", "failures", "checked_failures", "reset_registers"):
             r.setdefault(k, 0)
-    summary = dict(split=args.split, modules=len(rows), grades=dict(Counter(r["grade"] for r in rows)),
+    summary = dict(modules=len(rows), grades=dict(Counter(r["grade"] for r in rows)),
                    sequential=len(sequential), proved=sum(r["grade"] == "proved" for r in sequential),
                    behaviour=sum(r["grade"] in ("proved", "behaviour only") for r in sequential),
                    invariants=sum(r["invariants"] for r in sequential if r["grade"] == "proved"),
@@ -354,13 +332,52 @@ def main():
                    all_assertions=sum(r["assertions"] + r["open_assertions"] + r["failures"] for r in sequential),
                    complete=sum(r["grade"] == "proved" and r["assertions"] > 0 and not r["open_assertions"] for r in sequential),
                    **{k: sum(r.get(k, 0) for r in rows) for k in ("faults", "caught", "visible", "visible_caught")})
-    if args.rules:
-        summary.update({k: sum(r.get(k, 0) for r in rows) for k in ("rules", "rules_proved", "rules_failed", "standard", "standard_proved", "standard_failed", "simulated", "confirmed", "unruled")},
+    if track == "rules":
+        summary.update({k: sum(r.get(k, 0) for r in rows) for k in ("rules_written", "rules", "rules_proved", "rules_failed", "rules_checked", "standard", "standard_proved", "standard_failed", "simulated", "confirmed", "unruled")},
                        recognized=sum(bool(r.get("interfaces")) for r in rows), checked_designs=sum(r["grade"] in CHECKED for r in sequential),
                        designs_with_a_failure=sum(r.get("rules_failed", 0) > 0 for r in rows),
                        interfaces=dict(Counter(k for r in rows for k in r.get("interfaces", ()))))
-    (out/f"{args.split}-{name}.json").write_text(json.dumps(summary, indent=1) + "\n")
-    print(json.dumps(summary, indent=1))
+    return summary
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--split", choices=SPLITS, required=True)
+    parser.add_argument("--corpus", type=Path, default=Path("build/bench/corpus.json"))
+    parser.add_argument("--formal", action="store_true",
+                        help="only modules with a FORMAL section: prove the authors' assertions, without faults")
+    parser.add_argument("--rules", action="store_true",
+                        help="check the rules of recognized interfaces, with faults that break them")
+    arguments(parser)
+    parser.add_argument("--offset", type=int, default=0, help="first module to take with --every")
+    parser.add_argument("--workers", type=int, default=2)
+    args = parser.parse_args()
+    guard(parser, args)
+    sealed = args.split in SEALED
+    designs = [d for d in json.loads(args.corpus.read_text()) if d["split"] == args.split][args.offset::args.every]
+    if args.only:
+        designs = [d for d in designs if re.search(args.only, d["id"])]
+    out = args.corpus.parent.resolve()
+    os.chdir(args.root)
+    track = "formal" if args.formal else "rules" if args.rules else "faults"
+    name = {"faults": "proofs"}.get(track, track)
+    rows, detail = [], out/f"{name}{suffix(args.shard)}.jsonl"
+    with discretion(args.split) as say:
+        if args.formal:
+            designs = [d for d in designs if suite(d)]
+        run = stamp(args, name, len(designs))
+        designs = designs[args.shard[0]-1::args.shard[1]]
+        if not sealed:
+            detail.write_text("")
+        for row in supervise([(d, track) for d in designs], args.workers):
+            rows.append(row)
+            if not sealed:
+                with detail.open("a") as f:
+                    f.write(json.dumps(row) + "\n")
+        summary = rates(dict(split=args.split, run=run, **totals(rows, track)))
+        (out/f"{args.split}-{name}{suffix(args.shard)}.json").write_text(json.dumps(summary, indent=1) + "\n")
+        say(json.dumps(summary, indent=1))
 
 
 if __name__ == "__main__":
