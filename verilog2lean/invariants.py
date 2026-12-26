@@ -468,7 +468,7 @@ class Findings:
     def keep(self, names, rows):
         """Forget what Lean has not finished. Returns the rows of the claims that stay."""
         names, b = set(names), self.behaviour
-        ready = {id(x) for claim, x in self.claims.items() if claim in names}
+        ready = {id(x) for claim, x in self.claims.items() if names.issuperset(self.theorems.get(claim, [claim]))}
         before = self.assertions()
         if b:
             stay, start = [], 0
@@ -507,7 +507,7 @@ def document(found):
     # Lean keeps less in memory if it checks one theorem after the other.
     head = ["import Verilog2Lean.Sweep\nimport Verilog2Lean.Queue\nimport Verilog2Lean.Play\n" + c.emit(), "set_option Elab.async false", "namespace Generated"]
     names, rows, links, b = ["compiled_trace"], [], None, found.behaviour
-    found.claims = {}       # What each claim is about.
+    found.claims, found.theorems = {}, {}       # What each claim is about, and its theorems if they have other names.
     if b:
         (core, links), mine, rows = lean(b, found.proofs)
         head += ["section", "set_option maxRecDepth 1000000", "open Verilog2Lean.Induct Verilog2Lean.Refute", core, "end"]
@@ -537,7 +537,7 @@ def document(found):
         text, mine, said = (explorer.reset_certificate if r["kind"] == "reset" else explorer.certificate)(k, r)
         head.append(text)
         names += mine
-        found.claims[f"claim_{k}"] = r
+        found.claims[f"claim_{k}"], found.theorems[f"claim_{k}"] = r, mine
         rows.append(dict(claim=f"claim_{k}", fact=said, assertion=r.get("name"),
                          premise="any state, from 1 sample later on" if r["kind"] == "start" and not r["start"] else
                          readable(r["start"]) + " at the first sample" if r["kind"] == "start" else

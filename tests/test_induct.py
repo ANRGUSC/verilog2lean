@@ -276,6 +276,19 @@ class Behaviour(unittest.TestCase):
                 self.assertEqual({r["claim"] for r in kept if r["kind"] == "invariant"} - set(done), set())
                 self.assertFalse(found.behaviour.relations)
 
+    def test_a_certificate_with_several_theorems_is_kept_as_a_whole(self):
+        c = self.circuit("module dut(input clk, rst, go, output reg [2:0] s); always @(posedge clk) if (rst) s <= 1; else if (go) s <= {s[1:0], s[2]}; endmodule")
+        with patch.object(Findings, "known", lambda self, r: False):
+            found = Findings(c, seconds=20)
+        _, names, rows = document(found)
+        exact = [r["claim"] for r in rows if r["claim"] in found.theorems]
+        self.assertTrue(exact)
+        self.assertTrue(set(exact) <= {r["claim"] for r in found.keep(names, rows)})
+        self.assertTrue(found.exact)
+        last = max(k for k, n in enumerate(names) if n.startswith(exact[0]))
+        self.assertNotIn(exact[0], {r["claim"] for r in found.keep(names[:last], rows)})
+        self.assertFalse(found.exact)
+
     def test_the_order_does_not_depend_on_wire_numbers(self):
         """Two versions of Yosys number the same wires in another order."""
         c, first = self.counters(4), None

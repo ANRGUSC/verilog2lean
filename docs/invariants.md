@@ -183,6 +183,8 @@ a checked certificate into a theorem about every cycle.
 * **A fact says what the design does, not what it should do.** If the design has
   a bug, the facts describe the bug. Facts help to review a design and to notice
   a later change. Assertions written by people state intent.
+* The search for a failing run starts with the reset that the tool recognizes. If an `assume` in the source
+  forbids that reset, the search finds nothing, also if the assertion can fail.
 * Division, remainder and products of two variables wider than ten bits can
   have any value in a proof.
 * An assertion listed as `open` is not proved. It can still be false.
