@@ -3,10 +3,9 @@ import Verilog2Lean.Induct
 /-! # A run on which an assertion fails
 
 A run lists values for registers in the first sample and for inputs in every
-sample. A checked refutation shows that the listed values alone make the
-assertion false in the last sample, while the start condition and all
-assumptions of the source hold. So the run is a counterexample whatever the
-values of all other wires are. -/
+sample. A run that makes the assertion false in the last sample, while the start
+condition and all assumptions of the source hold, is a counterexample.
+`Play.lean` evaluates runs, and `facts` states them for a solver's proof. -/
 
 namespace Verilog2Lean.Witness
 open Circuit Sweep Induct
@@ -63,10 +62,6 @@ def Run.proper (r : Run) (n : Netlist) (lo : Nat) : Bool :=
 def Run.facts (r : Run) : List Fact :=
   r.state.map (Row.says 0) ++ (List.range r.inputs.length).flatMap fun f => (r.inputs.getD f []).map (Row.says f)
 
-/-- What the solver has to show: start, assumptions, and the failure. -/
-def aims (always start : List (Expr 1)) (goal : Expr 1) (last : Nat) : List Fact :=
-  spread [0] start ++ spread (List.range (last+1)) always ++ [.at last (.inv goal)]
-
 /-- The assertion is false for some execution that meets the start condition and all assumptions. -/
 def Fails (n : Netlist) (always start : List (Expr 1)) (goal : Expr 1) (last : Nat) : Prop :=
   ∃ s u, (∀ e ∈ start, e.eval (trace n s u 0) = 1) ∧
@@ -102,23 +97,5 @@ theorem Run.shows {r : Run} {n : Netlist} {lo top : Nat} (sh : shaped n lo top =
       · exact view_free low no _ _ _
     change view n (n.compiledStateAt r.s r.u (0+f)) (r.u (0+f)) x.width x.id = _
     rw [this, Nat.zero_add, Run.u, env, same]
-
-/-- A checked run is a counterexample. -/
-theorem Run.fails {r : Run} {n : Netlist} {lo top : Nat} {p : Proof} {always start : List (Expr 1)} {goal : Expr 1}
-    (sh : shaped n lo top = true) (ok : r.proper n lo = true)
-    (given : check n p r.facts (aims always start goal r.last) = true) : Fails n always start goal r.last := by
-  have h := check_sound sh given r.s r.u 0 (r.shows sh ok _)
-  refine ⟨r.s, r.u, ?_, ?_, ?_⟩
-  · intro e he
-    exact spread_holds.mp (fun q m => h q (List.mem_append_left _ (List.mem_append_left _ m))) 0 (List.mem_singleton.mpr rfl) e he
-  · intro t ht e he
-    have := spread_holds.mp (fun q m => h q (List.mem_append_left _ (List.mem_append_right _ m))) t
-      (List.mem_range.mpr (by omega)) e he
-    rwa [from_, Nat.zero_add] at this
-  · have := h (.at r.last (.inv goal)) (List.mem_append_right _ (List.mem_singleton.mpr rfl))
-    change ~~~(goal.eval (from_ n r.s r.u 0 r.last)) = 1 at this
-    rw [from_, Nat.zero_add] at this
-    have key : ∀ x : BitVec 1, ~~~x = 1 → x = 0 := by decide
-    exact key _ this
 
 end Verilog2Lean.Witness

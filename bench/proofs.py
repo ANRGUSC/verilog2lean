@@ -230,7 +230,8 @@ def measure(job):
     if checker:
         proved, failed = set(found.assertions()), {r.name for r, _ in found.failures}
         checked = {r.name for r, proof in found.failures if proof is not None}
-        rules = [(f"assert:{r.name}", r.standard) for r in checker.rules if r.design]
+        # An older tool loses the names of rules that went through sv2v, and reports them as open.
+        rules = [(getattr(r, "check", f"assert:{r.name}"), r.standard) for r in checker.rules if r.design]
         row.update(rules=len(rules), rules_proved=sum(n in proved for n, _ in rules), rules_failed=sum(n in failed for n, _ in rules),
                    rules_checked=sum(n in checked for n, _ in rules),
                    standard=sum(s for _, s in rules), standard_proved=sum(s and n in proved for n, s in rules),

@@ -471,7 +471,7 @@ class Findings:
 def document(found):
     """A Lean file with the model and all claims, the theorem names, and a row for each claim."""
     c, explorer = found.c, found.explorer
-    head = ["import Verilog2Lean.Sweep\nimport Verilog2Lean.Queue\nimport Verilog2Lean.Witness\n" + c.emit(), "namespace Generated"]
+    head = ["import Verilog2Lean.Sweep\nimport Verilog2Lean.Queue\nimport Verilog2Lean.Play\n" + c.emit(), "namespace Generated"]
     names, rows = ["compiled_trace"], []
     if found.behaviour:
         text, mine, rows = lean(found.behaviour, found.proofs)

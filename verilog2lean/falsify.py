@@ -3,7 +3,7 @@
 A run starts with a reset, and from the declared initial values if there are
 any. All assumptions of the source hold in all its samples. Random runs come
 first, then a solver looks for runs of growing length. Lean's kernel can check
-each run (Verilog2Lean/Witness.lean), so neither search needs trust."""
+each run (Verilog2Lean/Play.lean), so neither search needs trust."""
 import random
 
 from .clock import clock
@@ -13,7 +13,7 @@ from .refute import Limit
 
 DEPTHS = (1, 2, 3, 4, 5, 6, 8, 10, 13, 16, 20, 25, 32)
 SIZE = 250000       # Most gates in one solver call.
-LONG = 200000       # Longest proof about a run that the kernel should replay.
+LONG = 150000       # Most gates, over all samples, that the kernel should evaluate for one run.
 
 
 class Run:
@@ -120,9 +120,20 @@ class Falsifier:
         found.update(more)
         return [Run(i, names[i], views) for i, views in sorted(found.items())], depth
 
+    def taking_part(self, run):
+        """The gates, registers and outputs that the assertion and the assumptions depend on."""
+        p, banks = self.p, dict(gates=set(), next=set(), outputs=set())
+        todo = [run.goal, *(t[2] for t in self.assumed), *(i for i, _ in self.start)]
+        while todo:
+            i = todo.pop()
+            for bank, table in (("gates", p.gates), ("next", p.next), ("outputs", p.outputs)):
+                if i in table and i not in banks[bank]:
+                    banks[bank].add(i)
+                    todo += [j for _, j in p.info(i, bank)[0]]
+        return [[i for i in getattr(p, bank) if i in banks[bank]] for bank in ("gates", "next", "outputs")]
+
     def proof(self, run, seconds=30):
-        """Rows for the state and the inputs, the terms of the start, and a proof for Lean."""
-        from .induct import certify
+        """Rows for the state and the inputs, the terms of the start, and what Lean needs to replay the run."""
         k, goal = run.last+1, wire(1, run.goal)
         always = [(f, t) for f in range(k) for t in self.assumed]
         parts = self.p.cone([(run.last, goal)] + always + [(0, t) for t in self.begin], k)
@@ -130,13 +141,10 @@ class Falsifier:
         state = [(w, i, run.views[0][place[i]]) for i, w in parts[0]["free"] if i not in inputs]
         rows = [[(w, i, run.views[f][place[i]]) for i, w in p["free"] if i in inputs] for f, p in enumerate(parts)]
         start = self.begin + [eq(wire(w, i), const(w, self.initial[i])) for w, i, _ in state if self.initial and i in self.initial]
-        same = lambda f, w, i, v: ("at", f, eq(wire(w, i), const(w, v)))
-        given = [same(0, *x) for x in state] + [same(f, *x) for f, r in enumerate(rows) for x in r]
-        aims = [("at", 0, t) for t in start] + [("at", f, t) for f, t in always] + [("at", run.last, ("inv", 1, goal))]
-        proof = certify(self.p, k, given, aims, seconds)
-        if proof.work > LONG:
-            raise Unsupported("the proof about the run is too long")
-        return state, rows, start, proof
+        needed = self.taking_part(run)
+        if k*sum(map(len, needed)) > LONG:
+            raise Unsupported("the replay of the run is too long")
+        return state, rows, start, needed
 
 
 def named(circuit):
@@ -160,7 +168,7 @@ def lean(falsifier, run, proof, n, name="failure"):
     """Lean text for one counterexample, with the names of its theorems."""
     from .induct import comment, listed, term
     from .expr import numeral
-    state, rows, start, proof = proof
+    state, rows, start, needed = proof
     mine, p = f"{name}_{n}", falsifier.p
     lo, top = min([*p.gates, *p.outputs]), min(p.outputs)
     row = lambda x: f"⟨{x[0]}, {x[1]}, {numeral(x[2])}⟩"
@@ -168,14 +176,13 @@ def lean(falsifier, run, proof, n, name="failure"):
            f"  inputs := {listed(listed(map(row, r)) for r in rows)}",
            f"def {mine}_always : List (Expr 1) := {listed(map(term, falsifier.assumed))}",
            f"def {mine}_start : List (Expr 1) := {listed(map(term, start))}",
-           f"def {mine}_proof : Proof := {proof.text()}",
-           f"theorem {mine}_shape : shaped design {lo} {top} = true := by decide +kernel",
-           f"theorem {mine}_proper : {mine}.proper design {lo} = true := by decide +kernel",
-           f"theorem {mine}_given : check design {mine}_proof {mine}.facts (aims {mine}_always {mine}_start {term(wire(1, run.goal))} {run.last}) = true := by",
+           f"def {mine}_parts : Parts := ⟨{', '.join(map(str, needed))}⟩",
+           *([f"theorem {name}_shape : shaped design {lo} {top} = true := by decide +kernel"] if n == 1 else []),
+           f"theorem {mine}_replayed : {mine}.replay design {mine}_parts {mine}_always {mine}_start {term(wire(1, run.goal))} = true := by",
            f"  decide +kernel",
            f"theorem {mine}_fails : Fails design {mine}_always {mine}_start {term(wire(1, run.goal))} {run.last} :=",
-           f"  Run.fails {mine}_shape {mine}_proper {mine}_given"]
-    names = [f"{mine}_{x}" for x in ("shape", "proper", "given", "fails")]
+           f"  Run.replayed {name}_shape {mine}_replayed"]
+    names = [f"{name}_shape"]*(n == 1) + [f"{mine}_replayed", f"{mine}_fails"]
     return "\n".join(out + [f"#print axioms {x}" for x in names]) + "\n", names
 
 

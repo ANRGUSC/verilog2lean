@@ -617,7 +617,8 @@ class Result:
 
     @property
     def score(self):
-        return 2*len(self.invariant) + len(self.relations) + 20*len(self.queues) + 50*sum(f.rank == ASSERTED for f in self.invariant)
+        return 100*bool(self.invariant) + 2*len(self.invariant) + len(self.relations) + 20*len(self.queues) + \
+            50*sum(f.rank == ASSERTED for f in self.invariant)
 
 
 def attempt(search, *args):
