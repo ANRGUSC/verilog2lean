@@ -36,9 +36,13 @@ def check(directory, rtl, name, top, options):
     proof = case / "Certificate.lean"
     # The theorem is about the synthesized netlist. Use Yosys edge ordering
     # explicitly, without claiming agreement with every RTL simulator schedule.
-    # Expand the register file into words for the register binding theorem.
+    # Only the two register binding checks need a word-by-word expansion.
+    # Keep non-power-of-two memories intact so out-of-range reads remain
+    # explicit choices instead of producing undriven mux inputs in Yosys.
+    bindings = name in ("imc", "rvfi")
+    memory = ["--expand-memory"] if bindings else []
     subprocess.run([sys.executable, "-m", "verilog2lean", rtl, "--top", top,
-                    *options, "--edge-order", "--expand-memory", "--nondet",
+                    *options, *memory, "--edge-order", "--nondet",
                     "--out", model], check=True)
     subprocess.run([sys.executable, "-m", "verilog2lean.known", model,
                     "--out", proof], check=True)
@@ -49,7 +53,7 @@ def check(directory, rtl, name, top, options):
             or report["proof_sha256"] != digest(proof)
             or report["netlist_sha256"] != info["netlist_sha256"]):
         raise ValueError(f"Invalid certificate for {name}")
-    if name in ("imc", "rvfi"):
+    if bindings:
         subprocess.run([sys.executable, "-m", "verilog2lean.registers", model,
                         "--out", case / "Registers.lean"], check=True)
 
