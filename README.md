@@ -98,7 +98,39 @@ For one synchronous two-state process, [the Lean source reader](source/) parses 
 
 The [VHDL frontend](vhdl/) supports kernel checking of exact canonical source text for a restricted expression language with clocked feedback. A separate GHDL synthesis route handles a wider set of designs with a trusted synthesis boundary. Install `ghdl-mcode` and run `bash vhdl/check.sh` to exercise both.
 
-## Scope of the proofs
+## Trust Boundary & Known Limitations
+
+* **Combinational** equations relate settled outputs to inputs at one sample.
+  They say nothing about propagation delays, glitches or timing closure.
+* **Sequential** properties depend on the chosen edge and initial state.
+  In a single-clock nonblocking process, right-hand sides read the old
+  registers and writes take effect together. At edge t, `|->` checks that
+  sample while `|=>` checks the next one. In the latter consequent,
+  `$past(data)` means data at t. A blocking race can invalidate this reading.
+* **Reset** is an input. Registers can start arbitrarily. For a synchronous
+  reset, require an active edge with the correct polarity before relying on
+  reset values. The event model treats asynchronous controls as levels.
+  It does not verify recovery or removal timing.
+* **Clock-domain crossings** need an explicit edge schedule (`--events`)
+  or sufficiently sampled levels (`--levels`). Coincident edges read the
+  pre-update state. Stable inputs around edges are assumed. A digital trace
+  cannot establish metastability safety or validate a physical synchronizer.
+
+### Negative control for sampled transfers
+
+Run `python3 -m unittest -v properties.test_handshake` with Yosys (set
+`YOSYS=yowasp-yosys` for YoWASP). The SAT observer must find an enabled
+transfer in both variants of [this sink](properties/handshake.sv) and
+reject only the stale capture. Run `bash properties/handshake.sh` with
+Lean for the additional proof, failed proof attempt and audited negation.
+
+Starting at zero (also reachable after one reset edge), set reset low
+and valid, ready and data high. The next sample must show one. With
+`BUG=1`, the sink captures the old zero from `previous` even as it writes
+one there. The [witness](properties/transfer.json) exercises the guard.
+A failed proof alone would leave the assertion unresolved.
+
+### Scope of the proofs
 
 On the synthesis route the [compiler theorem](docs/compiler.md) starts at a typed circuit representation. Source parsing, Yosys elaboration and the Python import of the synthesized netlist remain trusted. A checked property applies to the generated model under the hypotheses in its theorem. Simulation comparisons provide additional test evidence. They cannot establish equivalence for all executions.
 

@@ -1,0 +1,1 @@
+capture: assert property (@(posedge clk) !rst && valid && ready |=> captured == $past(data));
