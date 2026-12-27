@@ -71,3 +71,13 @@ and [RV2Lean](https://github.com/ANRGUSC/rv2lean/tree/7a768c70f75a0354bc3080c6c8
 The harness checks SHA-256 hashes of the RTL and ELF before use.
 The demo carries its [MIT notice](LICENSE). The downloaded projects retain
 their own licenses and copyright notices.
+
+## Wiring and known-input traces
+
+Run `python3 examples/picorv32/certificates.py` from the repository root with the
+same prerequisites. The script verifies the pinned RTL digest and checks six
+processor configurations and seven submodules. Lean checks wiring and agreement
+between the compiled circuit and the four-state interpreter on known inputs.
+The IMC and RVFI cases also check register bindings. These checks complement
+the program proof above. The generated models, certificates and logs stay in
+a fresh directory under `build/`.

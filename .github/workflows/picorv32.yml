@@ -26,3 +26,19 @@ jobs:
         run: |
           elan toolchain install "$(cat lean-toolchain)"
           bash examples/picorv32/run.sh
+  certificates:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 45
+    steps:
+      - name: Install prerequisites
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git python3 yosys elan zstd build-essential
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check PicoRV32 wiring, known traces and register bindings
+        run: |
+          elan toolchain install "$(cat lean-toolchain)"
+          python3 examples/picorv32/certificates.py
