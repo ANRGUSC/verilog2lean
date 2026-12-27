@@ -1,0 +1,81 @@
+{
+  "repo": "ANRGUSC/verilog2lean",
+  "title": "Verilog2Lean 0.1.0",
+  "tag": "v0.1.0",
+  "build": 52146480214,
+  "artifact": 17990207700,
+  "artifact_name": "package",
+  "target": "075ce763d0c915c90109ccbdc1328462e94742d8",
+  "oid": "bcd6cca4ee02071d0d55a89ba3b925e2ffe3131d",
+  "digest": "sha256:66bba16a702b201a4c523efa9e21ab40fe01dfde56417d65d64cb9018556af76",
+  "files": {
+    "verilog2lean-0.1.0-py3-none-any.whl": "d76576544d49fd3b29ca8fc301a89815f5c06db33ee651db074f0436f012fe1f",
+    "verilog2lean-0.1.0.tar.gz": "1335b0ce9c0a480933c287678e3a9a05d88feb34d811f7c450c388b787dfe235"
+  },
+  "notes": "1030de83185fb86f3b78a1b3b36081009ad332f278feb45dff9e04c4f4e7fd82",
+  "runs": [
+    [
+      52146480214,
+      "workflow_dispatch",
+      "v0.1.0",
+      "075ce763d0c915c90109ccbdc1328462e94742d8",
+      "install.yml"
+    ],
+    [
+      52146478196,
+      "workflow_dispatch",
+      "v0.1.0",
+      "075ce763d0c915c90109ccbdc1328462e94742d8",
+      "release-check.yml"
+    ],
+    [
+      52080138420,
+      "push",
+      "main",
+      "075ce763d0c915c90109ccbdc1328462e94742d8",
+      "verify.yml"
+    ],
+    [
+      52080138403,
+      "push",
+      "main",
+      "075ce763d0c915c90109ccbdc1328462e94742d8",
+      "install.yml"
+    ],
+    [
+      52080138393,
+      "push",
+      "main",
+      "075ce763d0c915c90109ccbdc1328462e94742d8",
+      "release-check.yml"
+    ],
+    [
+      52080138482,
+      "push",
+      "main",
+      "075ce763d0c915c90109ccbdc1328462e94742d8",
+      "picorv32.yml"
+    ],
+    [
+      52080644115,
+      "workflow_dispatch",
+      "main",
+      "075ce763d0c915c90109ccbdc1328462e94742d8",
+      "release-check.yml"
+    ],
+    [
+      52080867047,
+      "workflow_dispatch",
+      "main",
+      "075ce763d0c915c90109ccbdc1328462e94742d8",
+      "benchmark.yml"
+    ],
+    [
+      52146457172,
+      "push",
+      "release/annotate-v0.1.0",
+      "86e5511009aa5349c035c2e82d3a7ae45b69e46e",
+      "annotate-release.yml"
+    ]
+  ]
+}
