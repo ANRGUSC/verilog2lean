@@ -34,8 +34,10 @@ def check(directory, rtl, name, top, options):
     case.mkdir()
     model = case / "Model.lean"
     proof = case / "Certificate.lean"
+    # The theorem is about the synthesized netlist. Use Yosys edge ordering
+    # explicitly, without claiming agreement with every RTL simulator schedule.
     subprocess.run([sys.executable, "-m", "verilog2lean", rtl, "--top", top,
-                    *options, "--nondet", "--out", model], check=True)
+                    *options, "--edge-order", "--nondet", "--out", model], check=True)
     subprocess.run([sys.executable, "-m", "verilog2lean.known", model,
                     "--out", proof], check=True)
     info = json.loads(model.with_suffix(".json").read_text())
