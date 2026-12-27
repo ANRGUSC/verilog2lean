@@ -1,0 +1,27 @@
+name: Release prerequisites
+on:
+  push:
+    branches: ['release/verify-0.1.0-actions']
+    paths: ['.github/workflows/release-prerequisites.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Confirm candidate and all required builds before tagging
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: 075ce763d0c915c90109ccbdc1328462e94742d8
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = ANRGUSC/verilog2lean
+          test "$(TZ=America/Los_Angeles date +%F)" = 2026-12-27
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$TARGET"
+          for id in 52080138420 52080138403 52080138393 52080138482 52080644115 52080867047; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" |
+              jq -e --arg sha "$TARGET" '.head_sha==$sha and .head_branch=="main" and .status=="completed" and .conclusion=="success"'
+          done
+          gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v0.1.0" | jq -e 'all(.[]; .ref != "refs/tags/v0.1.0")'
