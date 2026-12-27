@@ -1,0 +1,51 @@
+name: Annotate and build v0.1.0
+on:
+  push:
+    branches: ['release/annotate-v0.1.0']
+permissions: {}
+concurrency: release-v0.1.0
+env:
+  TARGET: 075ce763d0c915c90109ccbdc1328462e94742d8
+  VERSION: v0.1.0
+jobs:
+  annotate:
+    if: github.repository == 'ANRGUSC/verilog2lean' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 075ce763d0c915c90109ccbdc1328462e94742d8
+          persist-credentials: false
+      - name: Confirm main and check version
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET"
+          test "v$(python3 -c "import tomllib; print(tomllib.load(open('lakefile.toml','rb'))['version'])")" = "$VERSION"
+          python3 scripts/release_check.py --final --tag "$VERSION"
+          grep -Fxq 'date-released: 2026-12-27' CITATION.cff
+          grep -Fxq '## 0.1.0 (2026-12-27)' CHANGELOG.md
+      - name: Check provenance and create one immutable annotated tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          for id in 52080138420 52080138403 52080138393 52080138482 52080644115 52080867047; do
+            gh api "$api/actions/runs/$id" | jq -e --arg sha "$TARGET" '.head_sha==$sha and .head_branch=="main" and .status=="completed" and .conclusion=="success"'
+          done
+          gh api --paginate --slurp "$api/releases?per_page=100" | jq -e --arg tag "$VERSION" 'all(.[][]; .tag_name != $tag)'
+          gh api "$api/git/matching-refs/tags/$VERSION" | jq -e --arg tag "refs/tags/$VERSION" 'all(.[]; .ref != $tag)'
+          test "$(gh api "$api/commits/main" --jq .sha)" = "$TARGET"
+          test "$(TZ=America/Los_Angeles date +%F)" = 2026-12-27
+          tag_id=$(gh api "$api/git/tags" -f tag="$VERSION" -F message=@docs/release-notes/tag-0.1.0.txt -f object="$TARGET" -f type=commit --jq .sha)
+          gh api "$api/git/tags/$tag_id" | jq -e --arg sha "$TARGET" --arg tag "$VERSION" '.object.type=="commit" and .object.sha==$sha and .tag==$tag and (.message|length)>0'
+          gh api "$api/git/refs" -f ref="refs/tags/$VERSION" -f sha="$tag_id" --jq .ref
+          gh api "$api/git/ref/tags/$VERSION" | jq -e --arg sha "$tag_id" '.object.type=="tag" and .object.sha==$sha'
+          echo "Verified $VERSION object $tag_id at $TARGET"
+          for workflow in release-check.yml install.yml; do
+            gh api "$api/actions/workflows/$workflow/dispatches" -f ref="$VERSION"
+          done
