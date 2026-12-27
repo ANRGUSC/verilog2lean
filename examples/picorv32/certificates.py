@@ -57,10 +57,16 @@ def main():
     work = Path(tempfile.mkdtemp(prefix="pico-certificates-", dir="build"))
     print(f"Artifacts in {work}", flush=True)
     rtl = work / "picorv32.v"
-    url = f"https://raw.githubusercontent.com/YosysHQ/picorv32/{REVISION}/picorv32.v"
-    subprocess.run(["curl", "-fsSL", "--retry", "3", url, "-o", rtl], check=True)
-    if digest(rtl) != SHA256:
+    with tempfile.TemporaryDirectory() as repo:
+        git = ["git", "-C", repo]
+        subprocess.run([*git, "init", "--bare", "--quiet"], check=True)
+        subprocess.run([*git, "fetch", "--quiet", "--no-tags", "--depth=1",
+                        "https://github.com/YosysHQ/picorv32.git", REVISION],
+                       check=True, timeout=180)
+        data = subprocess.check_output([*git, "cat-file", "blob", REVISION + ":picorv32.v"])
+    if hashlib.sha256(data).hexdigest() != SHA256:
         raise ValueError("PicoRV32 source digest mismatch")
+    rtl.write_bytes(data)
     subprocess.run(["lake", "build"], check=True)
     for name, options in CORES.items():
         check(work, rtl, name, "picorv32", options)
