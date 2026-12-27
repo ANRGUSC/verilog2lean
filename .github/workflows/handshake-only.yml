@@ -1,0 +1,49 @@
+name: Sampled handshake only
+on:
+  push:
+    branches: [checks/v5-handshake]
+permissions:
+  contents: read
+jobs:
+  handshake:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      YOSYS: yowasp-yosys
+      LEAN_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: c20239cccc9caffebbb934d8a2fa2e7265c4797a
+          persist-credentials: false
+          sparse-checkout: |
+            Verilog2Lean
+            verilog2lean
+            properties
+      - name: Check source and prepare tools
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "c20239cccc9caffebbb934d8a2fa2e7265c4797a"
+          test "$(cat lean-toolchain)" = leanprover/lean4:v4.35.0
+          sudo apt-get update
+          sudo apt-get install -y elan zstd
+          elan toolchain install "$(cat lean-toolchain)"
+          python3 -m venv "$RUNNER_TEMP/formal"
+          "$RUNNER_TEMP/formal/bin/pip" install yowasp-yosys==0.72.0.0.post1310 yowasp-runtime==1.96 wasmtime==47.0.1
+          echo "$RUNNER_TEMP/formal/bin" >> "$GITHUB_PATH"
+      - name: Validate the enabled transfer and stale capture
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          lean --version
+          yowasp-yosys -V
+          bash properties/handshake.sh
+          for name in good bad witness; do
+            jq '{status,lean_exit,audit_pass,audited}' "build/handshake/$name/report.json"
+          done
+      - name: Report Lean diagnostics on failure
+        if: failure()
+        run: |
+          for f in build/handshake/*/lean.log; do
+            if test -f "$f"; then tail -50 "$f"; fi
+          done
