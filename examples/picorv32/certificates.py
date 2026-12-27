@@ -36,8 +36,10 @@ def check(directory, rtl, name, top, options):
     proof = case / "Certificate.lean"
     # The theorem is about the synthesized netlist. Use Yosys edge ordering
     # explicitly, without claiming agreement with every RTL simulator schedule.
+    # Expand the register file into words for the register binding theorem.
     subprocess.run([sys.executable, "-m", "verilog2lean", rtl, "--top", top,
-                    *options, "--edge-order", "--nondet", "--out", model], check=True)
+                    *options, "--edge-order", "--expand-memory", "--nondet",
+                    "--out", model], check=True)
     subprocess.run([sys.executable, "-m", "verilog2lean.known", model,
                     "--out", proof], check=True)
     info = json.loads(model.with_suffix(".json").read_text())
@@ -70,11 +72,18 @@ def main():
         raise ValueError("PicoRV32 source digest mismatch")
     rtl.write_bytes(data)
     subprocess.run(["lake", "build"], check=True)
-    for name, options in CORES.items():
-        check(work, rtl, name, "picorv32", options)
-    for name in MODULES:
-        check(work, rtl, name, "picorv32_" + name, [])
-    print(f"Checked {len(CORES) + len(MODULES)} configurations")
+    cases = [(name, "picorv32", opts) for name, opts in CORES.items()]
+    cases.extend((name, "picorv32_" + name, []) for name in MODULES)
+    failures = []
+    for name, top, options in cases:
+        try:
+            check(work, rtl, name, top, options)
+        except (ValueError, subprocess.CalledProcessError) as exc:
+            failures.append(name)
+            print(f"{name} failed: {exc}", file=sys.stderr, flush=True)
+    if failures:
+        raise SystemExit("Failed configurations: " + ", ".join(failures))
+    print(f"Checked {len(cases)} configurations")
 
 
 if __name__ == "__main__":
