@@ -3,7 +3,7 @@ message: If you use this software, please cite it as below.
 title: Verilog2Lean
 type: software
 version: 0.1.0
-date-released: 2026-12-26
+date-released: 2026-12-27
 license: BSD-3-Clause
 repository-code: https://github.com/ANRGUSC/verilog2lean
 abstract: >-
