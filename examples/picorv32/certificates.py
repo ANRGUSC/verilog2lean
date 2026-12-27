@@ -1,0 +1,73 @@
+"""Check known-input trace certificates for 13 public PicoRV32 configurations."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+REVISION = "ef203c2b0a3fb793280f5114941416c425c5b461"
+SHA256 = "0836050971b3c6cdd28ac3b1e5719a67fb645161912bef1e472e63995ceb0622"
+IMC = ["-P", "COMPRESSED_ISA=1", "-P", "ENABLE_MUL=1", "-P", "ENABLE_DIV=1"]
+CORES = {
+    "default": [],
+    "imc": IMC,
+    "irq": IMC + ["-P", "ENABLE_IRQ=1"],
+    "rvfi": IMC + ["-D", "RISCV_FORMAL"],
+    "fast": ["-P", "COMPRESSED_ISA=1", "-P", "ENABLE_DIV=1",
+             "-P", "ENABLE_FAST_MUL=1", "-P", "BARREL_SHIFTER=1"],
+    "slow": IMC + ["-P", "TWO_CYCLE_ALU=1", "-P", "TWO_CYCLE_COMPARE=1",
+                   "-P", "ENABLE_REGS_DUALPORT=0"],
+}
+MODULES = ("regs", "pcpi_mul", "pcpi_fast_mul", "pcpi_div", "axi_adapter", "axi", "wb")
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def check(directory, rtl, name, top, options):
+    print(f"Checking {name}", flush=True)
+    case = directory / name
+    case.mkdir()
+    model = case / "Model.lean"
+    proof = case / "Certificate.lean"
+    subprocess.run([sys.executable, "-m", "verilog2lean", rtl, "--top", top,
+                    *options, "--nondet", "--out", model], check=True)
+    subprocess.run([sys.executable, "-m", "verilog2lean.known", model,
+                    "--out", proof], check=True)
+    info = json.loads(model.with_suffix(".json").read_text())
+    report = json.loads(proof.with_suffix(".json").read_text())
+    if (report["status"] != "checked" or report["unexpected_axioms"] != []
+            or report["model_sha256"] != digest(model)
+            or report["proof_sha256"] != digest(proof)
+            or report["netlist_sha256"] != info["netlist_sha256"]):
+        raise ValueError(f"Invalid certificate for {name}")
+    if name in ("imc", "rvfi"):
+        subprocess.run([sys.executable, "-m", "verilog2lean.registers", model,
+                        "--out", case / "Registers.lean"], check=True)
+
+
+def main():
+    os.chdir(ROOT)
+    os.environ["LEAN_NUM_THREADS"] = "1"
+    Path("build").mkdir(exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="pico-certificates-", dir="build"))
+    print(f"Artifacts in {work}", flush=True)
+    rtl = work / "picorv32.v"
+    url = f"https://raw.githubusercontent.com/YosysHQ/picorv32/{REVISION}/picorv32.v"
+    subprocess.run(["curl", "-fsSL", "--retry", "3", url, "-o", rtl], check=True)
+    if digest(rtl) != SHA256:
+        raise ValueError("PicoRV32 source digest mismatch")
+    subprocess.run(["lake", "build"], check=True)
+    for name, options in CORES.items():
+        check(work, rtl, name, "picorv32", options)
+    for name in MODULES:
+        check(work, rtl, name, "picorv32_" + name, [])
+    print(f"Checked {len(CORES) + len(MODULES)} configurations")
+
+
+if __name__ == "__main__":
+    main()
