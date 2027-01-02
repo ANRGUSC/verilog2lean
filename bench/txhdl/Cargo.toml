@@ -1,0 +1,16 @@
+[package]
+name = "txhdl-bench"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "txhdl"
+path = "upstream/lib/src/lib.rs"
+
+[[bin]]
+name = "emit"
+path = "emit.rs"
+
+[dependencies]
+fst-writer = "=0.3.1"
+txhdl_macros = { path = "macros" }
